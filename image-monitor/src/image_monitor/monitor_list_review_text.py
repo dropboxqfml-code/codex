@@ -139,4 +139,8 @@ def describe_list_review(value):
                 f"{location}의 새 글번호가 앞쪽의 마지막 새 글번호보다 컸습니다."
             ),
         }[order["issue"]]
+        if "adjacent_increases" in order:
+            review["observation_ko"] += (
+                f" 바로 뒤 글의 번호가 더 큰 곳이 {order['adjacent_increases']}곳입니다."
+            )
     return review

@@ -267,6 +267,12 @@ def _describe_result(report):
             summary += " 저장 재개를 기다리다 종료했습니다. 보류된 글은 다음 감시에 이어집니다."
         elif report.get("foreground_resume_clicked"):
             summary += " 전용 Chrome에서 저장 재개를 확인했습니다."
+        if report.get("reason") == "list_scan_requires_review":
+            review = describe_list_review((report.get("last_list") or {}).get("review"))
+            if review and review.get("order_check"):
+                summary += " " + review["observation_ko"]
+                if retries := report.get("order_retries_scheduled"):
+                    summary += f" 순서 재확인을 {retries}회 예약했습니다."
         result["auto_test_summary_ko"] = summary
     for key in ("previous_list_review", "last_inspection_retry", "last_order_retry"):
         if key in result:

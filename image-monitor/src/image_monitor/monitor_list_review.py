@@ -104,7 +104,13 @@ def _observed_order_check(pages, scan):
         issue, last_id = page_order_issue(page["rows"], seen, last_id)
         if issue:
             if visit == len(pages):
-                return {"visit": visit, "page": page["page"], "issue": issue}
+                order = {"visit": visit, "page": page["page"], "issue": issue}
+                if visit == 1 and issue == "increase_on_page":
+                    ids = [int(row["post_id"]) for row in page["rows"]]
+                    order["adjacent_increases"] = sum(
+                        a < b for a, b in zip(ids, ids[1:], strict=False)
+                    )
+                return order
             return None
         seen.update((row["post_id"], row["canonical_url"]) for row in page["rows"])
     return None
@@ -203,6 +209,16 @@ def public_list_review(value):
         and (order["issue"] != "increase_across_pages" or len(numbers) >= 2)
     ):
         result["order_check"] = {k: order[k] for k in ("visit", "page", "issue")}
+        increases = order.get("adjacent_increases")
+        total = result["pages"][-1].get("ordinary_rows")
+        if (
+            order["visit"] == 1
+            and order["issue"] == "increase_on_page"
+            and type(total) is int
+            and type(increases) is int
+            and 1 <= increases < total
+        ):
+            result["order_check"]["adjacent_increases"] = increases
     snapshots = value.get("snapshot_page_numbers")
     if (
         numbers

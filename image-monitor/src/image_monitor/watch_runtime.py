@@ -291,7 +291,7 @@ def _cycle_summary(outcome, plan, persisted, *, follow_up_page_limit=None):
     return summary
 
 
-def _observed_page_chain(outcome, max_pages=2):
+def _observed_page_chain(outcome, max_pages=2, *, min_pages=2):
     """Require one successful document navigation per snapshot, in page order."""
     if not isinstance(outcome, dict):
         return False
@@ -300,7 +300,7 @@ def _observed_page_chain(outcome, max_pages=2):
     if (
         outcome.get("status") != "observed"
         or not isinstance(pages, list)
-        or not 2 <= len(pages) <= max_pages
+        or not min_pages <= len(pages) <= max_pages
         or not isinstance(visits, list)
         or len(visits) != len(pages)
         or (max_pages > 2 and outcome.get("retry_after") is not None)

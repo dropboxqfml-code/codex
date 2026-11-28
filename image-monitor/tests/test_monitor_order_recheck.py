@@ -76,3 +76,57 @@ def test_recheck_requires_a_new_verified_read(tmp_path, monkeypatch, third, issu
             assert "order_check" not in public_list_review(
                 current | {"order_check": current["order_check"] | bad_field}
             )
+
+
+@pytest.mark.parametrize("repaired", [False, True])
+def test_first_page_rechecks_once_without_registering_unordered_rows(
+    tmp_path, monkeypatch, repaired
+):
+    monkeypatch.setattr(watch_runtime, "require_windows", lambda: None)
+    watch = tmp_path / "watch"
+    seed_fifth_page(watch)
+    known = read_state(watch)
+    prior = bookmark(watch)
+    clock = due_clock(watch)
+    bad = list(range(620, 600, -1))
+    bad[4], bad[5] = bad[5], bad[4]
+    starts, collections = [], []
+    valid = [[603, 602], [601, 600], [599, 598], [597, 596]]
+
+    def scan(root, **kwargs):
+        starts.append(clock.now())
+        assert len(starts) <= 2
+        if len(starts) == 2:
+            assert read_state(watch) == known and bookmark(watch) == prior
+        return listing(valid if repaired and len(starts) == 2 else [bad], [])(root, **kwargs)
+
+    def collect(*args, **kwargs):
+        collections.append(clock.now())
+        return collection()
+
+    report = _describe_result(
+        run_auto_monitor(
+            watch,
+            tmp_path / "legacy",
+            tmp_path / "saves",
+            clock=clock,
+            max_cycles=1 if repaired else 2,
+            scan_runner=scan,
+            collect_runner=collect,
+        )
+    )
+    assert report["order_retries_scheduled"] == 1, report
+    assert (starts[1] - starts[0]).total_seconds() == 60
+    assert report["last_order_retry"]["order_check"] == {
+        "visit": 1,
+        "page": 1,
+        "issue": "increase_on_page",
+        "adjacent_increases": 1,
+    }
+    assert report["list_checks"] == len(collections) == int(repaired)
+    if not repaired:
+        assert report["reason"] == "list_scan_requires_review"
+        assert "뒤 글의 번호가 더 큰 곳이 1곳" in report["auto_test_summary_ko"]
+        assert read_state(watch) == known and bookmark(watch) == prior
+    else:
+        assert report["reason"] == "cycle_limit_reached"

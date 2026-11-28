@@ -235,9 +235,10 @@ def _can_recheck_order(queue, before, after, review, bookmark, raw, page_limit):
     outcome = record["private_observation"]
     numbers = review["visited_page_numbers"]
     if (
-        len(numbers) < 2
-        or numbers != list(range(1, 1 + len(numbers)))
-        or not _observed_page_chain(outcome, page_limit)
+        numbers != list(range(1, 1 + len(numbers)))
+        or not _observed_page_chain(outcome, page_limit, min_pages=1)
+        or outcome.get("gap_frontier_requested")
+        or outcome.get("gap_seed_route")
         or any(page.get("search_pos") is not None for page in outcome["pages"])
         or any(visit.get("retry_after") is not None for visit in outcome["navigation"])
         or outcome.get("retry_after") is not None

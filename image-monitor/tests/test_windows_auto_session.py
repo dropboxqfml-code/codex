@@ -180,7 +180,12 @@ def test_two_cycles_save_separate_owned_posts_and_resume_without_resaving(monkey
 
         def failure(report):
             return "\n".join(
-                [report["reason"] or report["status"], *diagnostics, f"native={outcomes}"]
+                [
+                    report["reason"] or report["status"],
+                    f"last collection={report.get('last_collection')}",
+                    *diagnostics,
+                    f"native={outcomes}",
+                ]
             )
 
         def native(work, browser, url, **options):
@@ -244,9 +249,9 @@ def test_two_cycles_save_separate_owned_posts_and_resume_without_resaving(monkey
         if lose_focus:
             stopped = session(max_cycles=1)
             assert stopped["status"] == "auto_monitor_review", failure(stopped)
-            assert stopped["last_collection"]["worker_last_stage"] == "pre_input_check", failure(
-                stopped
-            )
+            assert (stopped.get("last_collection") or {}).get(
+                "worker_last_stage"
+            ) == "pre_input_check", failure(stopped)
             assert stopped["browser_closed"] and not marker.exists()
             assert len(native_inputs) == 6
             [directory] = batch.glob(f"tasks/*/session-*/images/**/{first}")

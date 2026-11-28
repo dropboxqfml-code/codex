@@ -43,7 +43,7 @@ from image_monitor.watch_lock import watch_run_lock
 from image_monitor.watch_store import MONITOR_SCOPE
 
 
-def use_windows_browser(monkeypatch, cleanup, origin, post_url, visits):
+def use_windows_browser(monkeypatch, cleanup, origin, post_url, visits, *, on_loaded=None):
     import psutil
     import pywinauto  # noqa: F401
 
@@ -60,6 +60,8 @@ def use_windows_browser(monkeypatch, cleanup, origin, post_url, visits):
             fixture_url = origin + "/post-" + url.split("no=")[-1]
             response = self._page.goto(fixture_url, **options)
             assert response.url == fixture_url
+            if on_loaded is not None:
+                on_loaded(self._page, post_url)
             return SimpleNamespace(
                 status=response.status, url=post_url, header_value=response.header_value
             )

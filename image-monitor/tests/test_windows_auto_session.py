@@ -132,6 +132,32 @@ def test_two_cycles_save_separate_owned_posts_and_resume_without_resaving(monkey
         monkeypatch.setattr(monitor_auto_selection, "_choice", track_choice)
         monkeypatch.setattr(candidate_save_policy, "_require", track_permit)
 
+        def wait_for_fixture_images(page, url):
+            post_id = url.split("no=")[-1]
+            # This scenario saves known fixture images. The real inspector
+            # still independently checks each URL, occurrence, and decode.
+            try:
+                ready = page.wait_for_function(
+                    """async paths => {
+                        const images = [...document.querySelectorAll('.write_div img')];
+                        if (images.length !== paths.length || images.some((img, i) =>
+                            img.currentSrc !== new URL(paths[i], location.href).href ||
+                            !img.complete || img.naturalWidth < 1 || img.naturalHeight < 1
+                        )) return false;
+                        try {
+                            await Promise.all(images.map(img => img.decode()));
+                            return true;
+                        } catch { return false; }
+                    }""",
+                    arg=paths[post_id],
+                    timeout=20_000,
+                )
+                ready.dispose()
+            except PlaywrightTimeoutError:
+                pytest.fail(
+                    f"Fixture post {post_id} did not decode all {len(paths[post_id])} images"
+                )
+
         class LocalPage(CandidatePageView):
             def goto(self, url, **options):
                 assert url in target_urls
@@ -139,29 +165,7 @@ def test_two_cycles_save_separate_owned_posts_and_resume_without_resaving(monkey
                 details.append(url)
                 post_id = url.split("no=")[-1]
                 response = self._page.goto(origin + "/post-" + post_id, **options)
-                # This scenario saves known fixture images. The real inspector
-                # still independently checks each URL, occurrence, and decode.
-                try:
-                    ready = self._page.wait_for_function(
-                        """async paths => {
-                            const images = [...document.querySelectorAll('.write_div img')];
-                            if (images.length !== paths.length || images.some((img, i) =>
-                                img.currentSrc !== new URL(paths[i], location.href).href ||
-                                !img.complete || img.naturalWidth < 1 || img.naturalHeight < 1
-                            )) return false;
-                            try {
-                                await Promise.all(images.map(img => img.decode()));
-                                return true;
-                            } catch { return false; }
-                        }""",
-                        arg=paths[post_id],
-                        timeout=20_000,
-                    )
-                    ready.dispose()
-                except PlaywrightTimeoutError:
-                    pytest.fail(
-                        f"Fixture post {post_id} did not decode all {len(paths[post_id])} images"
-                    )
+                wait_for_fixture_images(self._page, url)
                 return response
 
         class LocalCandidate(HeadlessCandidateBrowser):
@@ -192,7 +196,9 @@ def test_two_cycles_save_separate_owned_posts_and_resume_without_resaving(monkey
             assert options["automatic_start"] is True
             assert url in target_urls
             with monkeypatch.context() as desktop, ExitStack() as interruption:
-                use_windows_browser(desktop, cleanup, origin, url, saves)
+                use_windows_browser(
+                    desktop, cleanup, origin, url, saves, on_loaded=wait_for_fixture_images
+                )
                 save_image = post_worker.save_body_image
 
                 def record_native_save(page, ui, **kwargs):

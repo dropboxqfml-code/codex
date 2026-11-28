@@ -1,6 +1,6 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.40 Windows 검색 설정 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.40.zip?raw=1)
+[0.5.0-alpha.41 Windows 검색 설정 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.41.zip?raw=1)
 
 ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 더블클릭하세요. 첫 페이지와 본문 최대 한 건을 확인하고 결과 TXT를 엽니다.
 

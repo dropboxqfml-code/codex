@@ -17,6 +17,7 @@ from image_monitor.configured_search import (
 from image_monitor.dcinside import DCSnapshotError
 from image_monitor.list_links import SEARCH_TYPES, validate_list_url
 from image_monitor.native_body import _IMAGE_JS
+from image_monitor.paths import SEOUL
 from image_monitor.search_setup_ui import choose_profile
 
 
@@ -178,11 +179,44 @@ def test_selected_search_first_page_body_exclusions_and_reopen(browser, tmp_path
             assert not page.query_selector("#preview").evaluate(_IMAGE_JS, root)["eligible"]
         with closing(open_profiles(path)) as reopened:
             assert last_settings(reopened)["keyword"] == "그림"
-            assert preview(reopened, profile, page, now=clock.now)["status"] == "waiting"
-            clock.sleep(60)
-            second = preview(reopened, profile, page, now=clock.now)
+            second = preview(reopened, profile, page, now=clock.now, sleep=clock.sleep)
+            assert second["startup_wait_seconds"] == 60 and second["status"] == "page_checked"
             assert second["detail_pages"] == 0 and docs == [listing, post, listing]
             assert "그림" not in json.dumps(second, ensure_ascii=False)
+            new_profile = SearchProfile.parse(
+                DEFAULTS
+                | {"search": profile.search, "gallery": profile.gallery, "keyword": profile.keyword}
+            )
+            submitted = clock.now()
+            first_new = preview(
+                reopened, new_profile, page, accepted_at=submitted, now=clock.now, sleep=clock.sleep
+            )
+            assert first_new["status"] == "page_checked" and first_new["startup_wait_seconds"] == 60
+            assert first_new["outside"] == first_new["list_pages"] == 1
+            assert first_new["in_range"] == first_new["detail_pages"] == 0
+            assert docs == [listing, post, listing, listing]
+            assert (
+                reopened.execute(
+                    "SELECT started FROM search_profiles WHERE scope=?", (new_profile.identity(),)
+                ).fetchone()[0]
+                == submitted.isoformat()
+            )
+            # A post published between submission and the very first allowed list request
+            # belongs to this new scope, even though its list could not open immediately.
+            fresh = SearchProfile.parse(
+                DEFAULTS | {"keyword": "새 그림", "gallery": profile.gallery}
+            )
+            submitted = clock.now()
+            fresh_stamp = (
+                (submitted + timedelta(seconds=10)).astimezone(SEOUL).strftime("%Y.%m.%d %H:%M:%S")
+            )
+            routes[fresh.url()] = (routes[listing][0], rows.replace(stamp, fresh_stamp))
+            routes[post] = (routes[post][0], body.replace(stamp, fresh_stamp))
+            found = preview(
+                reopened, fresh, page, accepted_at=submitted, now=clock.now, sleep=clock.sleep
+            )
+            assert found["startup_wait_seconds"] == 60 and found["status"] == "page_checked"
+            assert found["in_range"] == found["detail_pages"] == found["body_images"] == 1
     finally:
         context.close()
 
@@ -208,3 +242,17 @@ def test_rate_limited_trial_keeps_deadline_and_original_start_after_restart(tmp_
         assert db.execute("SELECT started FROM search_profiles").fetchone()[0] == (
             "2026-11-29T00:00:00+00:00"
         )
+
+
+def test_startup_wait_cannot_navigate_before_deadline(tmp_path):
+    clock = Clock()
+    sleeps = []
+    with closing(open_profiles(tmp_path / "profiles.sqlite")) as db:
+        due = clock.now() + timedelta(seconds=3)
+        with db:
+            db.execute("INSERT INTO preferences VALUES ('next_request',?)", (due.isoformat(),))
+        result = preview(
+            db, SearchProfile.parse(DEFAULTS), None, now=clock.now, sleep=sleeps.append
+        )
+        assert result["status"] == "waiting" and result["list_pages"] == 0
+        assert sleeps == [3] and datetime.fromisoformat(result["next_request_kst"]) == due

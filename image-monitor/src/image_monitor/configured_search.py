@@ -181,12 +181,19 @@ def preview(
                 "INSERT OR REPLACE INTO preferences VALUES ('next_request',?)", (value.isoformat(),)
             )
 
-    def visit(url):
+    def visit(url, *, wait_for_slot=False):
         before = now()
         row = db.execute("SELECT value FROM preferences WHERE key='next_request'").fetchone()
         if row and (due := datetime.fromisoformat(row[0])) > before:
             result["next_request_kst"] = due.astimezone(SEOUL).isoformat()
-            return False
+            remaining = due - before
+            if not wait_for_slot or remaining > INTERVAL:
+                return False
+            result["startup_wait_seconds"] = remaining.total_seconds()
+            sleep(remaining.total_seconds())
+            before = now()
+            if before < due:
+                return False
         set_due(before + INTERVAL)
         try:
             response = page.goto(url, wait_until="domcontentloaded", timeout=30_000)
@@ -208,7 +215,7 @@ def preview(
             return False
         return True
 
-    if not visit(profile.url()):
+    if not visit(profile.url(), wait_for_slot=True):
         return result
     try:
         listing = inspect_list(
@@ -347,6 +354,10 @@ def summary_ko(result):
         "setup_failed": "설정 또는 브라우저 실행 단계에서 중단했습니다.",
     }
     parts = [messages[result["status"]]]
+    if result["status"] in {"waiting", "server_wait"} and "next_request_kst" in result:
+        parts.append(f"다음 요청 가능 시각 {result['next_request_kst']} (한국 시간).")
+    if "startup_wait_seconds" in result:
+        parts.append(f"시작 시 예약된 대기 시간 {result['startup_wait_seconds']:.1f}초.")
     if "ordinary_rows" in result:
         parts.append(
             f"일반 글 {result['ordinary_rows']}건 중 목록 날짜 기준 범위 안 "

@@ -13,6 +13,7 @@ from image_monitor.configured_search import (
     last_settings,
     open_profiles,
     preview,
+    search_trial,
 )
 from image_monitor.dcinside import DCSnapshotError
 from image_monitor.list_links import SEARCH_TYPES, validate_list_url
@@ -76,7 +77,8 @@ class Clock:
         self.value += timedelta(seconds=seconds)
 
 
-def test_configured_form_in_a_real_browser(browser, monkeypatch):
+@pytest.mark.parametrize(("button", "count"), [("첫 페이지 시험", 1), ("두 주기 시험", 2)])
+def test_configured_form_in_a_real_browser(browser, monkeypatch, button, count):
     # Run the complete chooser, including the submitted form and validation loop, headlessly.
     context = browser.new_context()
 
@@ -93,7 +95,7 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch):
             page.locator("[name=mode]").select_option("period")
             page.locator("[name=start]").fill("2026-11-25")
             page.locator("[name=end]").fill("2026-11-29")
-            page.get_by_role("button", name="첫 페이지 시험").click()
+            page.get_by_role("button", name=button).click()
             return original(expr, **(kwargs | {"timeout": 5000}))
 
         monkeypatch.setattr(page, "wait_for_function", submit)
@@ -101,7 +103,8 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch):
 
     owned = SimpleNamespace(new_page=make_page, is_connected=lambda: True, close=context.close)
     driver = SimpleNamespace(chromium=SimpleNamespace(launch=lambda **_: owned))
-    profile, accepted = choose_profile(driver, {"edge": "fixture"}, DEFAULTS)
+    profile, accepted, cycles = choose_profile(driver, {"edge": "fixture"}, DEFAULTS)
+    assert cycles == count
     assert accepted.utcoffset() == timedelta(0)
     assert (profile.browser, profile.search, profile.start, profile.end) == (
         "edge",
@@ -256,3 +259,57 @@ def test_startup_wait_cannot_navigate_before_deadline(tmp_path):
         )
         assert result["status"] == "waiting" and result["list_pages"] == 0
         assert sleeps == [3] and datetime.fromisoformat(result["next_request_kst"]) == due
+
+
+def test_queue_survives_restart_changed_front_page_and_gone_post(tmp_path, monkeypatch):
+    from image_monitor import configured_search as search
+
+    clock = Clock()
+    profile = SearchProfile.parse(DEFAULTS | {"mode": "since", "start": "2026-11-28"})
+    stamp = "2026.11.29 09:00:00"
+    generations = iter([[str(i) for i in range(7, 0, -1)], ["8", "7"], ["8"]])
+
+    def listing(*args, **kwargs):
+        return dict(
+            status="observed",
+            layout_status="unverified",
+            counts={"list_containers": 1},
+            rows_complete=True,
+            excluded_rows=[],
+            rows=[{"post_id": i, "published_at_raw": stamp} for i in next(generations)],
+        )
+
+    monkeypatch.setattr(search, "inspect_list", listing)
+    monkeypatch.setattr(
+        search,
+        "inspect_post",
+        lambda *args, **kwargs: {
+            "published_at": "2026-11-29T09:00:00+09:00",
+            "image_counts": {"included_unique": 4, "excluded": 0, "pending": 0},
+        },
+    )
+    docs = []
+
+    class Page:
+        def goto(self, url, **kwargs):
+            self.url = url
+            docs.append(url)
+            return SimpleNamespace(
+                status=404 if url.endswith("&no=6") else 200, header_value=lambda _: None
+            )
+
+        def locator(self, _):
+            return SimpleNamespace(evaluate=lambda *a, **kw: stamp)
+
+    page = Page()
+    path = tmp_path / "search.sqlite"
+    with closing(open_profiles(path)) as db:
+        first = preview(db, profile, page, now=clock.now, sleep=clock.sleep)
+        assert (first["new_candidates"], first["pending_candidates"]) == (7, 6)
+    with closing(open_profiles(path)) as db:
+        two = search_trial(db, profile, page, 2, now=clock.now, sleep=clock.sleep)
+        a, b = two["cycles"]
+        assert a["post_date_decision"] == "unavailable" and a["new_candidates"] == 1
+        assert not b["candidate_on_current_page"] and b["body_images"] == 4
+        assert b["pending_candidates"] == 5 and two["list_pages"] == 2
+        assert [url.split("&no=")[1] for url in docs if "&no=" in url] == ["7", "6", "5"]

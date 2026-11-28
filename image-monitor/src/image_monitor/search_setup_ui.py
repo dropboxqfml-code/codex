@@ -20,7 +20,8 @@ border:1px solid #8994a2;border-radius:4px;background:white;color:inherit}
 button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer}
 #error {color:#9a2730} #error:empty {display:none}
 @media(max-width:560px){main{margin:0;padding:20px}.row{display:block}}
-</style><main><h1>검색 설정</h1><p>검색 결과 첫 쪽과 게시글 본문 최대 한 건을 확인합니다.</p>
+</style><main><h1>검색 설정</h1>
+<p>한 주기마다 검색 결과 첫 쪽을 읽고 대기 중인 본문을 최대 한 건 확인합니다.</p>
 <form><label>브라우저<select name="browser"></select></label>
 <div class="row"><label>갤러리 종류<select name="kind"><option value="normal">일반 갤러리</option>
 <option value="minor">마이너 갤러리</option>
@@ -31,7 +32,8 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <label>조사 방식<select name="mode"></select></label>
 <div class="row"><label id="from">시작일 (한국 시간)<input type="date" name="start"></label>
 <label id="until">종료일 (포함)<input type="date" name="end"></label></div>
-<p id="error" role="alert"></p><button>첫 페이지 시험</button></form></main>
+<p id="error" role="alert"></p><button value="1">첫 페이지 시험</button>
+<button value="2">두 주기 시험</button></form></main>
 <script>
 const form=document.querySelector('form'), f=form.elements;
 function dates(){for(const [key,id,show] of [['start','from',f.mode.value!=='new'],
@@ -40,8 +42,9 @@ function dates(){for(const [key,id,show] of [['start','from',f.mode.value!=='new
 }f.end.min=f.start.value;}
 f.mode.onchange=dates;f.start.onchange=dates;
 form.onsubmit=e=>{e.preventDefault();window.submission=Object.fromEntries(new FormData(form));
+ window.submission.cycles=e.submitter?.value || '1';
  window.submission.start ||= '';window.submission.end ||= '';
- form.querySelector('button').disabled=true;};
+ for(const b of form.querySelectorAll('button'))b.disabled=true;};
 </script></html>"""
 
 
@@ -80,12 +83,15 @@ def choose_profile(driver, executables, settings):
                     return None
                 raise
             try:
-                return SearchProfile.parse(fields), datetime.now(UTC)
+                cycles = fields.pop("cycles")
+                if cycles not in ("1", "2"):
+                    raise ValueError("시험 횟수를 선택하세요.")
+                return SearchProfile.parse(fields), datetime.now(UTC), int(cycles)
             except ValueError as error:
                 page.evaluate(
                     """message=>{window.submission=null;
                   document.querySelector('#error').textContent=message;
-                  form.querySelector('button').disabled=false;}""",
+                  for(const b of form.querySelectorAll('button'))b.disabled=false;}""",
                     str(error),
                 )
     finally:

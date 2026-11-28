@@ -113,6 +113,13 @@ def open_profiles(path):
             scope TEXT PRIMARY KEY, started TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS search_candidates (
+            scope TEXT NOT NULL, post TEXT NOT NULL, first_seen TEXT NOT NULL,
+            uncertain INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+            unavailable INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(scope, post)
+        );
+        CREATE INDEX IF NOT EXISTS candidate_turn ON search_candidates
+            (scope, unavailable, attempts, first_seen, uncertain);
         CREATE TABLE IF NOT EXISTS inspected_posts (
             scope TEXT NOT NULL, post TEXT NOT NULL, published TEXT NOT NULL,
             decision TEXT NOT NULL, image_count INTEGER NOT NULL, PRIMARY KEY(scope, post)
@@ -244,30 +251,64 @@ def preview(
     if listing["status"] not in {"observed", "empty"} or listing["counts"]["list_containers"] != 1:
         return result | {"status": "list_requires_review"}
     checked = "page_checked" if listing["rows_complete"] else "partial_page"
-    eligible, unknown = [], []
-    for row in listing["rows"]:
-        decision = classify(_published(row["published_at_raw"])[0], bounds)
-        result[decision] += 1
-        if (
-            decision == "outside"
-            or db.execute(
-                "SELECT 1 FROM inspected_posts WHERE scope=? AND post=?", (key, row["post_id"])
-            ).fetchone()
-        ):
-            continue
-        (eligible if decision == "in_range" else unknown).append(row)
-    candidates = eligible or unknown
-    if not candidates:
+    result["new_candidates"] = 0
+    first_seen = now().isoformat()
+    present = set()
+    with db:
+        for row in listing["rows"]:
+            post_id = row["post_id"]
+            present.add(post_id)
+            decision = classify(_published(row["published_at_raw"])[0], bounds)
+            result[decision] += 1
+            if decision == "outside":
+                continue
+            inserted = db.execute(
+                """INSERT OR IGNORE INTO search_candidates(scope,post,first_seen,uncertain)
+                   SELECT ?,?,?,? WHERE NOT EXISTS
+                   (SELECT 1 FROM inspected_posts WHERE scope=? AND post=?)""",
+                (key, post_id, first_seen, decision == "unknown", key, post_id),
+            )
+            result["new_candidates"] += inserted.rowcount
+    result["pending_candidates"] = db.execute(
+        "SELECT COUNT(*) FROM search_candidates WHERE scope=? AND unavailable=0", (key,)
+    ).fetchone()[0]
+    candidate = db.execute(
+        """SELECT post FROM search_candidates WHERE scope=? AND unavailable=0
+           ORDER BY attempts, first_seen, uncertain, rowid LIMIT 1""",
+        (key,),
+    ).fetchone()
+    if candidate is None:
         return result | {"status": checked}
-    row = candidates[0]
+    post_id = candidate[0]
+    path = LIST_PATHS[profile.kind].replace("/lists/", "/view/")
+    expected = f"https://{HOST}{path}?id={profile.gallery}&no={post_id}"
+    if validate_post_url(expected)["post_id"] != post_id:
+        raise ValueError("Invalid stored candidate")
+    result["candidate_on_current_page"] = post_id in present
     result["stage"] = "post"
     due = datetime.fromisoformat(result["next_request_kst"])
     sleep(max(0, (due - now()).total_seconds()))
-    if not visit(row["canonical_url"]):
+    with db:
+        db.execute(
+            "UPDATE search_candidates SET attempts=attempts+1 WHERE scope=? AND post=?",
+            (key, post_id),
+        )
+    if not visit(expected):
+        if (
+            result["status"] == "http_error"
+            and result["http_status"] in {404, 410}
+            and page.url == expected
+        ):
+            with db:
+                db.execute(
+                    "UPDATE search_candidates SET unavailable=1 WHERE scope=? AND post=?",
+                    (key, post_id),
+                )
+            result.update(status=checked, post_date_decision="unavailable")
+            result["pending_candidates"] -= 1
         return result
     result["detail_pages"] = 1
     try:
-        expected = row["canonical_url"]
         if validate_post_url(page.url)["canonical_url"] != expected:
             raise ValueError("Post identity changed")
         published = page.locator(".gallview_head .gall_date").evaluate(
@@ -301,9 +342,37 @@ def preview(
     with db:
         db.execute(
             "INSERT OR IGNORE INTO inspected_posts VALUES (?,?,?,?,?)",
-            (key, row["post_id"], stamp, decision, result.get("body_images", 0)),
+            (key, post_id, stamp, decision, result.get("body_images", 0)),
         )
+        db.execute("DELETE FROM search_candidates WHERE scope=? AND post=?", (key, post_id))
+    result["pending_candidates"] -= 1
     return result | {"status": checked}
+
+
+def search_trial(db, profile, page, cycles, **options):
+    if type(cycles) is not int or cycles not in (1, 2):
+        raise ValueError("Choose one or two first-page checks")
+    turns = []
+    for _ in range(cycles):
+        turn = preview(db, profile, page, **options)
+        turns.append(turn)
+        if turn["status"] != "page_checked":
+            break
+    if cycles == 1:
+        return turns[0]
+    return {
+        "version": PUBLIC_VERSION,
+        "status": turns[-1]["status"],
+        "browser": profile.browser,
+        "date_mode": MODES[profile.mode],
+        "search_type": SEARCH_TYPES[profile.search],
+        "new_candidates": sum(t.get("new_candidates", 0) for t in turns),
+        "saved_files": 0,
+        "cycles_requested": cycles,
+        "cycles": turns,
+        "list_pages": sum(t["list_pages"] for t in turns),
+        "detail_pages": sum(t["detail_pages"] for t in turns),
+    }
 
 
 def run_setup(work_root: Path):
@@ -326,14 +395,18 @@ def run_setup(work_root: Path):
         selected = choose_profile(driver, executables, last_settings(db))
         if selected is None:
             return {"status": "cancelled", "version": PUBLIC_VERSION}
-        profile, accepted_at = selected
+        profile, accepted_at, cycles = selected
         with watch_run_lock(path, MONITOR_SCOPE):
             browser = driver.chromium.launch(
                 executable_path=str(executables[profile.browser]), headless=True, timeout=30_000
             )
             try:
-                return preview(
-                    db, profile, browser.new_page(accept_downloads=False), accepted_at=accepted_at
+                return search_trial(
+                    db,
+                    profile,
+                    browser.new_page(accept_downloads=False),
+                    cycles,
+                    accepted_at=accepted_at,
                 )
             finally:
                 browser.close()
@@ -353,6 +426,8 @@ def summary_ko(result):
         "inspection_failed": "페이지 확인 중 중단했습니다.",
         "setup_failed": "설정 또는 브라우저 실행 단계에서 중단했습니다.",
     }
+    if "cycles" in result:
+        return " ".join(f"{i}차: {summary_ko(turn)}" for i, turn in enumerate(result["cycles"], 1))
     parts = [messages[result["status"]]]
     if result["status"] in {"waiting", "server_wait"} and "next_request_kst" in result:
         parts.append(f"다음 요청 가능 시각 {result['next_request_kst']} (한국 시간).")
@@ -362,6 +437,11 @@ def summary_ko(result):
         parts.append(
             f"일반 글 {result['ordinary_rows']}건 중 목록 날짜 기준 범위 안 "
             f"{result['in_range']}건, 밖 {result['outside']}건, 미확정 {result['unknown']}건."
+        )
+    if "pending_candidates" in result:
+        parts.append(
+            f"신규 후보 {result['new_candidates']}건, "
+            f"남은 본문 후보 {result['pending_candidates']}건."
         )
     if result.get("detail_pages"):
         parts.append(f"본문 방문 {result['detail_pages']}건.")

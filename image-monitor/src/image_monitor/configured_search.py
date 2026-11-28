@@ -14,6 +14,7 @@ from urllib.parse import parse_qsl, urlsplit
 from image_monitor import PUBLIC_VERSION
 from image_monitor.artifact_files import _plain_path
 from image_monitor.dcinside import HOST, _published, inspect_post, validate_post_url
+from image_monitor.image_responses import name_evidence, observe_image_responses
 from image_monitor.list_links import LIST_PATHS, SEARCH_TYPES, build_list_url
 from image_monitor.native_probe import browser_executable
 from image_monitor.paths import SEOUL
@@ -124,7 +125,27 @@ def open_profiles(path):
             scope TEXT NOT NULL, post TEXT NOT NULL, published TEXT NOT NULL,
             decision TEXT NOT NULL, image_count INTEGER NOT NULL, PRIMARY KEY(scope, post)
         );
+        CREATE TABLE IF NOT EXISTS search_body_images (
+            scope TEXT NOT NULL, post TEXT NOT NULL, stable_key TEXT NOT NULL,
+            post_url TEXT NOT NULL, body_order INTEGER NOT NULL, display_url TEXT NOT NULL,
+            width INTEGER NOT NULL, height INTEGER NOT NULL, observed TEXT NOT NULL,
+            browser TEXT NOT NULL, response_status TEXT NOT NULL, header_name TEXT,
+            PRIMARY KEY(scope, post, stable_key)
+        );
     """)
+    with db:
+        first_inventory = db.execute(
+            "INSERT OR IGNORE INTO preferences VALUES ('image_inventory_version','1')"
+        )
+        if first_inventory.rowcount:
+            # Earlier releases retained the count only. Revisit those posts exactly once
+            # through the normal bounded candidate loop, even after they leave page one.
+            db.execute(
+                """INSERT OR IGNORE INTO search_candidates(scope,post,first_seen,uncertain)
+                   SELECT scope,post,?,0 FROM inspected_posts
+                   WHERE decision='in_range' AND image_count>0""",
+                (datetime.now(UTC).isoformat(),),
+            )
     return db
 
 
@@ -293,41 +314,44 @@ def preview(
             "UPDATE search_candidates SET attempts=attempts+1 WHERE scope=? AND post=?",
             (key, post_id),
         )
-    if not visit(expected):
-        if (
-            result["status"] == "http_error"
-            and result["http_status"] in {404, 410}
-            and page.url == expected
-        ):
-            with db:
-                db.execute(
-                    "UPDATE search_candidates SET unavailable=1 WHERE scope=? AND post=?",
-                    (key, post_id),
+    with observe_image_responses(page) as responses:
+        if not visit(expected):
+            if (
+                result["status"] == "http_error"
+                and result["http_status"] in {404, 410}
+                and page.url == expected
+            ):
+                with db:
+                    db.execute(
+                        "UPDATE search_candidates SET unavailable=1 WHERE scope=? AND post=?",
+                        (key, post_id),
+                    )
+                result.update(status=checked, post_date_decision="unavailable")
+                result["pending_candidates"] -= 1
+            return result
+        result["detail_pages"] = 1
+        try:
+            if validate_post_url(page.url)["canonical_url"] != expected:
+                raise ValueError("Post identity changed")
+            published = page.locator(".gallview_head .gall_date").evaluate(
+                "node => node.getAttribute('title') || node.textContent.trim()", timeout=10_000
+            )
+            stamp = _published(published)[0]
+            decision = classify(stamp, bounds)
+            if decision == "in_range":
+                post = inspect_post(
+                    page, expected_url=expected, observed_at=now(), include_dccon=False
                 )
-            result.update(status=checked, post_date_decision="unavailable")
-            result["pending_candidates"] -= 1
-        return result
-    result["detail_pages"] = 1
-    try:
-        if validate_post_url(page.url)["canonical_url"] != expected:
-            raise ValueError("Post identity changed")
-        published = page.locator(".gallview_head .gall_date").evaluate(
-            "node => node.getAttribute('title') || node.textContent.trim()", timeout=10_000
-        )
-        stamp = _published(published)[0]
-        decision = classify(stamp, bounds)
-        if decision == "in_range":
-            post = inspect_post(page, expected_url=expected, observed_at=now(), include_dccon=False)
-            if post["published_at"] != stamp:
-                return result | {"status": "post_date_uncertain"}
-            counts = post["image_counts"]
-        if validate_post_url(page.url)["canonical_url"] != expected:
-            raise ValueError("Post identity changed")
-    except Exception as error:
-        record_failure(error)
-        return result
-    finally:
-        set_due(now() + INTERVAL)
+                if post["published_at"] != stamp:
+                    return result | {"status": "post_date_uncertain"}
+                counts = post["image_counts"]
+            if validate_post_url(page.url)["canonical_url"] != expected:
+                raise ValueError("Post identity changed")
+        except Exception as error:
+            record_failure(error)
+            return result
+        finally:
+            set_due(now() + INTERVAL)
     result["post_date_decision"] = decision
     if decision == "unknown":
         return result | {"status": "post_date_uncertain"}
@@ -339,13 +363,48 @@ def preview(
         )
         if counts["pending"]:
             return result | {"status": "images_pending"}
+    images = post["images"] if decision == "in_range" else []
+    observed = now().isoformat()
+    hints = 0
+    seen_responses = 0
     with db:
+        for image in images:
+            evidence, name = name_evidence(image, responses)
+            db.execute(
+                """INSERT INTO search_body_images
+                   (scope,post,stable_key,post_url,body_order,display_url,width,height,
+                    observed,browser,response_status,header_name)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    key,
+                    post_id,
+                    image["stable_key"],
+                    expected,
+                    image["body_order"],
+                    image["display_url"],
+                    image["natural_width"],
+                    image["natural_height"],
+                    observed,
+                    profile.browser,
+                    evidence,
+                    name,
+                ),
+            )
+            hints += name is not None
+            seen_responses += evidence != "response_not_seen"
         db.execute(
-            "INSERT OR IGNORE INTO inspected_posts VALUES (?,?,?,?,?)",
+            """INSERT INTO inspected_posts VALUES (?,?,?,?,?)
+               ON CONFLICT(scope,post) DO UPDATE SET published=excluded.published,
+               decision=excluded.decision,image_count=excluded.image_count""",
             (key, post_id, stamp, decision, result.get("body_images", 0)),
         )
         db.execute("DELETE FROM search_candidates WHERE scope=? AND post=?", (key, post_id))
     result["pending_candidates"] -= 1
+    result.update(
+        recorded_images=len(images),
+        observed_image_responses=seen_responses,
+        response_filename_hints=hints,
+    )
     return result | {"status": checked}
 
 
@@ -449,5 +508,11 @@ def summary_ko(result):
         parts.append(
             f"본문 이미지 {result['body_images']}개, 제외 {result['excluded_images']}개, "
             f"확인 대기 {result['pending_images']}개."
+        )
+    if result.get("recorded_images"):
+        parts.append(
+            f"이미지 기록 {result['recorded_images']}개, "
+            f"응답 관찰 {result['observed_image_responses']}개, "
+            f"응답에서 읽은 파일명 후보 {result['response_filename_hints']}개."
         )
     return " ".join(parts)

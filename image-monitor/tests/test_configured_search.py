@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -160,7 +161,12 @@ def test_selected_search_first_page_body_exclusions_and_reopen(browser, tmp_path
             docs.append(route.request.url)
         if route.request.url in routes:
             content_type, payload = routes[route.request.url]
-            route.fulfill(status=200, content_type=content_type, body=payload)
+            headers = (
+                {"Content-Disposition": "inline; filename*=UTF-8''%EA%B7%B8%EB%A6%BC.png"}
+                if route.request.url == picture
+                else {}
+            )
+            route.fulfill(status=200, content_type=content_type, body=payload, headers=headers)
         else:
             route.abort()
 
@@ -177,10 +183,19 @@ def test_selected_search_first_page_body_exclusions_and_reopen(browser, tmp_path
                 out["excluded_images"],
             ) == (1, 1, 1, 4)
             assert out["saved_files"] == 0 and docs == [listing, post]
+            assert (
+                out["recorded_images"],
+                out["observed_image_responses"],
+                out["response_filename_hints"],
+            ) == (1, 1, 1)
             root = page.query_selector(".write_div")
             assert page.query_selector("#photo").evaluate(_IMAGE_JS, root)["eligible"]
             assert not page.query_selector("#preview").evaluate(_IMAGE_JS, root)["eligible"]
         with closing(open_profiles(path)) as reopened:
+            assert reopened.execute(
+                "SELECT post_url,body_order,display_url,width,height,header_name "
+                "FROM search_body_images"
+            ).fetchall() == [(post, 1, picture, 4, 3, "그림.png")]
             assert last_settings(reopened)["keyword"] == "그림"
             second = preview(reopened, profile, page, now=clock.now, sleep=clock.sleep)
             assert second["startup_wait_seconds"] == 60 and second["status"] == "page_checked"
@@ -215,6 +230,19 @@ def test_selected_search_first_page_body_exclusions_and_reopen(browser, tmp_path
             )
             routes[fresh.url()] = (routes[listing][0], rows.replace(stamp, fresh_stamp))
             routes[post] = (routes[post][0], body.replace(stamp, fresh_stamp))
+            reopened.execute("""CREATE TRIGGER reject_completion BEFORE INSERT ON inspected_posts
+                              BEGIN SELECT RAISE(ABORT, 'simulated failure'); END""")
+            with pytest.raises(sqlite3.IntegrityError):
+                preview(
+                    reopened, fresh, page, accepted_at=submitted, now=clock.now, sleep=clock.sleep
+                )
+            assert reopened.execute(
+                "SELECT count(*) FROM search_body_images WHERE scope=?", (fresh.identity(),)
+            ).fetchone() == (0,)
+            assert reopened.execute(
+                "SELECT count(*) FROM search_candidates WHERE scope=?", (fresh.identity(),)
+            ).fetchone() == (1,)
+            reopened.execute("DROP TRIGGER reject_completion")
             found = preview(
                 reopened, fresh, page, accepted_at=submitted, now=clock.now, sleep=clock.sleep
             )
@@ -285,12 +313,29 @@ def test_queue_survives_restart_changed_front_page_and_gone_post(tmp_path, monke
         "inspect_post",
         lambda *args, **kwargs: {
             "published_at": "2026-11-29T09:00:00+09:00",
+            "images": [
+                {
+                    "stable_key": str(n),
+                    "body_order": n,
+                    "display_url": f"https://example.test/{n}",
+                    "natural_width": 4,
+                    "natural_height": 3,
+                }
+                for n in range(1, 5)
+            ],
             "image_counts": {"included_unique": 4, "excluded": 0, "pending": 0},
         },
     )
     docs = []
 
     class Page:
+        def on(self, event, callback):
+            self.binding = (event, callback)
+
+        def remove_listener(self, event, callback):
+            assert self.binding == (event, callback)
+            self.binding = None
+
         def goto(self, url, **kwargs):
             self.url = url
             docs.append(url)
@@ -310,6 +355,24 @@ def test_queue_survives_restart_changed_front_page_and_gone_post(tmp_path, monke
         two = search_trial(db, profile, page, 2, now=clock.now, sleep=clock.sleep)
         a, b = two["cycles"]
         assert a["post_date_decision"] == "unavailable" and a["new_candidates"] == 1
+        assert b["recorded_images"] == 4 and b["response_filename_hints"] == 0
+        assert db.execute("SELECT count(*) FROM search_body_images").fetchone()[0] == 8
         assert not b["candidate_on_current_page"] and b["body_images"] == 4
         assert b["pending_candidates"] == 5 and two["list_pages"] == 2
         assert [url.split("&no=")[1] for url in docs if "&no=" in url] == ["7", "6", "5"]
+
+
+def test_upgrade_requeues_only_pre_inventory_positive_posts_once(tmp_path):
+    path = tmp_path / "old.sqlite"
+    with closing(sqlite3.connect(path)) as old, old:
+        old.executescript("""
+            CREATE TABLE inspected_posts(scope TEXT,post TEXT,published TEXT,decision TEXT,
+                image_count INTEGER, PRIMARY KEY(scope,post));
+            INSERT INTO inspected_posts VALUES ('a','1','then','in_range',2),
+                ('a','2','then','in_range',0), ('b','3','then','outside',0);
+        """)
+    with closing(open_profiles(path)) as db, db:
+        assert db.execute("SELECT scope,post FROM search_candidates").fetchall() == [("a", "1")]
+        db.execute("DELETE FROM search_candidates")
+    with closing(open_profiles(path)) as db:
+        assert db.execute("SELECT count(*) FROM search_candidates").fetchone()[0] == 0

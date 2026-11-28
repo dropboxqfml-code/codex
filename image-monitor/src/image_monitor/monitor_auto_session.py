@@ -102,8 +102,12 @@ def _record_list_pages(report, turn, *, during_native_save=False):
     if report.get("mode") == "automatic_monitor_session" and report.get("max_cycles") == 2:
         last["during_native_save"] = during_native_save
         last["new_candidates"] = _count(turn, "new_candidates")
+    elif during_native_save:
+        last["during_native_save"] = True
     elif recovery_trial and report.get("max_cycles") in (2, MAX_CATCH_UP_SCANS):
         last["new_candidates"] = _count(turn, "new_candidates")
+    if during_native_save and report.get("phase") == "foreground_hold":
+        last["during_foreground_hold"] = True
     if checks := public_date_cell_checks(turn.get("date_cell_checks"), numbers):
         last["date_cell_checks"] = checks
     if "historical_status" in turn:

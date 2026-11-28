@@ -148,6 +148,37 @@ def _describe_list_check(check):
     return described
 
 
+def _recovery_summary(report):
+    """Describe only verified recovery observations, even after a later review or wait."""
+    previous = report.get("previous_list_checks", [])
+    recent = report.get("recent_list_checks", [])
+    notes = []
+    for checks, label in ((previous[-1:], "이전 기록"), (recent[-2:], "이번 실행")):
+        positions = []
+        for check in checks:
+            if not isinstance(check, dict) or "recovery_status" not in check:
+                continue
+            try:
+                route = checked_gap_route(
+                    check, check.get("visited_page_numbers"), check.get("page_limit")
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+            position = f"{route['recovery_depth']}쪽"
+            if check.get("during_native_save") is True:
+                position += (
+                    "(저장 재개 대기 중)"
+                    if check.get("during_foreground_hold") is True
+                    else "(이미지 저장 중)"
+                )
+            if route["recovery_status"] == "completed":
+                position += "(이전 완료 지점 연결)"
+            positions.append(position)
+        if positions:
+            notes.append(f"{label} 복구 위치 {' → '.join(positions)}")
+    return ". ".join(notes) + "." if notes else None
+
+
 def _describe_result(report):
     result = report.copy()
     limit = report.get("max_cycles")
@@ -165,6 +196,10 @@ def _describe_result(report):
         }.get(report.get("reason"))
         if summary:
             result["list_test_summary_ko"] = summary
+    if report.get("mode") == "automatic_monitor_session" and (
+        recovery := _recovery_summary(report)
+    ):
+        result["recovery_summary_ko"] = recovery
     if report.get("mode") == "automatic_monitor_session" and limit == 2:
         summary = (
             f"목록 확인 {report['list_checks']}회"
@@ -175,6 +210,8 @@ def _describe_result(report):
             f"{report['newly_saved_files']}장."
         )
         checks = report["recent_list_checks"]
+        if "recovery_summary_ko" in result:
+            summary += " " + result["recovery_summary_ko"]
         if checks and checks[-1]["status"] == "partial":
             summary += " 마지막 목록 확인에서 이전 완료 지점까지 미확인 구간이 남았습니다."
         attempts = report.get("recent_collection_attempts", [])

@@ -208,6 +208,7 @@ def test_durable_list_work_while_writer_still_owns_its_post(
             report["foreground_resume_clicked"] is True
             and report["list_checks_during_foreground_hold"] == 2
         )
+        assert all(c.get("during_foreground_hold") for c in report["recent_list_checks"])
     if stop_with_chrome:
         assert report["status"] == "auto_monitor_stopped", report
         assert report["list_checks"] == report["new_candidates"] == 2
@@ -241,3 +242,79 @@ def test_durable_list_work_while_writer_still_owns_its_post(
                 assert status == "blocked"
             else:
                 assert status == "waiting" and due >= clock.now() + timedelta(seconds=599)
+
+
+def test_list_only_depth_sixteen_continues_during_image_save(monkeypatch, pilot, session_data):
+    from test_monitor_long_gap import SearchFeed, read_state
+
+    from image_monitor.auto_monitor_cli import _describe_result
+
+    data = session_data
+    clock = FakeClock(datetime.now(UTC) + timedelta(seconds=62))
+    feed = SearchFeed(list(range(50, 0, -1)), window_size=11)
+    assert feed.run(data.watch, clock)["status"] == "baseline"
+    checkpoint, _ = read_state(data.watch)
+    feed.ids[:0] = range(249, 50, -1)
+
+    def scan(root, *, clock, **kwargs):
+        return feed.run(root, clock)
+
+    def list_trial():
+        return run_auto_monitor(
+            data.watch, None, None, clock=clock, list_only=True, max_cycles=8, scan_runner=scan
+        )
+
+    for _ in range(20):
+        if feed.run(data.watch, clock).get("recovery_depth") == 8:
+            break
+    trial = list_trial()
+    assert trial["reason"] == "cycle_limit_reached" and trial["last_list"]["recovery_depth"] == 16
+    assert trial["files_verified"] == 0
+    _, known = read_state(data.watch)
+
+    events, browsers = [], []
+    detail, save = local_workers(monkeypatch, pilot, clock, events, browsers)
+    write_image = post_worker.save_body_image
+    saved = []
+    concurrent_list = Event()
+
+    def slow_first_image(*args, **kwargs):
+        if not saved:
+            feed.ids.insert(0, 250)
+            clock.wait(61)
+            assert concurrent_list.wait(45), "List recovery did not finish while saving the image"
+        saved.append(kwargs["post_url"])
+        return write_image(*args, **kwargs)
+
+    def progress(report):
+        if report["phase"] == "scanned_during_save":
+            concurrent_list.set()
+
+    monkeypatch.setattr(post_worker, "save_body_image", slow_first_image)
+    result = run_auto_monitor(
+        data.watch,
+        data.legacy,
+        data.batch,
+        max_cycles=2,
+        clock=clock,
+        scan_runner=scan,
+        on_progress=progress,
+        collect_runner=partial(
+            monitor_collect.collect_session_turn, detail_runner=detail, save_runner=save
+        ),
+    )
+    assert result["status"] == "auto_monitor_completed", result
+    assert result["list_checks_during_save"] == 1
+    assert [c["recovery_depth"] for c in result["recent_list_checks"]] == [17, 18]
+    assert result["newly_saved_files"] == result["posts_saved"] == len(set(saved)) == 2
+    assert len(list(data.batch.glob("tasks/*/session-*/images/**/001.png"))) == 2
+    assert all(browser.browser_closed for browser in browsers)
+    current, found = read_state(data.watch)
+    assert current == checkpoint and known.items() <= found.items() and "250" in found
+    summary = _describe_result(result)["auto_test_summary_ko"]
+    assert "이전 기록 복구 위치 16쪽" in summary and "17쪽 → 18쪽(이미지 저장 중)" in summary
+    clock.wait(60)
+    assert list_trial()["reason"] == "list_coverage_confirmed"
+    current, final = read_state(data.watch)
+    assert current != checkpoint and found.items() <= final.items()
+    assert set(final) == {str(post) for post in feed.ids if post > 50}

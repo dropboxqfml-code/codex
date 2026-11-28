@@ -50,6 +50,8 @@ def main() -> int:
         "watch-demo", help="Create a local synthetic watch demo; no network or native UI"
     )
     watch_demo_parser.add_argument("--db", type=Path, required=True)
+    setup = commands.add_parser("search-setup", help="Configure a bounded first-page search")
+    setup.add_argument("--work-root", type=Path, required=True)
     monitor = commands.add_parser(
         "monitor", help="Open the local list-monitoring screen; start watching explicitly"
     )
@@ -168,6 +170,18 @@ def main() -> int:
         "--post-url", help="Public DCInside post URL; defaults to the reviewed design example"
     )
     args = parser.parse_args()
+    if args.command == "search-setup":
+        from image_monitor.configured_search import run_setup, summary_ko
+
+        try:
+            result = run_setup(args.work_root)
+        except KeyboardInterrupt:
+            result = {"status": "cancelled"}
+        except Exception as error:
+            result = {"status": "setup_failed", "error_type": type(error).__name__}
+        result["summary_ko"] = summary_ko(result)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["status"] in {"page_checked", "cancelled"} else 2
     if args.command == "test-list-recovery":
         from image_monitor.auto_monitor_cli import run_auto_monitor_cli
 

@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.40 Windows 검색 설정 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.40.zip?raw=1)
+
+ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 더블클릭하세요. 첫 페이지와 본문 최대 한 건을 확인하고 결과 TXT를 엽니다.
+
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 
 사용자 v20 결과에서 기존 JPEG 한 개의 재검증·미리보기 캐시 준비·정상 종료를 확인했습니다.

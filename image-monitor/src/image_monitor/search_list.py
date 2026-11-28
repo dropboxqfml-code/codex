@@ -589,9 +589,10 @@ def parse_list_snapshot(
     observed_at: datetime,
     layout_status: str = "unverified",
     _capture_date_rows=None,
+    search_type=SEARCH_TYPE,
 ) -> dict:
     """Map bounded public DOM metadata; structural review never enables a queue."""
-    target = validate_list_url(expected_url)
+    target = validate_list_url(expected_url, search_type=search_type)
     aware(observed_at)
     if layout_status not in {"unverified", "fixture_validated"} or not isinstance(raw, dict):
         raise list_snapshot_error(
@@ -599,7 +600,7 @@ def parse_list_snapshot(
         )
     diagnostics = _safe_diagnostics(raw.get("diagnostics"))
     try:
-        current = validate_list_url(raw.get("document_url"))
+        current = validate_list_url(raw.get("document_url"), search_type=search_type)
     except DCSnapshotError as error:
         raise list_snapshot_error(
             "snapshot_parse",
@@ -676,7 +677,7 @@ def parse_list_snapshot(
             )
         try:
             link_url = _absolute_link(entry.get("href"), target["canonical_url"])
-            candidate = validate_list_url(link_url)
+            candidate = validate_list_url(link_url, search_type=search_type)
             if _scope(candidate) != _scope(target):
                 reason = "different_scope"
             elif candidate["canonical_url"] == target["canonical_url"]:
@@ -994,7 +995,9 @@ LIST_DOM_JS = r"""(options) => {
      /^(AD|광고)$/i.test(numberText||''),
     is_pinned:row.matches('.notice,.ub-notice,.notice_row')||numberText==='공지',
     field_counts:{number:number.count,author:author.count,date:date.count},
-    author_raw:text(author.node,500),published_at_raw:text(date.node,100),
+    author_raw:text(author.node,500),
+    published_at_raw:(options.fullDates && date.node?.getAttribute('title')?.slice(0,100))
+      || text(date.node,100),
     all_link_total:allLinks.length,all_links:allLinks.slice(0,options.maxLinks).map(link=>({
      href:link.getAttribute('href')})),
     link_total:links.length,links:links.slice(0,options.maxLinks).map(link=>({
@@ -1016,9 +1019,11 @@ def inspect_list(
     observed_at: datetime,
     timeout_ms: int = 15_000,
     _capture_date_rows=None,
+    search_type=SEARCH_TYPE,
+    full_dates=False,
 ) -> dict:
     """Observe the already-open DOM once; never navigate, click, or read response bytes."""
-    target = validate_list_url(expected_url)
+    target = validate_list_url(expected_url, search_type=search_type)
     aware(observed_at)
     if type(timeout_ms) is not int or not 1 <= timeout_ms <= 120_000:
         raise DCSnapshotError("Invalid list inspection timeout")
@@ -1026,7 +1031,7 @@ def inspect_list(
 
     def identity(phase):
         try:
-            current = validate_list_url(page.url)
+            current = validate_list_url(page.url, search_type=search_type)
         except DCSnapshotError as error:
             raise list_snapshot_error(
                 "document_identity", phase + "_url_invalid", "Invalid observed list URL"
@@ -1046,6 +1051,7 @@ def inspect_list(
             {
                 "selectors": SELECTORS,
                 "maxRows": MAX_ROWS,
+                "fullDates": full_dates,
                 "maxLinks": MAX_LINKS_PER_ROW,
                 "maxPagination": MAX_PAGINATION,
                 "maxListCandidates": MAX_LIST_CANDIDATES,
@@ -1071,6 +1077,7 @@ def inspect_list(
             expected_url=expected_url,
             observed_at=observed_at,
             _capture_date_rows=_capture_date_rows,
+            search_type=search_type,
         )
     except DCSnapshotError:
         raise

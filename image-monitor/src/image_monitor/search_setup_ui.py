@@ -1,0 +1,93 @@
+"""A local settings form; the selected site's first request is made after submission."""
+
+from datetime import UTC, datetime
+
+from image_monitor.configured_search import MODES, SearchProfile
+from image_monitor.list_links import SEARCH_TYPES
+
+FORM = """<!doctype html><html lang="ko"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';
+ script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Image Monitor · 검색 설정</title>
+<style>
+* {box-sizing:border-box} body {background:#f5f6f8;color:#202a37;margin:0;
+font:16px/1.5 'Malgun Gothic',system-ui,sans-serif} main {max-width:640px;margin:5vh auto;
+background:white;padding:28px 36px;border:1px solid #d6dce3;border-radius:12px}
+h1 {font-size:26px;margin:0 0 6px} p {margin:0 0 20px} label {display:block;font-weight:600}
+input,select,button {font:inherit;padding:8px 10px} input,select {width:100%;margin:4px 0 12px;
+border:1px solid #8994a2;border-radius:4px;background:white;color:inherit}
+.row {display:grid;grid-template-columns:1fr 1.7fr;gap:12px} [hidden]{display:none}
+button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer}
+#error {color:#9a2730} #error:empty {display:none}
+@media(max-width:560px){main{margin:0;padding:20px}.row{display:block}}
+</style><main><h1>검색 설정</h1><p>검색 결과 첫 쪽과 게시글 본문 최대 한 건을 확인합니다.</p>
+<form><label>브라우저<select name="browser"></select></label>
+<div class="row"><label>갤러리 종류<select name="kind"><option value="normal">일반 갤러리</option>
+<option value="minor">마이너 갤러리</option>
+<option value="mini">미니 갤러리</option></select></label>
+<label>갤러리 ID 또는 목록 주소<input name="gallery" required maxlength="4096"></label></div>
+<div class="row"><label>검색 범위<select name="search"></select></label>
+<label>키워드<input name="keyword" required maxlength="200"></label></div>
+<label>조사 방식<select name="mode"></select></label>
+<div class="row"><label id="from">시작일 (한국 시간)<input type="date" name="start"></label>
+<label id="until">종료일 (포함)<input type="date" name="end"></label></div>
+<p id="error" role="alert"></p><button>첫 페이지 시험</button></form></main>
+<script>
+const form=document.querySelector('form'), f=form.elements;
+function dates(){for(const [key,id,show] of [['start','from',f.mode.value!=='new'],
+ ['end','until',f.mode.value==='period']]){
+ document.getElementById(id).hidden=!show; f[key].disabled=!show;f[key].required=show;
+}f.end.min=f.start.value;}
+f.mode.onchange=dates;f.start.onchange=dates;
+form.onsubmit=e=>{e.preventDefault();window.submission=Object.fromEntries(new FormData(form));
+ window.submission.start ||= '';window.submission.end ||= '';
+ form.querySelector('button').disabled=true;};
+</script></html>"""
+
+
+def choose_profile(driver, executables, settings):
+    from playwright.sync_api import Error
+
+    preferred = (
+        settings["browser"] if settings["browser"] in executables else next(iter(executables))
+    )
+    browser = driver.chromium.launch(executable_path=str(executables[preferred]), headless=False)
+    try:
+        page = browser.new_page(viewport={"width": 880, "height": 720})
+        page.set_content(FORM)
+        page.evaluate(
+            """({fields,choices})=>{
+          for(const [key,items] of Object.entries(choices))
+            for(const [value,label] of Object.entries(items))
+              form.elements[key].add(new Option(label,value));
+          for(const [key,value] of Object.entries(fields)) form.elements[key].value=value;
+          dates();
+        }""",
+            {
+                "fields": settings | {"browser": preferred},
+                "choices": {
+                    "browser": {name: name.title() for name in executables},
+                    "search": SEARCH_TYPES,
+                    "mode": MODES,
+                },
+            },
+        )
+        while True:
+            try:
+                fields = page.wait_for_function("()=>window.submission", timeout=0).json_value()
+            except Error:
+                if page.is_closed() or not browser.is_connected():
+                    return None
+                raise
+            try:
+                return SearchProfile.parse(fields), datetime.now(UTC)
+            except ValueError as error:
+                page.evaluate(
+                    """message=>{window.submission=null;
+                  document.querySelector('#error').textContent=message;
+                  form.querySelector('button').disabled=false;}""",
+                    str(error),
+                )
+    finally:
+        if browser.is_connected():
+            browser.close()

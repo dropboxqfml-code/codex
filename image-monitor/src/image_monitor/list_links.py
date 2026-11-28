@@ -17,6 +17,12 @@ LIST_PATHS = {
     "mini": "/mini/board/lists/",
 }
 SEARCH_TYPE = "search_subject_memo"
+SEARCH_TYPES = {
+    SEARCH_TYPE: "제목+내용",
+    "search_subject": "제목",
+    "search_memo": "내용",
+    "search_name": "글쓴이",
+}
 _LIST_KEYS = {"id", "s_type", "s_keyword", "page", "search_pos", "search_head", "exception_mode"}
 
 # Only these registered tokens may appear in a public rejection diagnostic.
@@ -124,8 +130,8 @@ def _check_link_text(url):
         _fail("Invalid list URL", "malformed_percent_encoding")
 
 
-def validate_list_url(url: str) -> dict:
-    """Validate one exact title/body search; preserve filters and numeric cursor.
+def validate_list_url(url: str, *, search_type=SEARCH_TYPE) -> dict:
+    """Validate one exact requested search; preserve filters and numeric cursor.
 
     Missing page means page 1. A missing or explicitly empty search_pos means the
     latest window. Canonical URLs state the page and omit the latest cursor.
@@ -172,8 +178,8 @@ def validate_list_url(url: str) -> dict:
             )
         except DCSnapshotError as error:
             raise _ListURLError("Invalid gallery ID", "invalid_gallery_id") from error
-        if values.get("s_type") != SEARCH_TYPE:
-            _fail("Expected an exact title/body search", "unexpected_search_type")
+        if search_type not in SEARCH_TYPES or values.get("s_type") != search_type:
+            _fail("Expected the selected search type", "unexpected_search_type")
         keyword = values.get("s_keyword")
         if not _query_text(keyword, maximum=200):
             _fail("Invalid list search keyword", "invalid_keyword")
@@ -190,7 +196,7 @@ def validate_list_url(url: str) -> dict:
             navigation["exception_mode"] = values["exception_mode"]
         query = {
             "id": identity["gallery_id"],
-            "s_type": SEARCH_TYPE,
+            "s_type": search_type,
             "s_keyword": keyword,
             "page": str(page),
         }
@@ -200,7 +206,7 @@ def validate_list_url(url: str) -> dict:
         return {
             "gallery_type": kind,
             "gallery_id": identity["gallery_id"],
-            "search_type": SEARCH_TYPE,
+            "search_type": search_type,
             "keyword": keyword,
             "page": page,
             "search_pos": search_pos,
@@ -214,7 +220,13 @@ def validate_list_url(url: str) -> dict:
 
 
 def build_list_url(
-    gallery_type: str, gallery_id: str, keyword: str, page: int = 1, search_pos: str | None = None
+    gallery_type: str,
+    gallery_id: str,
+    keyword: str,
+    page: int = 1,
+    search_pos: str | None = None,
+    *,
+    search_type=SEARCH_TYPE,
 ) -> str:
     """Construct a fresh search URL; default latest scan never inherits a cursor."""
     if (
@@ -226,12 +238,12 @@ def build_list_url(
         raise DCSnapshotError("Invalid list construction options")
     if not isinstance(gallery_id, str) or not _query_text(keyword, maximum=200):
         raise DCSnapshotError("Invalid list construction options")
-    query = {"id": gallery_id, "s_type": SEARCH_TYPE, "s_keyword": keyword, "page": str(page)}
+    query = {"id": gallery_id, "s_type": search_type, "s_keyword": keyword, "page": str(page)}
     cursor = _cursor(search_pos)
     if cursor is not None:
         query["search_pos"] = cursor
     url = "https://" + HOST + LIST_PATHS[gallery_type] + "?" + urlencode(query)
-    return validate_list_url(url)["canonical_url"]
+    return validate_list_url(url, search_type=search_type)["canonical_url"]
 
 
 def _value_category(key, value, expected_scope):
@@ -250,7 +262,11 @@ def _value_category(key, value, expected_scope):
     if key == "search_pos":
         return "signed_integer" if re.fullmatch(r"-?[0-9]{1,20}", value) else "invalid"
     if key == "s_type":
-        return "exact_search_type" if value == SEARCH_TYPE else "other_search_type"
+        return (
+            "exact_search_type"
+            if value == expected_scope.get("search_type", SEARCH_TYPE)
+            else "other_search_type"
+        )
     if key == "id" and not re.fullmatch(r"[A-Za-z0-9_]{1,64}", value):
         return "invalid"
     if key == "s_keyword" and not _query_text(value, maximum=200):
@@ -358,7 +374,7 @@ def classify_rejected_list_link(href, base, expected_scope=None) -> dict:
             reasons.append("malformed_url")
         return result
     try:
-        candidate = validate_list_url(absolute)
+        candidate = validate_list_url(absolute, search_type=scope.get("search_type", SEARCH_TYPE))
     except _ListURLError as error:
         if error.reason_code not in reasons:
             reasons.append(error.reason_code)

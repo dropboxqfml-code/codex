@@ -24,6 +24,7 @@ _HEADER_FIELDS = ("title", "nickname", "ip_display", "published_at_raw")
 _EXCLUSION_REASONS = {
     "body_dccon",
     "comment_content",
+    "external_link_preview",
     "irrelevant_body_content",
     "video_content",
 }

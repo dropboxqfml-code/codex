@@ -497,6 +497,21 @@ DIAGNOSTICS_JS = r"""() => {
  return result;
 }"""
 
+# Used both during discovery and immediately before native input on the same image.
+EXTERNAL_PREVIEW_JS = """img => {
+ const url=value=>{try{return new URL(value,document.baseURI)}catch{return null}};
+ const source=url(img.currentSrc||img.src);
+ if(source && (source.hostname==='ytimg.com'||source.hostname.endsWith('.ytimg.com')||
+   source.hostname==='img.youtube.com'))return true;
+ const anchor=img.closest('a[href]');
+ if(!anchor)return false;
+ const target=url(anchor.getAttribute('href'));
+ return !!(target && ['https:','http:'].includes(target.protocol) &&
+   target.hostname!==location.hostname && target.hostname!=='dcinside.com' &&
+   !target.hostname.endsWith('.dcinside.com') && target.href!==source?.href);
+}"""
+
+
 RAW_JS = """root => {
  const identifiers=node=>Object.fromEntries([...node.attributes].filter(a=>
   /^(data-(file|image|attachment)[a-z0-9_-]*|file_no|data-no|data-id)$/.test(a.name))
@@ -533,6 +548,7 @@ RAW_JS = """root => {
     return 'irrelevant_body_content';
    if(node.matches('.dccon,.written_dccon,.dccon_img,[data-dccon]'))return 'body_dccon';
   }
+  if((EXTERNAL_PREVIEW)(img))return 'external_link_preview';
   try{const u=new URL(img.currentSrc||img.src);
    if(u.hostname==='dccon.dcinside.com')return 'body_dccon';}
   catch(_error){}
@@ -557,7 +573,7 @@ RAW_JS = """root => {
    identity:img.getAttribute('data-file-identity')||null,
    attachment_key:img.getAttribute('data-attachment-key')||null,
    external:img.getAttribute('data-external-image')==='true',id_attributes:identifiers(img)}))};
-}"""
+}""".replace("EXTERNAL_PREVIEW", EXTERNAL_PREVIEW_JS)
 
 LOAD_JS = """async (img, budget) => {
  const end=performance.now()+budget;

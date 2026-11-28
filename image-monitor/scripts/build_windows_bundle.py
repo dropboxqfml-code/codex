@@ -26,6 +26,7 @@ def main():
         ".gitignore",
         "README.md",
         "RUN_WINDOWS_TEST.cmd",
+        "START_IMAGE_MONITOR.cmd",
         "RETRY_WINDOWS_TEST.cmd",
         "RUN_CHROME_TEST.cmd",
         "RETRY_CHROME_TEST.cmd",

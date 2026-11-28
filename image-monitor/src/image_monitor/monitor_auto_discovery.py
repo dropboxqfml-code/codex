@@ -432,6 +432,8 @@ def run_auto_discovery(
                 ):
                     evidence["stage"] = "partial_check"
                 result = _review(stage, closed, evidence)
+                if evidence and "committed_new_candidates" in evidence:
+                    result["new_candidates"] = evidence["committed_new_candidates"]
                 if eligibility == "waiting" and _can_recheck_order(
                     queue, before, after, evidence, historical_source, raw, page_limit
                 ):

@@ -226,7 +226,10 @@ def main() -> int:
                     QueueStore(database, read_only=True, immutable=immutable) as queue,
                 ):
                     evidence = read_latest_list_diagnosis(queue, MONITOR_SCOPE)
-                review = describe_list_review(previous_list_review(args.work_root))
+                stored = previous_list_review(args.work_root, include_order_replay=True)
+                if stored and "order_replay" in stored:
+                    report["order_replay"] = stored["order_replay"]
+                review = describe_list_review(stored)
                 report["list_diagnosis"] = evidence
                 report["previous_list_review"] = review
                 report["status"] = (

@@ -9,7 +9,9 @@ from image_monitor.candidate_save_selection import _database_path
 from image_monitor.list_inspection_failure import inspection_page_numbers, public_inspection_failure
 from image_monitor.monitor_diagnosis import MAX_DIAGNOSIS_BYTES
 from image_monitor.monitor_gap_report import public_recovery_pages
+from image_monitor.monitor_order_replay import build_order_replay
 from image_monitor.queue import QueueStore
+from image_monitor.search_list import MAX_ROWS
 from image_monitor.watch_diagnosis import (
     _TRANSPORT,
     _TRANSPORT_ERRORS,
@@ -209,6 +211,9 @@ def public_list_review(value):
         and (order["issue"] != "increase_across_pages" or len(numbers) >= 2)
     ):
         result["order_check"] = {k: order[k] for k in ("visit", "page", "issue")}
+        added = value.get("committed_new_candidates")
+        if type(added) is int and 0 <= added <= MAX_ROWS * len(numbers):
+            result["committed_new_candidates"] = added
         increases = order.get("adjacent_increases")
         total = result["pages"][-1].get("ordinary_rows")
         if (
@@ -410,6 +415,7 @@ def _bound_review(database, queue, scan, raw, stage):
             "gap_reason": scan["gap_reason"],
             "planner_issue": result.get("planner_issue"),
             "visited_page_numbers": numbers,
+            "committed_new_candidates": added,
             "pages": [
                 checked
                 | date_cell_diagnosis(page, checked["profile_issue"])
@@ -467,7 +473,27 @@ def current_list_review(database, queue, before, after, raw, *, stage):
         return None
 
 
-def previous_list_review(watch_root):
+def _order_replay(database, queue, latest, review):
+    """Project at most two consecutive receipt-bound scans in one read transaction."""
+    scans = [(latest, review)]
+    previous = queue.connection.execute(
+        f"SELECT * FROM watch_scans WHERE {_SCOPE_WHERE} AND generation=? "
+        "AND complete=0 AND gap_reason='order_unverified' "
+        "AND length(CAST(result_json AS BLOB))<=? AND length(CAST(checkpoint_json AS BLOB))<=?",
+        (*MONITOR_SCOPE.key(), latest["generation"] - 1, MAX_DIAGNOSIS_BYTES, MAX_DIAGNOSIS_BYTES),
+    ).fetchone()
+    if previous is not None:
+        try:
+            parent = _record(previous)
+            prior = _bound_review(database, queue, parent, None, "stored_scan")
+            if prior and prior.get("order_check"):
+                scans.insert(0, (parent, prior))
+        except _UNAVAILABLE:
+            pass  # An unreadable parent must not hide an independently verified latest scan.
+    return build_order_replay(scans)
+
+
+def previous_list_review(watch_root, *, include_order_replay=False):
     """Explain the latest committed generation only when it records a review-compatible stop."""
     try:
         database = _plain_path(Path(watch_root).absolute() / "watch.sqlite")
@@ -492,6 +518,11 @@ def previous_list_review(watch_root):
                 return None
             if result.get("watch_status") == "watch_test_failed":
                 result["stage"] = "watch_result"
+            if include_order_replay and result.get("order_check"):
+                try:
+                    result["order_replay"] = _order_replay(database, queue, scan, result)
+                except _UNAVAILABLE:
+                    pass
             return result
     except _UNAVAILABLE:
         return None

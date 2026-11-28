@@ -411,6 +411,7 @@ def _session(roots, report, *, clock, should_stop, on_progress, scan_runner, col
     inspection_retry_pending = False
     pending_scan = None
     order_retry_pending = False
+    stored_only = False
     while True:
         if pending_scan is None and stop_requested(should_stop):
             return _finish(report, "stopped", "requested_stop")
@@ -440,7 +441,7 @@ def _session(roots, report, *, clock, should_stop, on_progress, scan_runner, col
                 roots[0], clock=clock, interval_seconds=interval, should_stop=should_stop
             )
         else:
-            if report["list_checks"] != report["max_cycles"]:
+            if not stored_only and report["list_checks"] != report["max_cycles"]:
                 overlap = _NativeSaveLists(
                     roots[0],
                     report,
@@ -465,7 +466,12 @@ def _session(roots, report, *, clock, should_stop, on_progress, scan_runner, col
                 hold_stopped, on_hold, lambda: _progress(report, "collecting", on_progress)
             )
             with control.activate(), list_checks_during_save(overlap.window if overlap else None):
-                turn = collect_runner(*roots, clock=clock, should_stop=should_stop)
+                turn = collect_runner(
+                    *roots,
+                    clock=clock,
+                    should_stop=should_stop,
+                    **({"stored_only": True} if stored_only else {}),
+                )
             if control.waited:
                 report["foreground_resume_clicked"] = control.resumed
         status = turn["status"]
@@ -484,6 +490,9 @@ def _session(roots, report, *, clock, should_stop, on_progress, scan_runner, col
                 review := public_list_review(turn.get("review"))
             ):
                 report["last_list"]["review"] = review
+                if status == "review" and "committed_new_candidates" in review:
+                    # Only the owner processes a terminal turn, including handoff after a save.
+                    report["new_candidates"] += review["committed_new_candidates"]
                 if (
                     status == "review"
                     and reason == "list_scan_requires_review"
@@ -491,8 +500,15 @@ def _session(roots, report, *, clock, should_stop, on_progress, scan_runner, col
                     and closed is True
                     and review.get("order_check")
                     and turn.get("order_recheck_at")
-                    and not order_retry_pending
                 ):
+                    if order_retry_pending:
+                        # Coverage remains open. One independent writer turn may consume only
+                        # an existing body permit, after the usual service deadline and checks.
+                        stored_only = True
+                        report["stored_save_check_after_order_review"] = True
+                        phase = "collecting"
+                        due = None
+                        continue
                     due = _stored_time(turn["order_recheck_at"])
                     if due > turn_started_at:
                         order_retry_pending = True
@@ -534,6 +550,14 @@ def _session(roots, report, *, clock, should_stop, on_progress, scan_runner, col
             return _finish(report, "blocked", reason)
         if phase == "collecting" and turn["native_save_tasks_started"] is None:
             return _finish(report, "review", reason or "native_save_attempt_unconfirmed")
+        if stored_only and phase == "collecting":
+            if closed is not True:
+                return _finish(report, "review", "owned_browser_cleanup_unconfirmed")
+            if status in _FINISHED_COLLECTIONS:
+                return _finish(report, "review", "list_scan_requires_review")
+            if status in {"monitor_collect_waiting", "monitor_collect_foreground_retry_pending"}:
+                return _finish(report, "waiting", reason)
+            return _finish(report, "review", reason or "automatic_turn_requires_review")
         if status in {"waiting", "monitor_collect_waiting"}:
             if closed is False or (phase == "collecting" and closed is not True):
                 return _finish(report, "review", "owned_browser_cleanup_unconfirmed")

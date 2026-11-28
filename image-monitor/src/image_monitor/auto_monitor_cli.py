@@ -273,6 +273,8 @@ def _describe_result(report):
                 summary += " " + review["observation_ko"]
                 if retries := report.get("order_retries_scheduled"):
                     summary += f" 순서 재확인을 {retries}회 예약했습니다."
+        if report.get("stored_save_check_after_order_review"):
+            summary += " 복구 위치를 유지하고, 본문 확인을 마친 글의 저장 대기열을 확인했습니다."
         result["auto_test_summary_ko"] = summary
     for key in ("previous_list_review", "last_inspection_retry", "last_order_retry"):
         if key in result:

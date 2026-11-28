@@ -84,6 +84,7 @@ def _collect(
     save_runner,
     *,
     session_turn,
+    stored_only=False,
     should_stop,
     during_native_save,
 ):
@@ -96,6 +97,7 @@ def _collect(
         max_new_details=1 if session_turn else MAX_NEW_DETAILS,
         alternate_order=session_turn,
         follow_unavailable_picture=session_turn,
+        stored_only=stored_only,
         max_wait_seconds=max_wait,
         should_stop=should_stop,
     )
@@ -204,6 +206,7 @@ def _run_monitor_collect(
     detail_runner,
     save_runner,
     session_turn,
+    stored_only=False,
     should_stop,
     during_native_save=None,
 ):
@@ -248,6 +251,7 @@ def _run_monitor_collect(
                     detail_runner,
                     save_runner,
                     session_turn=session_turn,
+                    stored_only=stored_only,
                     should_stop=should_stop,
                     during_native_save=during_native_save,
                 )
@@ -289,6 +293,7 @@ def collect_session_turn(
     *,
     clock,
     should_stop=None,
+    stored_only=False,
     detail_runner=run_candidate_trial,
     save_runner=run_post_save,
 ):
@@ -301,6 +306,7 @@ def collect_session_turn(
         detail_runner=detail_runner,
         save_runner=save_runner,
         session_turn=True,
+        stored_only=stored_only,
         should_stop=should_stop,
         during_native_save=_LIST_WINDOW.get(),
     )

@@ -39,7 +39,7 @@ def test_recheck_requires_a_new_verified_read(tmp_path, monkeypatch, third, issu
         return listing(next(feeds), current)(root, **kwargs)
 
     def collect(*args, **kwargs):
-        collected.append(clock.now())
+        collected.append(kwargs.get("stored_only", False))
         return collection()
 
     def observe(summary):
@@ -66,7 +66,8 @@ def test_recheck_requires_a_new_verified_read(tmp_path, monkeypatch, third, issu
     assert [len(x[1]) for x in visits] == [3, 4 if repaired else 3]
     assert report["last_order_retry"]["order_check"] == {"visit": 3, "page": 3, "issue": issue}
     assert report["last_order_retry"]["observation_ko"].startswith("3쪽")
-    assert report["list_checks"] == len(collected) == int(repaired)
+    assert report["list_checks"] == int(repaired)
+    assert collected == [not repaired]
     assert report["reason"] == ("cycle_limit_reached" if repaired else "list_scan_requires_review")
     if not repaired:
         assert bookmark(watch) == prior and read_state(watch)[0] == checkpoint
@@ -101,7 +102,7 @@ def test_first_page_rechecks_once_without_registering_unordered_rows(
         return listing(valid if repaired and len(starts) == 2 else [bad], [])(root, **kwargs)
 
     def collect(*args, **kwargs):
-        collections.append(clock.now())
+        collections.append(kwargs.get("stored_only", False))
         return collection()
 
     report = _describe_result(
@@ -123,7 +124,8 @@ def test_first_page_rechecks_once_without_registering_unordered_rows(
         "issue": "increase_on_page",
         "adjacent_increases": 1,
     }
-    assert report["list_checks"] == len(collections) == int(repaired)
+    assert report["list_checks"] == int(repaired)
+    assert collections == [not repaired]
     if not repaired:
         assert report["reason"] == "list_scan_requires_review"
         assert "뒤 글의 번호가 더 큰 곳이 1곳" in report["auto_test_summary_ko"]

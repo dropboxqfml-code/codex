@@ -57,6 +57,7 @@ def _choice(
     report,
     *,
     setup_retry,
+    stored_only,
     alternate_order,
     should_stop,
 ):
@@ -145,6 +146,9 @@ def _choice(
         if permit is not None:
             report["eligible_body_images"] = permit.image_count
             return _handoff(permit), None
+    if stored_only:
+        report.update(status="no_candidates", reason="no_verified_save_ready")
+        return None, None
     pending, _ = CandidateDetailStore(queue).next_monitor_pending(
         MONITOR_SCOPE, exclude_posts=claimed, alternate_order=alternate_order
     )
@@ -165,6 +169,7 @@ def search_monitor_candidates(
     max_wait_seconds=60,
     alternate_order=False,
     follow_unavailable_picture=False,
+    stored_only=False,
     should_stop=None,
 ):
     """Return an anonymous summary and a private, exact handoff for one native save."""
@@ -258,6 +263,7 @@ def search_monitor_candidates(
                     fresh_posts,
                     report,
                     setup_retry=setup_retry,
+                    stored_only=stored_only,
                     alternate_order=alternate_order,
                     should_stop=should_stop,
                 )

@@ -214,6 +214,17 @@ def public_list_review(value):
         added = value.get("committed_new_candidates")
         if type(added) is int and 0 <= added <= MAX_ROWS * len(numbers):
             result["committed_new_candidates"] = added
+        counts = value.get("order_page_discovery")
+        ordinary = result["pages"][-1].get("ordinary_rows")
+        if isinstance(counts, dict) and type(ordinary) is int and type(added) is int:
+            eligible, fresh = counts.get("eligible"), counts.get("new")
+            if (
+                type(eligible) is int
+                and type(fresh) is int
+                and 0 <= fresh <= eligible <= ordinary
+                and fresh <= added
+            ):
+                result["order_page_discovery"] = {"eligible": eligible, "new": fresh}
         increases = order.get("adjacent_increases")
         total = result["pages"][-1].get("ordinary_rows")
         if (
@@ -400,6 +411,21 @@ def _bound_review(database, queue, scan, raw, stage):
     if scan["gap_reason"] == "order_unverified" and numbers and len(numbers) == len(pages):
         try:
             position["order_check"] = _observed_order_check(pages, scan)
+            if position["order_check"] and "order_page_candidates" in summary:
+                ids = {
+                    row["post_id"]
+                    for row in result["observations"]
+                    if row["role"] == "order_candidate" and row["page"] == numbers[-1]
+                }
+                if len(ids) == summary["order_page_candidates"] and len(ids) <= MAX_ROWS:
+                    fresh = queue.connection.execute(
+                        "SELECT post_id FROM watch_candidates WHERE first_scan_id=?",
+                        (scan["scan_id"],),
+                    )
+                    position["order_page_discovery"] = {
+                        "eligible": len(ids),
+                        "new": sum(row[0] in ids for row in fresh),
+                    }
         except WatchPlanError:
             pass  # The original review remains available without a row-order diagnosis.
     return public_list_review(

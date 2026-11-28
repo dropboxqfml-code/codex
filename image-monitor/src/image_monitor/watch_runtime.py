@@ -19,7 +19,7 @@ from image_monitor.native_probe import write_report
 from image_monitor.native_ui import NativeUIError, require_windows
 from image_monitor.queue import QueueError, QueueStore
 from image_monitor.retry import retry_after
-from image_monitor.search_list import build_list_url
+from image_monitor.search_list import MAX_ROWS, build_list_url
 from image_monitor.watch_browser import HeadlessWatchBrowser
 from image_monitor.watch_diagnosis import diagnose_list_page
 from image_monitor.watch_gap_recovery import (
@@ -276,6 +276,8 @@ def _cycle_summary(outcome, plan, persisted, *, follow_up_page_limit=None):
         "baseline_created": plan["baseline"] is not None,
         "new_candidates": persisted["candidates_added"],
     }
+    if "order_page_candidates" in plan["scan_result"]:
+        summary["order_page_candidates"] = plan["scan_result"]["order_page_candidates"]
     if follow_up_page_limit is not None:
         summary["follow_up_page_limit"] = follow_up_page_limit
     if history:
@@ -355,6 +357,47 @@ def _follow_up_transport(outcome, limit):
         return False
     # A failed final document (e.g. HTTP 429) has a navigation but no snapshot.
     return _matched_documents(pages, visits[: len(pages)], follow_up=True)
+
+
+def register_order_page_candidates(scope, state, outcome, plan, page_limit):
+    """Add verified row identities to an open order gap without using their positions as anchors."""
+    if (
+        scope != MONITOR_SCOPE
+        or state["baseline"] is None
+        or plan["gap_reason"] != "order_unverified"
+    ):
+        return
+    result = plan["scan_result"]
+    pages = outcome["pages"]
+    if (
+        outcome.get("gap_frontier_requested")
+        or outcome.get("gap_seed_route")
+        or outcome.get("status") != "observed"
+        or not _follow_up_transport(outcome, page_limit)
+        or not 1 <= len(pages) == len(result["pages"]) <= MAX_MONITOR_SCAN_PAGES
+        or any(
+            p["page"] != i
+            or p.get("search_pos") is not None
+            or len(p["rows"]) + len(p.get("excluded_rows", [])) > MAX_ROWS
+            for i, p in enumerate(pages, 1)
+        )
+    ):
+        return
+    # The planner already validated every ordinary row, its canonical URL and the
+    # observed next-page links. An inversion, duplicate or boundary shift leaves
+    # coverage open; these observations can still identify posts for later inspection.
+    seen = set(state["baseline"]["anchor_ids"]) | set(state["checkpoint"]["anchor_ids"])
+    count = 0
+    for row in result["observations"]:
+        post_id = row["post_id"]
+        if row["role"] == "order_unverified" and row["page"] == len(pages) and post_id not in seen:
+            row["role"] = "order_candidate"
+            plan["candidates"].append(
+                {key: row[key] for key in ("post_id", "post_url", "title", "shown_metadata")}
+            )
+            count += 1
+        seen.add(post_id)
+    result["order_page_candidates"] = count
 
 
 def _plan_observation(
@@ -1212,6 +1255,7 @@ def run_watch_trial(
                             plan.update(complete=False, gap_reason=reason, baseline=None)
                             plan["scan_result"].update(complete=False, gap_reason=reason)
                             plan["scan_result"].pop("gap_recovery", None)
+                        register_order_page_candidates(scope, state, outcome, plan, page_limit)
                         next_at = next_poll_at(finished_at, interval_seconds=interval_seconds)
                         status = outcome.get("http_status")
                         blocked = status in {401, 403, 404, 410}

@@ -45,6 +45,7 @@ def main():
         "TEST_AUTO_MONITOR.cmd",
         "CHECK_LAST_LIST.cmd",
         "TEST_LIST_RECOVERY.cmd",
+        "TEST_LIST_ONCE.cmd",
         "RUN_MONITOR_SAVE.cmd",
         "RUN_MONITOR_FINISH.cmd",
         "RUN_MONITOR_BATCH.cmd",

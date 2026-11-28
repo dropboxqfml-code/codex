@@ -143,4 +143,9 @@ def describe_list_review(value):
             review["observation_ko"] += (
                 f" 바로 뒤 글의 번호가 더 큰 곳이 {order['adjacent_increases']}곳입니다."
             )
+        if discovery := review.get("order_page_discovery"):
+            review["observation_ko"] += (
+                f" 이 쪽에서 후보 {discovery['eligible']}건의 신원을 확인했고 "
+                f"그중 {discovery['new']}건을 새로 등록했습니다."
+            )
     return review

@@ -71,12 +71,12 @@ def test_consecutive_generations_export_one_rank_space_and_count_only_new_rows(
         collect_runner=stored_queue,
     )
     assert report["order_retries_scheduled"] == 1
-    assert report["new_candidates"] == 21
-    assert report["last_order_retry"]["committed_new_candidates"] == 20
+    assert report["new_candidates"] == 41
+    assert report["last_order_retry"]["committed_new_candidates"] == 40
     assert report["last_list"]["review"]["committed_new_candidates"] == 1
     after, registered = read_state(watch)
     assert checkpoint == after and bookmark(watch) == old_bookmark
-    assert registered.keys() - before.keys() == {str(n) for n in [*head, 975121]}
+    assert registered.keys() - before.keys() == {str(n) for n in [*head, *tail, 975121]}
     assert report["list_checks"] == report["new_details_checked"] == 0
 
     files = {p: p.read_bytes() for p in watch.rglob("*") if p.is_file()}
@@ -90,7 +90,7 @@ def test_consecutive_generations_export_one_rank_space_and_count_only_new_rows(
     replay = json.loads(output)["order_replay"]
     assert replay["distinct_posts"] == 41
     first, second = replay["observations"]
-    assert first["committed_new_candidates"] == 20 and second["committed_new_candidates"] == 1
+    assert first["committed_new_candidates"] == 40 and second["committed_new_candidates"] == 1
     a, b = first["pages"]
     c, d = second["pages"]
     assert a["rows"][:-1] == c["rows"][1:] and b == d
@@ -105,7 +105,7 @@ def test_consecutive_generations_export_one_rank_space_and_count_only_new_rows(
         path
         for path in receipts
         if (body := json.loads(path.read_bytes())).get("reason") == "order_unverified"
-        and body.get("new_candidates") == 20
+        and body.get("new_candidates") == 40
     )
     first_receipt.rename(first_receipt.with_suffix(".unavailable"))
     single = previous_list_review(watch, include_order_replay=True)["order_replay"]
@@ -149,7 +149,7 @@ def test_verified_body_saves_once_while_list_coverage_stays_open(monkeypatch, pi
             == 0
         )
         assert result["files_verified"] == result["posts_saved"] == expected_files, result
-        assert result["new_candidates"] == 2 * expected_files
+        assert result["new_candidates"] == 4 * expected_files
         assert read_state(data.watch)[0] == checkpoint
     assert [event[:2] for event in events] == [("detail", "203"), ("save", "203")]
 
@@ -180,6 +180,40 @@ def test_rate_limited_recheck_defers_even_an_existing_save(tmp_path, monkeypatch
         collect_runner=unexpected_collection,
     )
     assert result["status"] == "auto_monitor_waiting" and result["reason"] == "service_wait"
-    assert result["new_candidates"] == 2 and result["order_retries_scheduled"] == 1
+    assert result["new_candidates"] == 4 and result["order_retries_scheduled"] == 1
     assert result["native_save_tasks_started"] == 0 and read_state(watch)[0] == checkpoint
     assert "stored_save_check_after_order_review" not in result
+
+
+def test_post_first_seen_on_order_gap_can_be_saved_after_a_clean_scan(
+    monkeypatch, pilot, session_data
+):
+    data = session_data
+    roots = data.watch, data.legacy, data.batch
+    clock = FakeClock(datetime.now(UTC) + timedelta(seconds=62))
+    events = []
+    detail, save = local_workers(monkeypatch, pilot, clock, events, [])
+    collect = partial(collect_session_turn, detail_runner=detail, save_runner=save)
+    listing([[200]], [])(data.watch, interval_seconds=60, clock=clock)
+    clock.wait(60)
+    gap = run_auto_monitor(
+        *roots,
+        max_cycles=1,
+        clock=clock,
+        scan_runner=lambda root, **opts: listing([[200], [200, 203]], [])(root, **opts),
+        collect_runner=collect,
+    )
+    assert (
+        gap["new_candidates"] == 1 and gap["last_order_retry"]["order_page_discovery"]["new"] == 1
+    )
+    assert gap["reason"] == "list_scan_requires_review" and not events
+    clock.wait(60)
+    clean = run_auto_monitor(
+        *roots,
+        max_cycles=1,
+        clock=clock,
+        scan_runner=listing([[200], [199]], []),
+        collect_runner=collect,
+    )
+    assert clean["new_candidates"] == 0 and clean["files_verified"] == 1, clean
+    assert [event[:2] for event in events] == [("detail", "203"), ("save", "203")]

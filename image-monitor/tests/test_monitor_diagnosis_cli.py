@@ -305,6 +305,11 @@ def test_watch_detail_opens_one_result_and_preserves_the_cli_exit_code(tmp_path,
             "auto_monitor",
         ),
         (
+            "TEST_LIST_ONCE.cmd",
+            'if "%TEST_LIST_RECOVERY%"=="1" goto test_list_recovery',
+            "test_list_recovery",
+        ),
+        (
             "TEST_LIST_RECOVERY.cmd",
             'if "%TEST_LIST_RECOVERY%"=="1" goto test_list_recovery',
             "test_list_recovery",
@@ -347,7 +352,9 @@ def test_watch_command_uses_exact_roots_and_opens_one_result(
     if stage == "monitor_resume_once":
         expected_args = ["--work-root", str(appdata / "ImageMonitorWatch")]
     elif stage == "test_list_recovery":
-        expected_args = ["--watch-root", str(appdata / "ImageMonitorWatch"), "--catch-up"]
+        expected_args = ["--watch-root", str(appdata / "ImageMonitorWatch")]
+        if wrapper_name == "TEST_LIST_RECOVERY.cmd":
+            expected_args.append("--catch-up")
     elif stage in {"auto_collect_once", "auto_monitor"}:
         expected_args = [
             "--watch-root",
@@ -392,6 +399,7 @@ def test_watch_command_uses_exact_roots_and_opens_one_result(
         ("RUN_AUTO_MONITOR.cmd", "AUTO_MONITOR"),
         ("TEST_AUTO_MONITOR.cmd", "AUTO_MONITOR"),
         ("TEST_LIST_RECOVERY.cmd", "TEST_LIST_RECOVERY"),
+        ("TEST_LIST_ONCE.cmd", "TEST_LIST_RECOVERY"),
     ],
 )
 def test_incomplete_watch_bundle_opens_one_setup_error_result(tmp_path, wrapper_name, stage):

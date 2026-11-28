@@ -80,7 +80,7 @@ def test_recheck_requires_a_new_verified_read(tmp_path, monkeypatch, third, issu
 
 
 @pytest.mark.parametrize("repaired", [False, True])
-def test_first_page_rechecks_once_without_registering_unordered_rows(
+def test_first_page_registers_distinct_posts_without_advancing_coverage(
     tmp_path, monkeypatch, repaired
 ):
     monkeypatch.setattr(watch_runtime, "require_windows", lambda: None)
@@ -98,7 +98,9 @@ def test_first_page_rechecks_once_without_registering_unordered_rows(
         starts.append(clock.now())
         assert len(starts) <= 2
         if len(starts) == 2:
-            assert read_state(watch) == known and bookmark(watch) == prior
+            checkpoint, registered = read_state(watch)
+            assert checkpoint == known[0] and bookmark(watch) == prior
+            assert registered.keys() - known[1].keys() == set(map(str, bad)) - known[1].keys()
         return listing(valid if repaired and len(starts) == 2 else [bad], [])(root, **kwargs)
 
     def collect(*args, **kwargs):
@@ -129,6 +131,7 @@ def test_first_page_rechecks_once_without_registering_unordered_rows(
     if not repaired:
         assert report["reason"] == "list_scan_requires_review"
         assert "뒤 글의 번호가 더 큰 곳이 1곳" in report["auto_test_summary_ko"]
-        assert read_state(watch) == known and bookmark(watch) == prior
+        assert read_state(watch)[0] == known[0] and bookmark(watch) == prior
+        assert report["last_list"]["review"]["order_page_discovery"] == {"eligible": 20, "new": 0}
     else:
         assert report["reason"] == "cycle_limit_reached"

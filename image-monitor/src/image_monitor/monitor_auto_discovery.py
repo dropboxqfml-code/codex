@@ -37,6 +37,7 @@ from image_monitor.watch_runtime import (
     historical_route_policy,
     matches_partial_coverage_scan,
     monitor_scan_policy,
+    register_order_page_candidates,
     run_watch_trial,
     verified_recent_plan,
 )
@@ -255,6 +256,9 @@ def _can_recheck_order(queue, before, after, review, bookmark, raw, page_limit):
         _stored_time(after["updated_at"]),
         allow_verified_live=True,
     )
+    register_order_page_candidates(MONITOR_SCOPE, before, outcome, plan, page_limit)
+    if plan["scan_result"].get("order_page_candidates") != record.get("order_page_candidates"):
+        return False
     if plan["gap_reason"] != "order_unverified" or any(
         plan["scan_result"][k] != record.get(k) for k in ("observations", "pages", "follow_up")
     ):

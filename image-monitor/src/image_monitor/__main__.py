@@ -193,6 +193,8 @@ def main() -> int:
                 "body_saved",
                 "already_saved",
                 "no_name_reference",
+                "no_deferred_names",
+                "recovery_checked",
                 "no_recorded_image",
             }
             else 2

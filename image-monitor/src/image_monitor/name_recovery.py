@@ -1,0 +1,141 @@
+"""Recover pending images from one recorded post using the native Save As filename."""
+
+import time
+from datetime import UTC, datetime
+
+from playwright.sync_api import Error as BrowserError
+
+from image_monitor import PUBLIC_VERSION
+from image_monitor.artifact_files import ArtifactError
+from image_monitor.configured_search import INTERVAL, set_due, visit
+from image_monitor.dcinside import validate_post_url
+from image_monitor.image_responses import observe_image_responses
+from image_monitor.name_trial import measure_name, reference_browser
+from image_monitor.recorded_save import (
+    displayed_responses,
+    image_folder,
+    publish_response,
+    recorded_filename,
+)
+from image_monitor.validation import VerificationError
+
+PENDING = """FROM image_collection_results c
+    JOIN search_body_images i USING(scope,post,stable_key,browser)
+    JOIN inspected_posts p USING(scope,post)
+    WHERE c.scope=? AND c.browser=? AND p.decision='in_range'
+      AND c.outcome IN ('name_unresolved','name_format_mismatch')"""
+
+
+def _recover_image(page, ui, target, order, responses, read, result, profile, root, now):
+    post, _, _, source, width, height, _ = target
+    if type(order) is not int or order < 1:
+        return "reference_changed"
+    measurement = measure_name(page, ui, target, responses, result, now, expected_order=order)
+    if measurement is None:
+        return "reference_changed"
+    name = recorded_filename(measurement[0], ui.browser_suggested_extension)
+    if not name:
+        return "name_unresolved"
+    result["stage"] = "image_response"
+    try:
+        payload = read(source)
+    except BrowserError:
+        return "body_response_unavailable"
+    if payload is None:
+        return "body_response_unavailable"
+    result["stage"] = "verify_and_save"
+    try:
+        return publish_response(
+            root / "saved-images",
+            image_folder(profile, post, order),
+            name,
+            payload[0],
+            width,
+            height,
+            result,
+        )
+    except VerificationError:
+        return "invalid_image_bytes"
+    except (OSError, ArtifactError):
+        return "file_write_failed"
+
+
+def recover_names(db, profile, driver, root, *, now=lambda: datetime.now(UTC), sleep=time.sleep):
+    scope = (profile.identity(), profile.browser)
+    result = dict(
+        version=PUBLIC_VERSION,
+        browser=profile.browser,
+        status="waiting",
+        stage="reference_lookup",
+        saved_files=0,
+        list_pages=0,
+        detail_pages=0,
+        recovery_counts={},
+    )
+    counts = result["recovery_counts"]
+    pending = db.execute("SELECT count(*) " + PENDING, scope).fetchone()[0]
+    result["remaining_name_holds"] = pending
+    if not pending:
+        return result | {"status": "no_deferred_names"}
+    post_id, url = db.execute(
+        "SELECT i.post,i.post_url "
+        + PENDING
+        + """
+        GROUP BY i.post,i.post_url ORDER BY COALESCE(
+            (SELECT v.attempted FROM name_recovery_visits v WHERE v.scope=i.scope
+             AND v.browser=i.browser AND v.post=i.post),''),
+            MAX(i.observed) DESC,i.post LIMIT 1""",
+        scope,
+    ).fetchone()
+    targets = db.execute(
+        "SELECT i.post,i.post_url,i.stable_key,i.display_url,i.width,i.height,"
+        "p.published,i.body_order "
+        + PENDING
+        + " AND i.post=? AND i.post_url=? ORDER BY i.body_order",
+        (*scope, post_id, url),
+    ).fetchall()
+    result["selected_images"] = len(targets)
+    try:
+        identity = validate_post_url(url)
+        if (
+            identity["gallery_type"],
+            identity["gallery_id"],
+            identity["post_id"],
+            identity["canonical_url"],
+        ) != (profile.kind, profile.gallery, post_id, url):
+            return result | {"status": "reference_changed"}
+        result["stage"] = "browser_launch"
+        with reference_browser(driver, root, profile.browser) as (page, bind):
+            result["stage"] = "post"
+            with displayed_responses(page) as read, observe_image_responses(page) as responses:
+                ok = visit(db, result, page, url, now=now, sleep=sleep, wait_for_slot=True)
+                if result["status"] != "waiting" or ok:
+                    with db:
+                        db.execute(
+                            "INSERT OR REPLACE INTO name_recovery_visits VALUES (?,?,?,?)",
+                            (*scope, post_id, now().isoformat()),
+                        )
+                if not ok:
+                    return result
+                result["detail_pages"] = 1
+                try:
+                    ui = bind()
+                    for *target, order in targets:
+                        outcome = _recover_image(
+                            page, ui, target, order, responses, read, result, profile, root, now
+                        )
+                        counts[outcome] = counts.get(outcome, 0) + 1
+                        if outcome in {"body_saved", "already_saved"}:
+                            with db:
+                                db.execute(
+                                    """UPDATE image_collection_results SET outcome=?
+                                WHERE scope=? AND browser=? AND post=? AND stable_key=?""",
+                                    (outcome, *scope, post_id, target[2]),
+                                )
+                            result["remaining_name_holds"] -= 1
+                finally:
+                    set_due(db, result, now() + INTERVAL)
+            result["stage"] = "browser_close"
+        return result | {"status": "recovery_checked", "stage": "complete"}
+    except Exception as error:
+        return result | {"status": "recovery_failed", "error_type": type(error).__name__}

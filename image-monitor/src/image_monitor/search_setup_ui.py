@@ -38,7 +38,8 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <button value="save_recorded">확인한 이름으로 한 장 저장</button>
 <button value="collect_post">다음 글 이미지 수집</button>
 <button value="collect_batch">대기 글 최대 3건 수집</button>
-<button value="monitor">연속 감시 시작</button></form></main>
+<button value="monitor">연속 감시 시작</button>
+<button value="recover_names">보류 이미지 저장명 복구</button></form></main>
 <script>
 const form=document.querySelector('form'), f=form.elements;
 function dates(){for(const [key,id,show] of [['start','from',f.mode.value!=='new'],
@@ -91,6 +92,7 @@ def choose_profile(driver, executables, settings):
             try:
                 cycles = fields.pop("cycles")
                 if cycles in {
+                    "recover_names",
                     "compare_name",
                     "save_recorded",
                     "collect_post",

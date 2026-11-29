@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.52 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.52.zip?raw=1)
+[0.5.0-alpha.53 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.53.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. ‘연속 감시 시작’을 누르면 검색 첫 쪽을 주기적으로 확인하고 해당 글의 본문 이미지를 저장합니다. 상태 창의 ‘감시 중지’로 종료하고 결과를 확인할 수 있습니다.
+ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 같은 검색 조건에서 ‘보류 이미지 저장명 복구’를 누르면 한 글의 이름 보류 이미지를 우클릭 저장명으로 확인해 저장합니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

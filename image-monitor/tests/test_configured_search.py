@@ -88,6 +88,7 @@ class Clock:
         ("다음 글 이미지 수집", "collect_post"),
         ("대기 글 최대 3건 수집", "collect_batch"),
         ("연속 감시 시작", "monitor"),
+        ("보류 이미지 저장명 복구", "recover_names"),
     ],
 )
 def test_configured_form_in_a_real_browser(browser, monkeypatch, button, count):

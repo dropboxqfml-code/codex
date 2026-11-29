@@ -144,7 +144,7 @@ def matching_recorded_image(post, key, source, width, height, stamp):
     return images[0]
 
 
-def _measure(page, ui, target, responses, result, now):
+def _measure(page, ui, target, responses, result, now, expected_order=None):
     _, url, key, source, width, height, stamp = target
     result["stage"] = "image_inspection"
     ui.assert_target_ready()
@@ -157,7 +157,7 @@ def _measure(page, ui, target, responses, result, now):
         before_interaction=ui.assert_target_ready,
     )
     image = matching_recorded_image(post, key, source, width, height, stamp)
-    if image is None:
+    if image is None or (expected_order is not None and image["body_order"] != expected_order):
         return None
     response = responses.get(urldefrag(source).url)
     result["image_response"] = response.status if response else "response_not_seen"
@@ -192,6 +192,19 @@ def _wait_for_name_focus(page, ui, bound_url, title, result):
         result["focus_resume"] = "timed_out"
         raise
     result["focus_resume"] = "resumed"
+
+
+def measure_name(page, ui, target, responses, result, now, expected_order=None):
+    bound_url, title = page.url, page.title()
+    for attempt in range(2):
+        try:
+            return _measure(page, ui, target, responses, result, now, expected_order)
+        except NativeFocusError:
+            # Retry only before input to the native menu.
+            pre_click = result["stage"] == "image_inspection" or ui.stage == "image_load"
+            if attempt or not pre_click:
+                raise
+            _wait_for_name_focus(page, ui, bound_url, title, result)
 
 
 def run_name_trial(
@@ -241,22 +254,10 @@ def run_name_trial(
                 try:
                     result["stage"] = "window_binding"
                     ui = bind()
-                    bound_url, title = page.url, page.title()
-                    for attempt in range(2):
-                        try:
-                            measurement = _measure(page, ui, target, responses, result, now)
-                            if measurement is None:
-                                return result | {"status": "reference_changed"}
-                            suggested, candidates = measurement
-                            break
-                        except NativeFocusError:
-                            # A menu may already be open from the right_click stage onward.
-                            pre_click = (
-                                result["stage"] == "image_inspection" or ui.stage == "image_load"
-                            )
-                            if attempt or not pre_click:
-                                raise
-                            _wait_for_name_focus(page, ui, bound_url, title, result)
+                    measurement = measure_name(page, ui, target, responses, result, now)
+                    if measurement is None:
+                        return result | {"status": "reference_changed"}
+                    suggested, candidates = measurement
                 finally:
                     set_due(db, result, now() + INTERVAL)
             result["stage"] = "browser_close"

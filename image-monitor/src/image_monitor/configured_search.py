@@ -146,6 +146,10 @@ def open_profiles(path):
             scope TEXT NOT NULL, observed TEXT NOT NULL, previous_head TEXT NOT NULL,
             current_head TEXT NOT NULL, reason TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS name_recovery_visits (
+            scope TEXT NOT NULL, browser TEXT NOT NULL, post TEXT NOT NULL,
+            attempted TEXT NOT NULL, PRIMARY KEY(scope,browser,post)
+        );
         CREATE TABLE IF NOT EXISTS image_name_checks (
             scope TEXT NOT NULL, post TEXT NOT NULL, stable_key TEXT NOT NULL,
             browser TEXT NOT NULL,
@@ -745,6 +749,10 @@ def run_setup(work_root: Path):
             return {"status": "cancelled", "version": PUBLIC_VERSION}
         profile, accepted_at, cycles = selected
         with watch_run_lock(path, MONITOR_SCOPE):
+            if cycles == "recover_names":
+                from image_monitor.name_recovery import recover_names
+
+                return recover_names(db, profile, driver, work_root)
             if cycles == "compare_name":
                 from image_monitor.name_trial import run_name_trial
 
@@ -807,10 +815,19 @@ def summary_ko(result):
         "body_saved": "우클릭 저장명으로 본문 이미지 한 장을 저장했습니다.",
         "already_saved": "같은 이름과 내용의 파일이 이미 저장돼 있습니다.",
         "recorded_save_failed": "확인한 이름으로 이미지 저장을 완료하지 못했습니다.",
+        "no_deferred_names": "이 검색 조건과 브라우저에 복구할 이름 보류 이미지가 없습니다.",
+        "recovery_checked": "한 글의 이름 보류 이미지 확인을 마쳤습니다.",
+        "recovery_failed": "저장명 복구 도중 중단했습니다.",
         "name_compared": "우클릭 저장 창의 이름을 읽고 취소했습니다.",
         "name_trial_failed": "우클릭 저장명 확인을 완료하지 못했습니다.",
         "setup_failed": "설정 또는 브라우저 실행 단계에서 중단했습니다.",
     }
+    if "remaining_name_holds" in result:
+        return (
+            f"{messages[result['status']]} 이번에 새로 저장 {result['saved_files']}장, "
+            f"기존 파일 확인 {result['recovery_counts'].get('already_saved', 0)}장, "
+            f"이 검색에 남은 이름 보류 {result['remaining_name_holds']}장."
+        )
     if "monitor_cycles" in result:
         reason = (
             "사용자 요청으로 감시를 종료했습니다."
@@ -821,6 +838,8 @@ def summary_ko(result):
             f"{reason} 목록 {result['list_pages']}회, 본문 {result['detail_pages']}건, "
             f"새로 저장 {result['saved_files']}장."
         )
+        if unresolved := result["image_save_counts"].get("name_unresolved", 0):
+            text += f" 파일명을 확정하지 못해 보류한 이미지 {unresolved}장."
         if result.get("missing_post_outcomes"):
             counts = result["missing_post_outcomes"]
             text += (

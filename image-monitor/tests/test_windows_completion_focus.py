@@ -98,6 +98,19 @@ def test_visible_page_behind_its_own_omnibox_accepts_one_focus_click(tmp_path, m
             runtime.disconnect()
 
 
+def resume_name_prompt(page, monkeypatch):
+    poll = page.wait_for_timeout
+
+    def click_when_prompted(interval):
+        button = page.get_by_role("button", name="파일명 비교 계속")
+        if button.count():
+            button.click(timeout=5_000)
+        else:
+            poll(interval)
+
+    monkeypatch.setattr(page, "wait_for_timeout", click_when_prompted)
+
+
 def test_name_trial_resumes_from_owned_omnibox_then_reads_and_cancels(tmp_path, monkeypatch):
     from contextlib import closing, contextmanager
     from datetime import UTC, datetime, timedelta
@@ -124,16 +137,7 @@ def test_name_trial_resumes_from_owned_omnibox_then_reads_and_cancels(tmp_path, 
                     focus_owned_omnibox(page, ui)
                     return ui
 
-                poll = page.wait_for_timeout
-
-                def click_when_prompted(interval):
-                    button = page.get_by_role("button", name="파일명 비교 계속")
-                    if button.count():
-                        button.click(timeout=5_000)
-                    else:
-                        poll(interval)
-
-                monkeypatch.setattr(page, "wait_for_timeout", click_when_prompted)
+                resume_name_prompt(page, monkeypatch)
                 yield page, bind_with_toolbar_focus
 
         def save_from_reference(origin, url, profile, assets):
@@ -155,3 +159,31 @@ def test_name_trial_resumes_from_owned_omnibox_then_reads_and_cancels(tmp_path, 
             db, tmp_path, monkeypatch, session(), after_comparison=save_from_reference
         )
         assert result["focus_resume"] == "resumed"
+
+
+def test_recover_two_held_images_using_real_chrome_dialogs(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    from playwright.sync_api import sync_playwright
+    from test_name_recovery import exercise_recovery
+    from test_windows_post_pipeline import foreground_ci_window
+
+    from image_monitor.name_trial import reference_browser
+
+    with sync_playwright() as driver:
+
+        @contextmanager
+        def session():
+            with reference_browser(driver, tmp_path, "chrome") as (page, bind):
+
+                def foreground():
+                    ui = bind()
+                    foreground_ci_window(page, ui)
+                    return ui
+
+                resume_name_prompt(page, monkeypatch)
+                yield page, foreground
+
+        exercise_recovery(
+            tmp_path, monkeypatch, session(), ["render-first.png", "render-animation.gif"]
+        )

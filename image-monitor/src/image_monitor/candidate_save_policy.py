@@ -25,6 +25,7 @@ _EXCLUSION_REASONS = {
     "body_dccon",
     "comment_content",
     "external_link_preview",
+    "post_link_preview",
     "irrelevant_body_content",
     "video_content",
 }

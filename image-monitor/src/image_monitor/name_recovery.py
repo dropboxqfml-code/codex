@@ -8,7 +8,7 @@ from playwright.sync_api import Error as BrowserError
 from image_monitor import PUBLIC_VERSION
 from image_monitor.artifact_files import ArtifactError
 from image_monitor.configured_search import INTERVAL, set_due, visit
-from image_monitor.dcinside import validate_post_url
+from image_monitor.dcinside import RAW_JS, parse_snapshot, validate_post_url
 from image_monitor.image_responses import observe_image_responses
 from image_monitor.name_trial import measure_name, reference_browser
 from image_monitor.recorded_save import (
@@ -24,6 +24,27 @@ PENDING = """FROM image_collection_results c
     JOIN inspected_posts p USING(scope,post)
     WHERE c.scope=? AND c.browser=? AND p.decision='in_range'
       AND c.outcome IN ('name_unresolved','name_format_mismatch')"""
+
+
+def _preview_references(page, url, now):
+    """Read the card positions before binding the native UI or scrolling any image."""
+    if validate_post_url(page.url)["canonical_url"] != url:
+        return {}
+    raw = page.locator(".write_div").evaluate(RAW_JS, timeout=15000)
+    if validate_post_url(page.url)["canonical_url"] != url:
+        return {}
+    post = parse_snapshot(raw, expected_url=url, observed_at=now())
+    # No decode was requested. Regular occurrences are pending in this snapshot.
+    regular_orders = {}
+    for image in post["pending_images"]:
+        regular_orders.setdefault(image["display_url"], image["body_order"])
+    return {
+        (post["published_at"], image["body_order"], image["display_url"]): regular_orders.get(
+            image["display_url"]
+        )
+        for image in post["excluded_images"]
+        if image["reason"] == "post_link_preview" and post["published_at"] and image["display_url"]
+    }
 
 
 def _recover_image(page, ui, target, order, responses, read, result, profile, root, now):
@@ -119,14 +140,39 @@ def recover_names(db, profile, driver, root, *, now=lambda: datetime.now(UTC), s
                     return result
                 result["detail_pages"] = 1
                 try:
-                    ui = bind()
+                    result["stage"] = "image_inspection"
+                    previews = _preview_references(page, url, now)
+                    ui = None
                     for *target, order in targets:
-                        outcome = _recover_image(
-                            page, ui, target, order, responses, read, result, profile, root, now
-                        )
+                        # If the same source also appears as a regular photo, revalidate
+                        # that occurrence before saving it with the normal filename rules.
+                        current_order = previews.get((target[6], order, target[3]), order)
+                        if current_order is None and order is not None:
+                            outcome = "excluded_link_preview"
+                        else:
+                            if ui is None:
+                                ui = bind()
+                            outcome = _recover_image(
+                                page,
+                                ui,
+                                target,
+                                current_order,
+                                responses,
+                                read,
+                                result,
+                                profile,
+                                root,
+                                now,
+                            )
                         counts[outcome] = counts.get(outcome, 0) + 1
-                        if outcome in {"body_saved", "already_saved"}:
+                        if outcome in {"body_saved", "already_saved", "excluded_link_preview"}:
                             with db:
+                                if current_order is not None and current_order != order:
+                                    db.execute(
+                                        """UPDATE search_body_images SET body_order=?
+                                        WHERE scope=? AND browser=? AND post=? AND stable_key=?""",
+                                        (current_order, *scope, post_id, target[2]),
+                                    )
                                 db.execute(
                                     """UPDATE image_collection_results SET outcome=?
                                 WHERE scope=? AND browser=? AND post=? AND stable_key=?""",

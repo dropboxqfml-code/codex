@@ -498,17 +498,20 @@ DIAGNOSTICS_JS = r"""() => {
 }"""
 
 # Used both during discovery and immediately before native input on the same image.
-EXTERNAL_PREVIEW_JS = """img => {
+LINK_PREVIEW_REASON_JS = """img => {
+ // DCInside og.css identifies the generated post card and its thumbnail.
+ if(img.closest('a.og-wrap, .og-div .og-img'))return 'post_link_preview';
  const url=value=>{try{return new URL(value,document.baseURI)}catch{return null}};
  const source=url(img.currentSrc||img.src);
  if(source && (source.hostname==='ytimg.com'||source.hostname.endsWith('.ytimg.com')||
-   source.hostname==='img.youtube.com'))return true;
+   source.hostname==='img.youtube.com'))return 'external_link_preview';
  const anchor=img.closest('a[href]');
- if(!anchor)return false;
+ if(!anchor)return null;
  const target=url(anchor.getAttribute('href'));
- return !!(target && ['https:','http:'].includes(target.protocol) &&
+ return (target && ['https:','http:'].includes(target.protocol) &&
    target.hostname!==location.hostname && target.hostname!=='dcinside.com' &&
-   !target.hostname.endsWith('.dcinside.com') && target.href!==source?.href);
+   !target.hostname.endsWith('.dcinside.com') && target.href!==source?.href)
+   ? 'external_link_preview' : null;
 }"""
 
 
@@ -548,7 +551,8 @@ RAW_JS = """root => {
     return 'irrelevant_body_content';
    if(node.matches('.dccon,.written_dccon,.dccon_img,[data-dccon]'))return 'body_dccon';
   }
-  if((EXTERNAL_PREVIEW)(img))return 'external_link_preview';
+  const preview=(LINK_PREVIEW_REASON)(img);
+  if(preview)return preview;
   try{const u=new URL(img.currentSrc||img.src);
    if(u.hostname==='dccon.dcinside.com')return 'body_dccon';}
   catch(_error){}
@@ -573,7 +577,7 @@ RAW_JS = """root => {
    identity:img.getAttribute('data-file-identity')||null,
    attachment_key:img.getAttribute('data-attachment-key')||null,
    external:img.getAttribute('data-external-image')==='true',id_attributes:identifiers(img)}))};
-}""".replace("EXTERNAL_PREVIEW", EXTERNAL_PREVIEW_JS)
+}""".replace("LINK_PREVIEW_REASON", LINK_PREVIEW_REASON_JS)
 
 LOAD_JS = """async (img, budget) => {
  const end=performance.now()+budget;

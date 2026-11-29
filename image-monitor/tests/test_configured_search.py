@@ -152,7 +152,11 @@ def test_selected_search_first_page_body_exclusions_and_reopen(browser, tmp_path
        </div><div class="write_div"><img id="photo" src="{picture}">
        <div data-ad><img src="{picture}"></div><span class="dccon"><img src="{picture}"></span>
        <a href="https://youtu.be/example"><img id="preview" src="{picture}"></a>
-       <div class="comment_wrap"><img src="{picture}"></div></div>"""
+       <div class="comment_wrap"><img src="{picture}"></div>
+       <div class="og-div"><a class="og-wrap" href="/board/view/?id=fixture&no=18">
+       <div class="og-img"><img id="internal-card" src="{picture}"></div>
+       <div class="og-info">다른 글</div></a></div>
+       <a href="/board/view/?id=fixture&no=19"><img id="linked-photo" src="{picture}"></a></div>"""
     from io import BytesIO
 
     from PIL import Image
@@ -193,7 +197,7 @@ def test_selected_search_first_page_body_exclusions_and_reopen(browser, tmp_path
                 out["detail_pages"],
                 out["body_images"],
                 out["excluded_images"],
-            ) == (1, 1, 1, 4)
+            ) == (1, 1, 1, 5)
             assert out["saved_files"] == 0 and docs == [listing, post]
             assert (
                 out["recorded_images"],
@@ -201,6 +205,8 @@ def test_selected_search_first_page_body_exclusions_and_reopen(browser, tmp_path
                 out["response_filename_hints"],
             ) == (1, 1, 1)
             root = page.query_selector(".write_div")
+            assert page.query_selector("#linked-photo").evaluate(_IMAGE_JS, root)["eligible"]
+            assert not page.query_selector("#internal-card").evaluate(_IMAGE_JS, root)["eligible"]
             assert page.query_selector("#photo").evaluate(_IMAGE_JS, root)["eligible"]
             assert not page.query_selector("#preview").evaluate(_IMAGE_JS, root)["eligible"]
         with closing(open_profiles(path)) as reopened:

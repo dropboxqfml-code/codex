@@ -823,9 +823,11 @@ def summary_ko(result):
         "setup_failed": "설정 또는 브라우저 실행 단계에서 중단했습니다.",
     }
     if "remaining_name_holds" in result:
+        counts = result["recovery_counts"]
         return (
             f"{messages[result['status']]} 이번에 새로 저장 {result['saved_files']}장, "
-            f"기존 파일 확인 {result['recovery_counts'].get('already_saved', 0)}장, "
+            f"기존 파일 확인 {counts.get('already_saved', 0)}장, "
+            f"게시글 링크 미리보기 제외 {counts.get('excluded_link_preview', 0)}장, "
             f"이 검색에 남은 이름 보류 {result['remaining_name_holds']}장."
         )
     if "monitor_cycles" in result:

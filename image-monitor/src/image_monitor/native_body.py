@@ -54,14 +54,14 @@ _IMAGE_JS = """(img, root) => {
  }
  try{if(new URL(img.currentSrc).hostname==='dccon.dcinside.com')eligible=false;}
  catch(_error){eligible=false;}
- if((EXTERNAL_PREVIEW)(img))eligible=false;
+ if((LINK_PREVIEW_REASON)(img))eligible=false;
  let lazy=false;
  try{lazy=['data-src','data-original'].some(key=>img.getAttribute(key)&&
   new URL(img.getAttribute(key),document.baseURI).href!==img.currentSrc);}
  catch(_error){lazy=true;}
  return {eligible,source:img.currentSrc,complete:img.complete,lazy,
   width:img.naturalWidth,height:img.naturalHeight};
-}""".replace("EXTERNAL_PREVIEW", dcinside.EXTERNAL_PREVIEW_JS)
+}""".replace("LINK_PREVIEW_REASON", dcinside.LINK_PREVIEW_REASON_JS)
 
 _DECODE_JS = """async (img, budget) => {
  let timer;

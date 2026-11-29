@@ -224,7 +224,8 @@ def run_name_trial(
         """SELECT i.post,i.post_url,i.stable_key,i.display_url,i.width,i.height,p.published
            FROM search_body_images i JOIN inspected_posts p USING(scope,post)
            LEFT JOIN image_collection_results c USING(scope,post,stable_key,browser)
-           WHERE i.scope=? AND i.browser=? AND p.decision='in_range' AND NOT EXISTS (
+           WHERE i.scope=? AND i.browser=? AND p.decision='in_range'
+             AND COALESCE(c.outcome,'') <> 'excluded_link_preview' AND NOT EXISTS (
              SELECT 1 FROM image_name_checks n WHERE n.scope=i.scope AND n.post=i.post
              AND n.stable_key=i.stable_key AND n.browser=i.browser)
            ORDER BY CASE WHEN c.outcome IN ('name_unresolved','name_format_mismatch') THEN 0

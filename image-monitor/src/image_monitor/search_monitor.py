@@ -85,12 +85,21 @@ def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime
         head_checks={},
         followup_pages=0,
         followup_new_candidates=0,
+        picture_marker_rows=0,
+        picture_priority_attempts=0,
+        picture_priority_with_images=0,
+        picture_priority_saved_files=0,
     )
     while not panel.stopped():
+        pending = (
+            f" · 남은 대기 글 {report['pending_candidates']}건"
+            if "pending_candidates" in report
+            else ""
+        )
         panel.update(
             f"{report['monitor_cycles'] + 1}회차 진행 중 · 이전까지 목록 "
             f"{report['list_pages']}회, 본문 {report['detail_pages']}건, "
-            f"새로 저장 {report['saved_files']}장"
+            f"새로 저장 {report['saved_files']}장{pending}"
         )
         turn = preview(
             db,
@@ -104,6 +113,12 @@ def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime
             sleep=panel.wait,
             stop_requested=panel.stopped,
         )
+        for post in turn["post_results"]:
+            if post.get("selection_reason") == "picture":
+                report["picture_priority_attempts"] += 1
+                report["picture_priority_with_images"] += int(post.get("body_images", 0) > 0)
+                report["picture_priority_saved_files"] += post["saved_files"]
+        report["picture_marker_rows"] += turn.get("picture_marker_rows", 0)
         if "head_check" in turn:
             status = turn["head_check"]
             checks = report["head_checks"]

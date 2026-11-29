@@ -38,9 +38,11 @@ def test_followup_from_saved_head(browser, tmp_path, scenario):
             head if url == first else ["23", "22", "21", "13" if scenario != "unresolved" else "20"]
         )
         link = second if scenario != "missing" else second.replace("search_subject", "search_name")
+        marker = '<span class="icon_pic" style="display:inline-block;width:9px;height:9px"></span>'
         rows = "".join(
             f'<tr class="ub-content"><td class="gall_num">{n}</td><td class="gall_tit">'
-            f'<a href="/board/view/?id=comic_new6&no={n}">사진</a></td>'
+            f'<a href="/board/view/?id=comic_new6&no={n}">'
+            f"{marker if n == '22' else ''}사진</a></td>"
             f'<td class="gall_writer">작성자</td><td class="gall_date" '
             f'title="2026.11.29 09:00:10">09:00</td></tr>'
             for n in ids
@@ -120,6 +122,8 @@ def test_followup_from_saved_head(browser, tmp_path, scenario):
         else:
             expected = 3 if scenario == "unresolved" else 2
             assert result["second_page"]["new_candidates"] == expected
+            assert result["second_page"]["picture_marker_rows"] == 1
+            assert result["picture_marker_rows"] == 1
             assert result["pending_candidates"] == 4 + expected
             assert result["head_check"] == (
                 "no_overlap_in_two_pages" if scenario == "unresolved" else "overlap_on_second"

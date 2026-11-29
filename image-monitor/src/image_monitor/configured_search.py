@@ -118,7 +118,8 @@ def open_profiles(path):
         CREATE TABLE IF NOT EXISTS search_candidates (
             scope TEXT NOT NULL, post TEXT NOT NULL, first_seen TEXT NOT NULL,
             uncertain INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
-            unavailable INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(scope, post)
+            unavailable INTEGER NOT NULL DEFAULT 0, picture_marker INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(scope, post)
         );
         CREATE INDEX IF NOT EXISTS candidate_turn ON search_candidates
             (scope, unavailable, attempts, first_seen, uncertain);
@@ -153,6 +154,17 @@ def open_profiles(path):
         );
     """)
     with db:
+        # Serialize the schema check with another settings window opening the same database.
+        db.execute("BEGIN IMMEDIATE")
+        if "picture_marker" not in {
+            c[1] for c in db.execute("PRAGMA table_info(search_candidates)")
+        }:
+            db.execute(
+                "ALTER TABLE search_candidates ADD COLUMN picture_marker INTEGER NOT NULL DEFAULT 0"
+            )
+        db.execute("""CREATE INDEX IF NOT EXISTS pending_picture_turn
+                   ON search_candidates(scope,first_seen,uncertain)
+                   WHERE unavailable=0 AND attempts=0 AND picture_marker=1""")
         first_inventory = db.execute(
             "INSERT OR IGNORE INTO preferences VALUES ('image_inventory_version','1')"
         )
@@ -282,6 +294,7 @@ def _pending_count(db, key):
 
 def _queue_rows(db, key, rows, bounds, first_seen, result, prefer_fresh=False):
     fresh = []
+    result["picture_marker_rows"] = 0
     with db:
         for row in rows:
             post_id = row["post_id"]
@@ -296,6 +309,13 @@ def _queue_rows(db, key, rows, bounds, first_seen, result, prefer_fresh=False):
                 (key, post_id, first_seen, decision == "unknown", key, post_id),
             )
             result["new_candidates"] += inserted.rowcount
+            if row.get("picture_marker") is True:
+                result["picture_marker_rows"] += 1
+                db.execute(
+                    """UPDATE search_candidates SET picture_marker=1
+                              WHERE scope=? AND post=? AND unavailable=0 AND picture_marker=0""",
+                    (key, post_id),
+                )
             if prefer_fresh and inserted.rowcount and decision == "in_range":
                 fresh.append(post_id)
     return fresh
@@ -335,6 +355,7 @@ def _check_head(db, profile, page, listing, present, bounds, result, now, sleep,
             counts = dict(new_candidates=0, in_range=0, outside=0, unknown=0)
             _queue_rows(db, key, second["rows"], bounds, now().isoformat(), counts)
             result["second_page"] = counts
+            result["picture_marker_rows"] += counts["picture_marker_rows"]
             result["new_candidates"] += counts["new_candidates"]
             result["pending_candidates"] = _pending_count(db, key)
             if not second["rows_complete"]:
@@ -435,19 +456,36 @@ def preview(
         ):
             return result
     limit = 3 if batch else 1
-    candidates = db.execute(
+    queue = db.execute(
         """SELECT post FROM search_candidates WHERE scope=? AND unavailable=0
            ORDER BY attempts, first_seen, uncertain, rowid LIMIT ?""",
         (key, limit),
-    ).fetchall()
-    newest = (max(fresh, key=int),) if fresh else None
-    if newest:
-        candidates = [newest, *(row for row in candidates if row != newest)][:limit]
+    )
+    candidates = {post_id: "queue" for (post_id,) in queue}
+    if prefer_fresh:
+        priority = {}
+        newest = max(fresh, key=int) if fresh else ""
+        if newest:
+            priority[newest] = "new"
+        marked = db.execute(
+            """SELECT post FROM search_candidates WHERE scope=? AND unavailable=0
+               AND picture_marker=1 AND attempts=0 AND post<>?
+               ORDER BY first_seen, uncertain, rowid LIMIT 1""",
+            (key, newest),
+        ).fetchone()
+        if marked and len(priority) < limit:
+            priority[marked[0]] = "picture"
+        for post_id in candidates:
+            if len(priority) >= limit:
+                break
+            priority.setdefault(post_id, "queue")
+        candidates = priority
     result["status"] = checked
-    for (post_id,) in candidates:
+    for post_id, reason in candidates.items():
         turn = dict(status="waiting", stage="post", detail_pages=0, saved_files=0)
         if prefer_fresh:
-            turn["prioritized_new_post"] = (post_id,) == newest
+            turn["prioritized_new_post"] = reason == "new"
+            turn["selection_reason"] = reason
         turn["candidate_on_current_page"] = post_id in present
         turn["next_request_kst"] = result["next_request_kst"]
         due = datetime.fromisoformat(turn["next_request_kst"])
@@ -744,6 +782,12 @@ def summary_ko(result):
             f"{reason} 목록 {result['list_pages']}회, 본문 {result['detail_pages']}건, "
             f"새로 저장 {result['saved_files']}장."
         )
+        if "picture_priority_attempts" in result:
+            text += (
+                f" 사진 표시로 우선 선택한 글 {result['picture_priority_attempts']}건 중 "
+                f"본문 이미지를 확인한 글 {result['picture_priority_with_images']}건, "
+                f"저장 {result['picture_priority_saved_files']}장."
+            )
         if "followup_pages" in result:
             text += (
                 f" 둘째 쪽 확인 {result['followup_pages']}회, "

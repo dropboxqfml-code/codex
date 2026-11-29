@@ -190,6 +190,9 @@ def main() -> int:
                 "waiting",
                 "server_wait",
                 "name_compared",
+                "body_saved",
+                "already_saved",
+                "no_name_reference",
                 "no_recorded_image",
             }
             else 2

@@ -474,10 +474,15 @@ def run_setup(work_root: Path):
                 executable_path=str(executables[profile.browser]), headless=True, timeout=30_000
             )
             try:
+                page = browser.new_page(accept_downloads=False)
+                if cycles == "save_recorded":
+                    from image_monitor.recorded_save import run_recorded_save
+
+                    return run_recorded_save(db, profile, page, work_root)
                 return search_trial(
                     db,
                     profile,
-                    browser.new_page(accept_downloads=False),
+                    page,
                     cycles,
                     accepted_at=accepted_at,
                 )
@@ -499,6 +504,15 @@ def summary_ko(result):
         "inspection_failed": "페이지 확인 중 중단했습니다.",
         "no_recorded_image": "비교할 이미지가 없습니다. 먼저 첫 페이지 시험을 실행하세요.",
         "reference_changed": "기록한 글이나 본문 이미지를 다시 확인할 수 없습니다.",
+        "no_name_reference": "이 검색 조건에 우클릭 저장명 기록이 없습니다.",
+        "name_unresolved": "기록된 이름으로 전체 파일명을 확정할 수 없습니다.",
+        "body_response_unavailable": "대상 이미지의 완료된 응답 바이트를 읽을 수 없습니다.",
+        "invalid_image_bytes": "이미지 파일을 검증할 수 없습니다.",
+        "name_format_mismatch": "저장명 확장자와 실제 이미지 형식이 다릅니다.",
+        "save_name_conflict": "같은 이름의 다른 파일이 있어 저장을 중단했습니다.",
+        "body_saved": "우클릭 저장명으로 본문 이미지 한 장을 저장했습니다.",
+        "already_saved": "같은 이름과 내용의 파일이 이미 저장돼 있습니다.",
+        "recorded_save_failed": "확인한 이름으로 이미지 저장을 완료하지 못했습니다.",
         "name_compared": "우클릭 저장 창의 이름을 읽고 취소했습니다.",
         "name_trial_failed": "우클릭 저장명 확인을 완료하지 못했습니다.",
         "setup_failed": "설정 또는 브라우저 실행 단계에서 중단했습니다.",
@@ -527,6 +541,8 @@ def summary_ko(result):
             f"본문 이미지 {result['body_images']}개, 제외 {result['excluded_images']}개, "
             f"확인 대기 {result['pending_images']}개."
         )
+    if result["status"] in {"body_saved", "already_saved"}:
+        parts.append(r"저장 폴더는 %LOCALAPPDATA%\ImageMonitorSearch\saved-images 입니다.")
     if result.get("focus_resume") == "resumed":
         parts.append("전용 창에서 포커스를 확인하고 같은 글의 비교를 재개했습니다.")
     elif result.get("focus_resume") == "timed_out":

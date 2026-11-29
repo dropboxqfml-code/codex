@@ -127,18 +127,7 @@ def reference_browser(driver, work_root, browser_kind):
                 process.wait(timeout=10)
 
 
-def _measure(page, ui, target, responses, result, now):
-    _, url, key, source, width, height, stamp = target
-    result["stage"] = "image_inspection"
-    ui.assert_target_ready()
-    if not page.evaluate("document.visibilityState === 'visible' && document.hasFocus()"):
-        raise NativeFocusError("Source document is not focused")
-    post = inspect_post(
-        page,
-        expected_url=url,
-        observed_at=now(),
-        before_interaction=ui.assert_target_ready,
-    )
+def matching_recorded_image(post, key, source, width, height, stamp):
     images = [
         img
         for img in post["images"]
@@ -152,6 +141,24 @@ def _measure(page, ui, target, responses, result, now):
     ]
     if post["published_at"] != stamp or len(images) != 1:
         return None
+    return images[0]
+
+
+def _measure(page, ui, target, responses, result, now):
+    _, url, key, source, width, height, stamp = target
+    result["stage"] = "image_inspection"
+    ui.assert_target_ready()
+    if not page.evaluate("document.visibilityState === 'visible' && document.hasFocus()"):
+        raise NativeFocusError("Source document is not focused")
+    post = inspect_post(
+        page,
+        expected_url=url,
+        observed_at=now(),
+        before_interaction=ui.assert_target_ready,
+    )
+    image = matching_recorded_image(post, key, source, width, height, stamp)
+    if image is None:
+        return None
     response = responses.get(urldefrag(source).url)
     result["image_response"] = response.status if response else "response_not_seen"
     result["image_http_status"] = response.http_status if response else None
@@ -163,7 +170,7 @@ def _measure(page, ui, target, responses, result, now):
         page,
         ui,
         post_url=url,
-        image=images[0] | {"expected_header": header},
+        image=image | {"expected_header": header},
     )
     return suggested, candidates
 

@@ -50,7 +50,9 @@ class LocalPage(CandidatePageView):
         return self._post_url
 
 
-def exercise(db, directory, monkeypatch, session, *, mismatch=False, failure=False):
+def exercise(
+    db, directory, monkeypatch, session, *, mismatch=False, failure=False, after_comparison=None
+):
     profile = SearchProfile.parse(DEFAULTS)
     scope = profile.identity()
     post = "https://gall.dcinside.com/board/view/?id=comic_new6&no=17"
@@ -110,6 +112,8 @@ def exercise(db, directory, monkeypatch, session, *, mismatch=False, failure=Fal
             name_trial.run_name_trial(db, profile, None, directory)["status"] == "no_recorded_image"
         )
 
+        if after_comparison:
+            after_comparison(origin, post, profile, assets)
         return result
 
 

@@ -100,13 +100,16 @@ def test_visible_page_behind_its_own_omnibox_accepts_one_focus_click(tmp_path, m
 
 def test_name_trial_resumes_from_owned_omnibox_then_reads_and_cancels(tmp_path, monkeypatch):
     from contextlib import closing, contextmanager
+    from datetime import UTC, datetime, timedelta
 
     from playwright.sync_api import sync_playwright
-    from test_name_trial import exercise
+    from test_name_trial import LocalPage, exercise
     from test_windows_post_pipeline import foreground_ci_window
 
     from image_monitor import name_trial
     from image_monitor.configured_search import open_profiles
+    from image_monitor.native_probe import browser_executable
+    from image_monitor.recorded_save import run_recorded_save
 
     real_browser = name_trial.reference_browser
     with closing(open_profiles(tmp_path / "search.sqlite")) as db, sync_playwright() as driver:
@@ -133,5 +136,22 @@ def test_name_trial_resumes_from_owned_omnibox_then_reads_and_cancels(tmp_path, 
                 monkeypatch.setattr(page, "wait_for_timeout", click_when_prompted)
                 yield page, bind_with_toolbar_focus
 
-        result = exercise(db, tmp_path, monkeypatch, session())
+        def save_from_reference(origin, url, profile, assets):
+            headless = driver.chromium.launch(
+                executable_path=str(browser_executable("chrome")), headless=True
+            )
+            try:
+                page = LocalPage(headless.new_page(accept_downloads=False), url, origin)
+                later = datetime.now(UTC) + timedelta(minutes=2)
+                saved = run_recorded_save(db, profile, page, tmp_path, now=lambda: later)
+                assert saved["status"] == "body_saved", saved
+                files = list((tmp_path / "saved-images").rglob("*.png"))
+                assert len(files) == 1 and files[0].name == "render-first.png"
+                assert files[0].read_bytes() == assets["/render-first.png"][1]
+            finally:
+                headless.close()
+
+        result = exercise(
+            db, tmp_path, monkeypatch, session(), after_comparison=save_from_reference
+        )
         assert result["focus_resume"] == "resumed"

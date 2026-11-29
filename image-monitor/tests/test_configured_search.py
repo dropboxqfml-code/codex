@@ -351,7 +351,7 @@ def test_queue_survives_restart_changed_front_page_and_gone_post(tmp_path, monke
             self.url = url
             docs.append(url)
             return SimpleNamespace(
-                status=404 if url.endswith("&no=6") else 200, header_value=lambda _: None
+                url=url, status=404 if url.endswith("&no=6") else 200, header_value=lambda _: None
             )
 
         def locator(self, _):

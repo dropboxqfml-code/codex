@@ -37,6 +37,7 @@ DEFAULTS = dict(
 )
 MODES = {"new": "지금부터 새 글만", "period": "지정 기간만", "since": "지정일부터 계속"}
 INTERVAL = timedelta(seconds=60)
+MISSING_POST_DELAY = timedelta(hours=1)
 
 
 @dataclass(frozen=True)
@@ -119,7 +120,7 @@ def open_profiles(path):
             scope TEXT NOT NULL, post TEXT NOT NULL, first_seen TEXT NOT NULL,
             uncertain INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
             unavailable INTEGER NOT NULL DEFAULT 0, picture_marker INTEGER NOT NULL DEFAULT 0,
-            PRIMARY KEY(scope, post)
+            retry_after_utc TEXT NOT NULL DEFAULT '', PRIMARY KEY(scope, post)
         );
         CREATE INDEX IF NOT EXISTS candidate_turn ON search_candidates
             (scope, unavailable, attempts, first_seen, uncertain);
@@ -156,11 +157,14 @@ def open_profiles(path):
     with db:
         # Serialize the schema check with another settings window opening the same database.
         db.execute("BEGIN IMMEDIATE")
-        if "picture_marker" not in {
-            c[1] for c in db.execute("PRAGMA table_info(search_candidates)")
-        }:
+        columns = {c[1] for c in db.execute("PRAGMA table_info(search_candidates)")}
+        if "picture_marker" not in columns:
             db.execute(
                 "ALTER TABLE search_candidates ADD COLUMN picture_marker INTEGER NOT NULL DEFAULT 0"
+            )
+        if "retry_after_utc" not in columns:
+            db.execute(
+                "ALTER TABLE search_candidates ADD COLUMN retry_after_utc TEXT NOT NULL DEFAULT ''"
             )
         db.execute("""CREATE INDEX IF NOT EXISTS pending_picture_turn
                    ON search_candidates(scope,first_seen,uncertain)
@@ -213,7 +217,18 @@ def set_due(db, result, value):
         )
 
 
-def visit(db, result, page, url, *, now, sleep, wait_for_slot=False, stop_requested=None):
+def visit(
+    db,
+    result,
+    page,
+    url,
+    *,
+    now,
+    sleep,
+    wait_for_slot=False,
+    stop_requested=None,
+    identify_missing=False,
+):
     before = now()
     row = db.execute("SELECT value FROM preferences WHERE key='next_request'").fetchone()
     if row and (due := datetime.fromisoformat(row[0])) > before:
@@ -252,6 +267,15 @@ def visit(db, result, page, url, *, now, sleep, wait_for_slot=False, stop_reques
         return False
     if status != 200:
         result["status"] = "http_error"
+        if identify_missing and status in (404, 410):
+            try:
+                final = validate_post_url(response.url)["canonical_url"]
+            except ValueError:
+                result["missing_response_target"] = "other_page"
+            else:
+                result["missing_response_target"] = (
+                    "same_post" if final == url else "different_post"
+                )
         return False
     return True
 
@@ -456,10 +480,11 @@ def preview(
         ):
             return result
     limit = 3 if batch else 1
+    eligible_at = now().astimezone(UTC).isoformat()
     queue = db.execute(
         """SELECT post FROM search_candidates WHERE scope=? AND unavailable=0
-           ORDER BY attempts, first_seen, uncertain, rowid LIMIT ?""",
-        (key, limit),
+           AND retry_after_utc<=? ORDER BY attempts, first_seen, uncertain, rowid LIMIT ?""",
+        (key, eligible_at, limit),
     )
     candidates = {post_id: "queue" for (post_id,) in queue}
     if prefer_fresh:
@@ -469,9 +494,9 @@ def preview(
             priority[newest] = "new"
         marked = db.execute(
             """SELECT post FROM search_candidates WHERE scope=? AND unavailable=0
-               AND picture_marker=1 AND attempts=0 AND post<>?
+               AND picture_marker=1 AND attempts=0 AND post<>? AND retry_after_utc<=?
                ORDER BY first_seen, uncertain, rowid LIMIT 1""",
-            (key, newest),
+            (key, newest, eligible_at),
         ).fetchone()
         if marked and len(priority) < limit:
             priority[marked[0]] = "picture"
@@ -502,7 +527,8 @@ def preview(
                 raise
             record_failure(turn, error)
         if turn["status"] == "page_checked":
-            result["pending_candidates"] -= 1
+            if turn.get("missing_post_outcome") != "deferred":
+                result["pending_candidates"] -= 1
             turn["status"] = checked
         if not batch:
             return result | turn
@@ -551,18 +577,31 @@ def _inspect_candidate(db, profile, page, post_id, bounds, result, collect_root,
 
         collector = displayed_responses(page)
     with observe_image_responses(page) as responses, collector as read:
-        if not visit(db, result, page, expected, now=now, sleep=sleep):
-            if (
-                result["status"] == "http_error"
-                and result["http_status"] in {404, 410}
-                and page.url == expected
-            ):
+        if not visit(db, result, page, expected, now=now, sleep=sleep, identify_missing=True):
+            target = result.get("missing_response_target")
+            if target == "same_post":
                 with db:
                     db.execute(
                         "UPDATE search_candidates SET unavailable=1 WHERE scope=? AND post=?",
                         (key, post_id),
                     )
-                result.update(status="page_checked", post_date_decision="unavailable")
+                result.update(
+                    status="page_checked",
+                    post_date_decision="unavailable",
+                    missing_post_outcome="unavailable",
+                )
+            elif target is not None:
+                retry = now().astimezone(UTC) + MISSING_POST_DELAY
+                with db:
+                    db.execute(
+                        "UPDATE search_candidates SET retry_after_utc=? WHERE scope=? AND post=?",
+                        (retry.isoformat(), key, post_id),
+                    )
+                result.update(
+                    status="page_checked",
+                    missing_post_outcome="deferred",
+                    post_retry_after_kst=retry.astimezone(SEOUL).isoformat(),
+                )
             return result
         result["detail_pages"] = 1
         try:
@@ -782,6 +821,12 @@ def summary_ko(result):
             f"{reason} 목록 {result['list_pages']}회, 본문 {result['detail_pages']}건, "
             f"새로 저장 {result['saved_files']}장."
         )
+        if result.get("missing_post_outcomes"):
+            counts = result["missing_post_outcomes"]
+            text += (
+                f" 본문 404·410 응답으로 대기에서 제외 {counts.get('unavailable', 0)}건, "
+                f"대상 불명으로 1시간 보류 {counts.get('deferred', 0)}건."
+            )
         if "picture_priority_attempts" in result:
             text += (
                 f" 사진 표시로 우선 선택한 글 {result['picture_priority_attempts']}건 중 "

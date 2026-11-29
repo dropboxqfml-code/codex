@@ -184,6 +184,10 @@ def test_batch_reads_list_once_and_resumes_queue(browser, tmp_path, interrupted)
         assert len(first["post_results"]) == attempted and first["list_pages"] == 1
         assert first["new_candidates"] == 4
         assert first["status"] == ("server_wait" if interrupted else "page_checked")
+        if not interrupted:
+            missing = first["post_results"][1]
+            assert missing["missing_response_target"] == "same_post"
+            assert missing["missing_post_outcome"] == "unavailable"
         saved = 1 if interrupted else 2
         assert first["saved_files"] == first["detail_pages"] == saved
         assert first["image_save_counts"] == {"body_saved": saved}

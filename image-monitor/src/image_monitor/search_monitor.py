@@ -83,6 +83,7 @@ def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime
         new_candidates=0,
         image_save_counts={},
         head_checks={},
+        missing_post_outcomes={},
         followup_pages=0,
         followup_new_candidates=0,
         picture_marker_rows=0,
@@ -114,6 +115,19 @@ def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime
             stop_requested=panel.stopped,
         )
         for post in turn["post_results"]:
+            if outcome := post.get("missing_post_outcome"):
+                counts = report["missing_post_outcomes"]
+                counts[outcome] = counts.get(outcome, 0) + 1
+                report["last_missing_post"] = {
+                    field: post[field]
+                    for field in (
+                        "http_status",
+                        "missing_response_target",
+                        "missing_post_outcome",
+                        "post_retry_after_kst",
+                    )
+                    if field in post
+                }
             if post.get("selection_reason") == "picture":
                 report["picture_priority_attempts"] += 1
                 report["picture_priority_with_images"] += int(post.get("body_images", 0) > 0)

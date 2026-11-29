@@ -143,3 +143,133 @@ def test_followup_from_saved_head(browser, tmp_path, scenario):
             if gaps:
                 assert set(json.loads(gaps[0][0])) == {"13", "12"}
                 assert set(json.loads(gaps[0][1])) == set(later)
+
+
+@pytest.mark.parametrize("end", ["overlap", "gap", "wrong_scope", "retry", "stop", "collect"])
+def test_monitor_reaches_third_page_only_through_verified_link(browser, tmp_path, end):
+    from image_monitor.configured_search import summary_ko
+    from image_monitor.search_monitor import monitor
+
+    profile = SearchProfile.parse(DEFAULTS)
+    clock = Clock()
+    pages = [profile.url().replace("page=1", f"page={n}") for n in range(1, 5)]
+    stamp = "2026.11.29 09:00:10"
+    seen = []
+    interrupted = end in {"stop", "retry"}
+
+    post_base = "https://gall.dcinside.com/board/view/?id=comic_new6&no="
+    picture = "https://images.example/third.png"
+    visited = []
+    marker = '<span class="icon_pic" style="display:inline-block;width:8px;height:8px"></span>'
+
+    def serve(route):
+        url = route.request.url
+        if end == "collect" and url == picture:
+            from test_windows_post_pipeline import fixture_assets
+
+            route.fulfill(
+                content_type="image/png",
+                body=fixture_assets("third page")["/render-first.png"][1],
+                headers={"Content-Disposition": 'inline; filename="third.PNG"'},
+            )
+            return
+        if end == "collect" and url.startswith(post_base):
+            post = url.removeprefix(post_base)
+            visited.append(post)
+            image = f'<img src="{picture}">' if post == "35" else ""
+            route.fulfill(
+                content_type="text/html; charset=utf-8",
+                body=f'<div class="gallview_head"><span class="gall_writer" data-nick="닉"></span>'
+                f'<span class="gall_date" title="{stamp}">09:00</span>'
+                '<span class="title_subject">사진</span></div>'
+                f'<div class="write_div">{image}</div>',
+            )
+            return
+        seen.append(url)
+        assert url in pages[:3]
+        n = pages.index(url)
+        if n == 2 and end == "retry" and interrupted:
+            route.fulfill(status=429, headers={"Retry-After": "600"}, body="wait")
+            return
+        # The middle page is unordered; both follow-ups contain a duplicate.
+        ids = [["40", "39"], ["39", "37", "38"], ["37", "35", "19" if end != "gap" else "34"]][n]
+        rows = "".join(
+            f'<tr class="ub-content"><td class="gall_num">{post}</td><td class="gall_tit">'
+            f'<a href="/board/view/?id=comic_new6&no={post}">'
+            f"{marker if post == '35' else ''}사진</a></td>"
+            f'<td class="gall_writer">닉</td><td class="gall_date" title="{stamp}">09:00</td></tr>'
+            for post in ids
+        )
+        next_url = pages[n + 1]
+        if n == 1 and end == "wrong_scope":
+            next_url = next_url.replace("id=comic_new6", "id=other")
+        route.fulfill(
+            content_type="text/html; charset=utf-8",
+            body=f'<table class="gall_list">{rows}</table><div class="bottom_paging_box">'
+            f'<a href="{next_url}">{n + 2}</a></div>',
+        )
+
+    class Panel:
+        stop = False
+
+        def stopped(self):
+            return self.stop
+
+        def update(self, message):
+            pass
+
+        def wait(self, seconds):
+            last = seen[-1] if seen else None
+            if (last == pages[2] and (end != "collect" or len(visited) == 3)) or (
+                last == pages[1] and (end == "wrong_scope" or (end == "stop" and interrupted))
+            ):
+                self.stop = True
+            else:
+                clock.sleep(seconds)
+
+    path = tmp_path / "db"
+    with closing(open_profiles(path)) as db, db:
+        db.execute(
+            "INSERT INTO search_list_heads VALUES (?,?,?)", (profile.identity(), '["19"]', 0)
+        )
+        db.execute(
+            "INSERT INTO inspected_posts VALUES (?,?,?,?,?)",
+            (profile.identity(), "19", "2026-11-29T09:00:00+09:00", "in_range", 0),
+        )
+    with browser.new_context() as ctx:
+        ctx.route("**/*", serve)
+        page = ctx.new_page()
+
+        def run():
+            with closing(open_profiles(path)) as db:
+                return monitor(db, profile, page, tmp_path, clock.now(), Panel(), now=clock.now)
+
+        if interrupted:
+            first = run()
+            assert seen == pages[: 3 if end == "retry" else 2]
+            assert first["status"] == ("server_wait" if end == "retry" else "cancelled")
+            assert first["pending_candidates"] == 4 and first["unresolved_windows"] == 0
+            with closing(open_profiles(path)) as db:
+                assert json.loads(
+                    db.execute("SELECT posts FROM search_list_heads").fetchone()[0]
+                ) == ["19"]
+            clock.sleep(600)
+            interrupted = False
+            seen.clear()
+        report = run()
+        third = end != "wrong_scope"
+        assert seen == pages[: 3 if third else 2]
+        assert report["followup_pages"] == 1 and report["third_pages"] == int(third)
+        assert report["third_new_candidates"] == (2 if end == "gap" else int(third))
+        assert report["pending_candidates"] == 4 + report["third_new_candidates"] - len(visited)
+        assert report["unresolved_windows"] == int(end in {"gap", "wrong_scope"})
+        status = {"gap": "no_overlap_in_three_pages", "wrong_scope": "no_overlap_in_two_pages"}
+        assert report["head_checks"] == {status.get(end, "overlap_on_third"): 1}
+        if third:
+            assert "셋째 쪽 확인 1회" in summary_ko(report)
+
+        if end == "collect":
+            assert visited == ["40", "35", "39"]
+            assert report["picture_priority_saved_files"] == report["saved_files"] == 1
+            files = list((tmp_path / "saved-images").rglob("third.PNG"))
+            assert len(files) == 1 and "post-35" in files[0].parts

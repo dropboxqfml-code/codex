@@ -240,11 +240,10 @@ def visit(
         remaining = due - before
         if not wait_for_slot or remaining > INTERVAL:
             return False
-        field = (
-            "second_page_wait_seconds"
-            if result.get("stage") == "second_list"
-            else "startup_wait_seconds"
-        )
+        field = {
+            "second_list": "second_page_wait_seconds",
+            "third_list": "third_page_wait_seconds",
+        }.get(result.get("stage"), "startup_wait_seconds")
         result[field] = remaining.total_seconds()
         sleep(remaining.total_seconds())
         before = now()
@@ -365,40 +364,45 @@ def _check_head(db, profile, page, listing, present, bounds, result, now, sleep,
         is not None
     )
     if (old and present.isdisjoint(old)) or upgrade:
-        target = validate_list_url(listing["url"], search_type=profile.search)
-        link = _adjacent_latest_link(target, listing)
         status = "baseline_no_verified_link" if upgrade else "no_verified_link"
-        if "url" in link:
-            result.update(stage="second_list", head_check="followup_pending")
-            second = _read_list(db, profile, page, link["url"], result, now, sleep, stop_requested)
-            if second is None:
+        for position, no_overlap in (
+            ("second", "no_overlap_in_two_pages"),
+            ("third", "no_overlap_in_three_pages"),
+        ):
+            target = validate_list_url(listing["url"], search_type=profile.search)
+            link = _adjacent_latest_link(target, listing)
+            if "url" not in link:
+                break
+            result.update(stage=f"{position}_list", head_check="followup_pending")
+            listing = _read_list(db, profile, page, link["url"], result, now, sleep, stop_requested)
+            if listing is None:
                 return False
             result["list_pages"] += 1
             if (
-                second["status"] not in {"observed", "empty"}
-                or second["counts"]["list_containers"] != 1
+                listing["status"] not in {"observed", "empty"}
+                or listing["counts"]["list_containers"] != 1
             ):
                 result["status"] = "list_requires_review"
                 return False
             counts = dict(new_candidates=0, in_range=0, outside=0, unknown=0)
-            _queue_rows(db, key, second["rows"], bounds, now().isoformat(), counts)
-            result["second_page"] = counts
+            _queue_rows(db, key, listing["rows"], bounds, now().isoformat(), counts)
+            result[f"{position}_page"] = counts
             result["picture_marker_rows"] += counts["picture_marker_rows"]
             result["new_candidates"] += counts["new_candidates"]
             result["pending_candidates"] = _pending_count(db, key)
-            if not second["rows_complete"]:
+            if not listing["rows_complete"]:
                 result["status"] = "partial_page"
                 return False
-            status = (
-                "baseline_with_second"
-                if upgrade
-                else "overlap_on_second"
-                if any(r["post_id"] in old for r in second["rows"])
-                else "no_overlap_in_two_pages"
-            )
+            if upgrade:
+                status = "baseline_with_second"
+                break
+            if any(r["post_id"] in old for r in listing["rows"]):
+                status = f"overlap_on_{position}"
+                break
+            status = no_overlap
     current_head = json.dumps(sorted(present))
     with db:
-        if status in {"no_verified_link", "no_overlap_in_two_pages"}:
+        if status in {"no_verified_link", "no_overlap_in_two_pages", "no_overlap_in_three_pages"}:
             db.execute(
                 "INSERT INTO search_unresolved_windows VALUES (?,?,?,?,?)",
                 (key, now().isoformat(), row[0], current_head, status),
@@ -858,6 +862,11 @@ def summary_ko(result):
             text += (
                 f" 둘째 쪽 확인 {result['followup_pages']}회, "
                 f"그 쪽에서 새로 등록한 글 {result['followup_new_candidates']}건."
+            )
+        if result.get("third_pages"):
+            text += (
+                f" 셋째 쪽 확인 {result['third_pages']}회, "
+                f"그 쪽에서 새로 등록한 글 {result['third_new_candidates']}건."
             )
         if result.get("unresolved_windows"):
             text += f" 이 검색의 누적 미확인 구간 {result['unresolved_windows']}회."

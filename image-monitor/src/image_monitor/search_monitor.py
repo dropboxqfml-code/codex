@@ -85,6 +85,8 @@ def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime
         head_checks={},
         missing_post_outcomes={},
         followup_pages=0,
+        third_pages=0,
+        third_new_candidates=0,
         followup_new_candidates=0,
         picture_marker_rows=0,
         picture_priority_attempts=0,
@@ -137,7 +139,9 @@ def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime
             status = turn["head_check"]
             checks = report["head_checks"]
             checks[status] = checks.get(status, 0) + 1
-        report["followup_pages"] += max(0, turn["list_pages"] - 1)
+        report["followup_pages"] += int(turn["list_pages"] >= 2)
+        report["third_pages"] += int(turn["list_pages"] >= 3)
+        report["third_new_candidates"] += turn.get("third_page", {}).get("new_candidates", 0)
         report["followup_new_candidates"] += turn.get("second_page", {}).get("new_candidates", 0)
         if turn["list_pages"] or "last_cycle" not in report:
             report["last_cycle"] = turn

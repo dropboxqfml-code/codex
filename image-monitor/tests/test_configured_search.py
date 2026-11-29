@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import sys
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -396,3 +397,31 @@ def test_upgrade_requeues_only_pre_inventory_positive_posts_once(tmp_path):
         db.execute("DELETE FROM search_candidates")
     with closing(open_profiles(path)) as db:
         assert db.execute("SELECT count(*) FROM search_candidates").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        ({"status": "saved_name_checked", "saved_name_comparison": comparison}, 0)
+        for comparison in ("full_match", "stem_match", "different")
+    ]
+    + [
+        ({"status": "no_saved_reference"}, 0),
+        ({"status": "queue_empty"}, 0),
+        ({"status": "queue_deferred"}, 0),
+        ({"status": "saved_bytes_changed"}, 2),
+        ({"status": "saved_file_missing"}, 2),
+        ({"status": "setup_failed"}, 2),
+    ],
+)
+def test_search_setup_exit_code_matches_report(result, expected, tmp_path, monkeypatch, capsys):
+    from image_monitor import configured_search
+    from image_monitor.__main__ import main
+
+    monkeypatch.setattr(
+        sys, "argv", ["image-monitor", "search-setup", "--work-root", str(tmp_path)]
+    )
+    monkeypatch.setattr(configured_search, "run_setup", lambda _: result.copy())
+    assert main() == expected
+    report = json.loads(capsys.readouterr().out)
+    assert report == result | {"summary_ko": configured_search.summary_ko(result)}

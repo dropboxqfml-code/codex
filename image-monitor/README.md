@@ -1,4 +1,4 @@
-# Image Monitor 0.5.0-alpha.57
+# Image Monitor 0.5.0-alpha.58
 
 Windows에서 공개 검색 결과를 감시하고 본문 이미지를 수집하는 프로그램입니다.
 

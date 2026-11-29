@@ -38,6 +38,7 @@ DEFAULTS = dict(
 MODES = {"new": "지금부터 새 글만", "period": "지정 기간만", "since": "지정일부터 계속"}
 INTERVAL = timedelta(seconds=60)
 MISSING_POST_DELAY = timedelta(hours=1)
+BACKLOG_LIMIT = 10
 
 
 @dataclass(frozen=True)
@@ -489,12 +490,7 @@ def preview(
             return result
     limit = 3 if batch else 1
     eligible_at = now().astimezone(UTC).isoformat()
-    queue = db.execute(
-        """SELECT post FROM search_candidates WHERE scope=? AND unavailable=0
-           AND retry_after_utc<=? ORDER BY attempts, first_seen, uncertain, rowid LIMIT ?""",
-        (key, eligible_at, limit),
-    )
-    candidates = {post_id: "queue" for (post_id,) in queue}
+    candidates = _queued_candidates(db, key, eligible_at, limit)
     if prefer_fresh:
         priority = {}
         newest = max(fresh, key=int) if fresh else ""
@@ -513,16 +509,121 @@ def preview(
                 break
             priority.setdefault(post_id, "queue")
         candidates = priority
+    return _collect_candidates(
+        db,
+        profile,
+        page,
+        bounds,
+        collect_root,
+        candidates,
+        result,
+        now,
+        sleep,
+        stop_requested,
+        batch=batch,
+        checked=checked,
+        present=present,
+        prefer_fresh=prefer_fresh,
+    )
+
+
+def _queued_candidates(db, key, eligible_at, limit):
+    queue = db.execute(
+        """SELECT post FROM search_candidates WHERE scope=? AND unavailable=0
+           AND retry_after_utc<=? ORDER BY attempts, first_seen, uncertain, rowid LIMIT ?""",
+        (key, eligible_at, limit),
+    )
+    return {post_id: "queue" for (post_id,) in queue}
+
+
+def collect_backlog(db, profile, page, root, panel, *, now=lambda: datetime.now(UTC)):
+    key = profile.identity()
+    pending = _pending_count(db, key)
+    result = dict(
+        version=PUBLIC_VERSION,
+        browser=profile.browser,
+        status="queue_empty",
+        stage="queue",
+        queue_limit=BACKLOG_LIMIT,
+        initial_pending=pending,
+        pending_candidates=pending,
+        list_pages=0,
+        detail_pages=0,
+        saved_files=0,
+        new_candidates=0,
+        image_save_counts={},
+        post_results=[],
+    )
+    if not pending:
+        return result
+    (started,) = db.execute("SELECT started FROM search_profiles WHERE scope=?", (key,)).fetchone()
+    candidates = _queued_candidates(db, key, now().astimezone(UTC).isoformat(), BACKLOG_LIMIT)
+    if not candidates:
+        (earliest,) = db.execute(
+            "SELECT MIN(retry_after_utc) FROM search_candidates WHERE scope=? AND unavailable=0",
+            (key,),
+        ).fetchone()
+        return result | {
+            "status": "queue_deferred",
+            "next_candidate_kst": datetime.fromisoformat(earliest).astimezone(SEOUL).isoformat(),
+        }
+    row = db.execute("SELECT value FROM preferences WHERE key='next_request'").fetchone()
+    if row:
+        due = datetime.fromisoformat(row[0])
+        result["next_request_kst"] = due.astimezone(SEOUL).isoformat()
+        if due - now() > INTERVAL:
+            return result | {"status": "waiting"}
+    return _collect_candidates(
+        db,
+        profile,
+        page,
+        profile.bounds(datetime.fromisoformat(started)),
+        root,
+        candidates,
+        result,
+        now,
+        panel.wait,
+        panel.stopped,
+        panel=panel,
+        batch=True,
+    )
+
+
+def _collect_candidates(
+    db,
+    profile,
+    page,
+    bounds,
+    collect_root,
+    candidates,
+    result,
+    now,
+    sleep,
+    stop_requested,
+    *,
+    batch,
+    checked="page_checked",
+    present=None,
+    prefer_fresh=False,
+    panel=None,
+):
     result["status"] = checked
     for post_id, reason in candidates.items():
         turn = dict(status="waiting", stage="post", detail_pages=0, saved_files=0)
         if prefer_fresh:
             turn["prioritized_new_post"] = reason == "new"
             turn["selection_reason"] = reason
-        turn["candidate_on_current_page"] = post_id in present
-        turn["next_request_kst"] = result["next_request_kst"]
-        due = datetime.fromisoformat(turn["next_request_kst"])
-        sleep(max(0, (due - now()).total_seconds()))
+        if present is not None:
+            turn["candidate_on_current_page"] = post_id in present
+        if panel is not None:
+            panel.update(
+                f"이번 수집 {len(result['post_results']) + 1}/{len(candidates)}번째 글"
+                f" · 남은 대기 글 {result['pending_candidates']}건 · 저장 {result['saved_files']}장"
+            )
+        if "next_request_kst" in result:
+            turn["next_request_kst"] = result["next_request_kst"]
+            due = datetime.fromisoformat(turn["next_request_kst"])
+            sleep(max(0, (due - now()).total_seconds()))
         if stop_requested and stop_requested():
             result["status"] = "cancelled"
             break
@@ -766,10 +867,14 @@ def run_setup(work_root: Path):
             )
             try:
                 page = browser.new_page(accept_downloads=False)
-                if cycles == "monitor":
+                if cycles in {"monitor", "collect_backlog"}:
                     from image_monitor.search_monitor import monitor, status_window
 
-                    with status_window(driver, executables[profile.browser]) as panel:
+                    with status_window(
+                        driver, executables[profile.browser], backlog=cycles == "collect_backlog"
+                    ) as panel:
+                        if cycles == "collect_backlog":
+                            return collect_backlog(db, profile, page, work_root, panel)
                         return monitor(db, profile, page, work_root, accepted_at, panel)
                 if cycles in {"collect_post", "collect_batch"}:
                     return preview(
@@ -798,6 +903,8 @@ def run_setup(work_root: Path):
 def summary_ko(result):
     messages = {
         "page_checked": "첫 페이지 시험을 마쳤습니다.",
+        "queue_empty": "이 검색에 본문 확인을 기다리는 글이 없습니다.",
+        "queue_deferred": "남은 대기 글은 모두 재시도 대기 중입니다.",
         "collection_retry": "응답 읽기나 파일 쓰기를 마치지 못해 글을 재시도 목록에 남겼습니다.",
         "partial_page": "검색 목록에 식별하지 못한 행이 남았습니다.",
         "cancelled": "설정 창을 닫았습니다.",
@@ -880,7 +987,18 @@ def summary_ko(result):
     parts = [messages[result["status"]]]
     if "image_save_counts" in result and result["status"] == "page_checked":
         parts = ["다음 글 이미지 수집을 마쳤습니다."]
-    if "post_results" in result:
+    if "queue_limit" in result:
+        if result["status"] == "page_checked":
+            parts = ["저장된 대기 글 수집을 마쳤습니다."]
+        elif result["status"] == "cancelled":
+            parts = ["사용자 요청으로 대기 글 수집을 중지했습니다."]
+        parts.append(
+            f"시작 시 대기 {result['initial_pending']}건 중 "
+            f"이번에 {len(result['post_results'])}건을 시도했습니다."
+        )
+        if result.get("next_candidate_kst"):
+            parts.append(f"다음 후보 재시도 시각 {result['next_candidate_kst']} (한국 시간).")
+    elif "post_results" in result:
         if result["status"] == "page_checked":
             parts = ["대기 글 묶음 수집을 마쳤습니다."]
         parts.append(f"수집 대상 최대 3건 중 {len(result['post_results'])}건을 시도했습니다.")

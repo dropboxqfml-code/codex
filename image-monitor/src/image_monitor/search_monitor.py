@@ -19,9 +19,15 @@ button{font:inherit;padding:8px 18px;color:white;background:#204c8d;border:0;bor
 
 
 class StatusPanel:
-    def __init__(self, page):
+    def __init__(self, page, *, backlog=False):
         self.page = page
         page.set_content(PANEL)
+        if backlog:
+            page.evaluate("""() => {
+                document.title = 'Image Monitor · 대기 글 수집';
+                document.querySelector('h1').textContent = '저장된 대기 글 수집';
+                document.querySelector('#stop').textContent = '수집 중지';
+            }""")
 
     def stopped(self):
         from playwright.sync_api import Error
@@ -62,10 +68,10 @@ class StatusPanel:
 
 
 @contextmanager
-def status_window(driver, executable):
+def status_window(driver, executable, *, backlog=False):
     browser = driver.chromium.launch(executable_path=str(executable), headless=False)
     try:
-        yield StatusPanel(browser.new_page(viewport={"width": 680, "height": 360}))
+        yield StatusPanel(browser.new_page(viewport={"width": 680, "height": 360}), backlog=backlog)
     finally:
         if browser.is_connected():
             browser.close()

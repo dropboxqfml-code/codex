@@ -1,0 +1,120 @@
+"""Continuous configured search with a local stop window and bounded in-memory reporting."""
+
+from contextlib import contextmanager
+from datetime import UTC, datetime
+
+from image_monitor import PUBLIC_VERSION
+from image_monitor.configured_search import preview
+
+PANEL = """<!doctype html><html lang="ko"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';
+ script-src 'unsafe-inline'; base-uri 'none'">
+<title>Image Monitor · 감시 중</title>
+<style>body{font:18px/1.6 'Malgun Gothic',system-ui,sans-serif;margin:40px;color:#202a37}
+button{font:inherit;padding:8px 18px;color:white;background:#204c8d;border:0;border-radius:5px}
+</style><h1>본문 이미지 연속 감시</h1><p id="progress" role="status"></p>
+<p>요청 사이에는 약 1분 기다립니다. 중지를 누르면 진행 중인 글을 마친 뒤 종료합니다.</p>
+<button id="stop" onclick="this.disabled=true;this.textContent='중지 요청됨'">감시 중지</button>
+</html>"""
+
+
+class StatusPanel:
+    def __init__(self, page):
+        self.page = page
+        page.set_content(PANEL)
+
+    def stopped(self):
+        from playwright.sync_api import Error
+
+        try:
+            return self.page.is_closed() or self.page.evaluate(
+                "document.querySelector('#stop').disabled"
+            )
+        except Error:
+            if self.page.is_closed() or not self.page.context.browser.is_connected():
+                return True
+            raise
+
+    def wait(self, seconds):
+        from playwright.sync_api import Error, TimeoutError
+
+        if seconds <= 0 or self.stopped():
+            return
+        try:
+            self.page.locator("#stop:disabled").wait_for(
+                state="attached", timeout=max(1, int(seconds * 1000 + 1))
+            )
+        except TimeoutError:
+            pass
+        except Error:
+            if not self.stopped():
+                raise
+
+    def update(self, message):
+        from playwright.sync_api import Error
+
+        if not self.stopped():
+            try:
+                self.page.locator("#progress").evaluate("(p, text) => p.textContent=text", message)
+            except Error:
+                if not self.stopped():
+                    raise
+
+
+@contextmanager
+def status_window(driver, executable):
+    browser = driver.chromium.launch(executable_path=str(executable), headless=False)
+    try:
+        yield StatusPanel(browser.new_page(viewport={"width": 680, "height": 360}))
+    finally:
+        if browser.is_connected():
+            browser.close()
+
+
+def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime.now(UTC)):
+    report = dict(
+        version=PUBLIC_VERSION,
+        browser=profile.browser,
+        status="cancelled",
+        monitor_cycles=0,
+        list_pages=0,
+        detail_pages=0,
+        saved_files=0,
+        new_candidates=0,
+        image_save_counts={},
+    )
+    while not panel.stopped():
+        panel.update(
+            f"{report['monitor_cycles'] + 1}회차 진행 중 · 이전까지 목록 "
+            f"{report['list_pages']}회, 본문 {report['detail_pages']}건, "
+            f"새로 저장 {report['saved_files']}장"
+        )
+        turn = preview(
+            db,
+            profile,
+            page,
+            accepted_at=accepted_at,
+            collect_root=root,
+            batch=True,
+            prefer_fresh=True,
+            now=now,
+            sleep=panel.wait,
+            stop_requested=panel.stopped,
+        )
+        if turn["list_pages"] or "last_cycle" not in report:
+            report["last_cycle"] = turn
+        elif turn["status"] != "page_checked":
+            report["final_list_check"] = turn
+        report["monitor_cycles"] += 1
+        for field in ("list_pages", "detail_pages", "saved_files", "new_candidates"):
+            report[field] += turn.get(field, 0)
+        for status, count in turn.get("image_save_counts", {}).items():
+            counts = report["image_save_counts"]
+            counts[status] = counts.get(status, 0) + count
+        for field in ("next_request_kst", "pending_candidates"):
+            if field in turn:
+                report[field] = turn[field]
+        if turn["status"] != "page_checked":
+            report["status"] = turn["status"]
+            break
+    return report

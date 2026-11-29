@@ -21,7 +21,7 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 #error {color:#9a2730} #error:empty {display:none}
 @media(max-width:560px){main{margin:0;padding:20px}.row{display:block}}
 </style><main><h1>검색 설정</h1>
-<p>묶음 수집은 검색 결과 첫 쪽을 한 번 읽고 대기 글을 최대 3건 확인합니다.</p>
+<p>연속 감시는 검색 첫 쪽을 확인하고 한 주기에 최대 세 글의 본문 이미지를 수집합니다.</p>
 <form><label>브라우저<select name="browser"></select></label>
 <div class="row"><label>갤러리 종류<select name="kind"><option value="normal">일반 갤러리</option>
 <option value="minor">마이너 갤러리</option>
@@ -37,7 +37,8 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <button value="compare_name">우클릭 저장명 비교</button>
 <button value="save_recorded">확인한 이름으로 한 장 저장</button>
 <button value="collect_post">다음 글 이미지 수집</button>
-<button value="collect_batch">대기 글 최대 3건 수집</button></form></main>
+<button value="collect_batch">대기 글 최대 3건 수집</button>
+<button value="monitor">연속 감시 시작</button></form></main>
 <script>
 const form=document.querySelector('form'), f=form.elements;
 function dates(){for(const [key,id,show] of [['start','from',f.mode.value!=='new'],
@@ -81,14 +82,21 @@ def choose_profile(driver, executables, settings):
         )
         while True:
             try:
-                fields = page.wait_for_function("()=>window.submission", timeout=0).json_value()
+                page.wait_for_selector("form button:disabled", state="attached", timeout=0)
+                fields = page.evaluate("window.submission")
             except Error:
                 if page.is_closed() or not browser.is_connected():
                     return None
                 raise
             try:
                 cycles = fields.pop("cycles")
-                if cycles in {"compare_name", "save_recorded", "collect_post", "collect_batch"}:
+                if cycles in {
+                    "compare_name",
+                    "save_recorded",
+                    "collect_post",
+                    "collect_batch",
+                    "monitor",
+                }:
                     return SearchProfile.parse(fields), datetime.now(UTC), cycles
                 if cycles not in ("1", "2"):
                     raise ValueError("시험 횟수를 선택하세요.")

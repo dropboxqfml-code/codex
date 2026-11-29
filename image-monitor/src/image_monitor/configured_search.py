@@ -193,7 +193,7 @@ def set_due(db, result, value):
         )
 
 
-def visit(db, result, page, url, *, now, sleep, wait_for_slot=False):
+def visit(db, result, page, url, *, now, sleep, wait_for_slot=False, stop_requested=None):
     before = now()
     row = db.execute("SELECT value FROM preferences WHERE key='next_request'").fetchone()
     if row and (due := datetime.fromisoformat(row[0])) > before:
@@ -204,6 +204,9 @@ def visit(db, result, page, url, *, now, sleep, wait_for_slot=False):
         result["startup_wait_seconds"] = remaining.total_seconds()
         sleep(remaining.total_seconds())
         before = now()
+        if stop_requested and stop_requested():
+            result["status"] = "cancelled"
+            return False
         if before < due:
             return False
     set_due(db, result, before + INTERVAL)
@@ -238,6 +241,8 @@ def preview(
     sleep=time.sleep,
     collect_root=None,
     batch=False,
+    prefer_fresh=False,
+    stop_requested=None,
 ):
     """Visit one list under the database lease, then consume a bounded set of queued posts."""
     if batch and collect_root is None:
@@ -271,7 +276,18 @@ def preview(
         result["post_results"] = []
     if collect_root is not None:
         result["image_save_counts"] = {}
-    if not visit(db, result, page, profile.url(), now=now, sleep=sleep, wait_for_slot=True):
+    if stop_requested and stop_requested():
+        return result | {"status": "cancelled"}
+    if not visit(
+        db,
+        result,
+        page,
+        profile.url(),
+        now=now,
+        sleep=sleep,
+        wait_for_slot=True,
+        stop_requested=stop_requested,
+    ):
         return result
     try:
         listing = inspect_list(
@@ -303,6 +319,7 @@ def preview(
     result["new_candidates"] = 0
     first_seen = now().isoformat()
     present = set()
+    fresh = []
     with db:
         for row in listing["rows"]:
             post_id = row["post_id"]
@@ -318,19 +335,32 @@ def preview(
                 (key, post_id, first_seen, decision == "unknown", key, post_id),
             )
             result["new_candidates"] += inserted.rowcount
+            if prefer_fresh and inserted.rowcount and decision == "in_range":
+                fresh.append(post_id)
     result["pending_candidates"] = db.execute(
         "SELECT COUNT(*) FROM search_candidates WHERE scope=? AND unavailable=0", (key,)
     ).fetchone()[0]
+    limit = 3 if batch else 1
     candidates = db.execute(
         """SELECT post FROM search_candidates WHERE scope=? AND unavailable=0
            ORDER BY attempts, first_seen, uncertain, rowid LIMIT ?""",
-        (key, 3 if batch else 1),
+        (key, limit),
     ).fetchall()
+    newest = (max(fresh, key=int),) if fresh else None
+    if newest:
+        candidates = [newest, *(row for row in candidates if row != newest)][:limit]
     result["status"] = checked
     for (post_id,) in candidates:
         turn = dict(status="waiting", stage="post", detail_pages=0, saved_files=0)
+        if prefer_fresh:
+            turn["prioritized_new_post"] = (post_id,) == newest
         turn["candidate_on_current_page"] = post_id in present
         turn["next_request_kst"] = result["next_request_kst"]
+        due = datetime.fromisoformat(turn["next_request_kst"])
+        sleep(max(0, (due - now()).total_seconds()))
+        if stop_requested and stop_requested():
+            result["status"] = "cancelled"
+            break
         try:
             turn = _inspect_candidate(
                 db, profile, page, post_id, bounds, turn, collect_root, now, sleep
@@ -377,8 +407,6 @@ def _inspect_candidate(db, profile, page, post_id, bounds, result, collect_root,
     expected = f"https://{HOST}{path}?id={profile.gallery}&no={post_id}"
     if validate_post_url(expected)["post_id"] != post_id:
         raise ValueError("Invalid stored candidate")
-    due = datetime.fromisoformat(result["next_request_kst"])
-    sleep(max(0, (due - now()).total_seconds()))
     with db:
         db.execute(
             "UPDATE search_candidates SET attempts=attempts+1 WHERE scope=? AND post=?",
@@ -555,6 +583,11 @@ def run_setup(work_root: Path):
             )
             try:
                 page = browser.new_page(accept_downloads=False)
+                if cycles == "monitor":
+                    from image_monitor.search_monitor import monitor, status_window
+
+                    with status_window(driver, executables[profile.browser]) as panel:
+                        return monitor(db, profile, page, work_root, accepted_at, panel)
                 if cycles in {"collect_post", "collect_batch"}:
                     return preview(
                         db,
@@ -607,6 +640,21 @@ def summary_ko(result):
         "name_trial_failed": "우클릭 저장명 확인을 완료하지 못했습니다.",
         "setup_failed": "설정 또는 브라우저 실행 단계에서 중단했습니다.",
     }
+    if "monitor_cycles" in result:
+        reason = (
+            "사용자 요청으로 감시를 종료했습니다."
+            if result["status"] == "cancelled"
+            else messages[result["status"]]
+        )
+        text = (
+            f"{reason} 목록 {result['list_pages']}회, 본문 {result['detail_pages']}건, "
+            f"새로 저장 {result['saved_files']}장."
+        )
+        if "pending_candidates" in result:
+            text += f" 남은 후보 {result['pending_candidates']}건."
+        if result.get("next_request_kst") and result["status"] in {"waiting", "server_wait"}:
+            text += f" 다음 요청 가능 시각 {result['next_request_kst']} (한국 시간)."
+        return text
     if "cycles" in result:
         return " ".join(f"{i}차: {summary_ko(turn)}" for i, turn in enumerate(result["cycles"], 1))
     parts = [messages[result["status"]]]

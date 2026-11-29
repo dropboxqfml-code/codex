@@ -87,6 +87,7 @@ class Clock:
         ("확인한 이름으로 한 장 저장", "save_recorded"),
         ("다음 글 이미지 수집", "collect_post"),
         ("대기 글 최대 3건 수집", "collect_batch"),
+        ("연속 감시 시작", "monitor"),
     ],
 )
 def test_configured_form_in_a_real_browser(browser, monkeypatch, button, count):
@@ -95,7 +96,7 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, button, count):
 
     def make_page(**_):
         page = context.new_page()
-        original = page.wait_for_function
+        original = page.wait_for_selector
 
         def submit(expr, **kwargs):
             assert page.locator("select[name=search] option").all_text_contents() == list(
@@ -109,7 +110,7 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, button, count):
             page.get_by_role("button", name=button).click()
             return original(expr, **(kwargs | {"timeout": 5000}))
 
-        monkeypatch.setattr(page, "wait_for_function", submit)
+        monkeypatch.setattr(page, "wait_for_selector", submit)
         return page
 
     owned = SimpleNamespace(new_page=make_page, is_connected=lambda: True, close=context.close)

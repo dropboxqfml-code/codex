@@ -21,7 +21,7 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 #error {color:#9a2730} #error:empty {display:none}
 @media(max-width:560px){main{margin:0;padding:20px}.row{display:block}}
 </style><main><h1>검색 설정</h1>
-<p>한 주기마다 검색 결과 첫 쪽을 읽고 대기 중인 본문을 최대 한 건 확인합니다.</p>
+<p>묶음 수집은 검색 결과 첫 쪽을 한 번 읽고 대기 글을 최대 3건 확인합니다.</p>
 <form><label>브라우저<select name="browser"></select></label>
 <div class="row"><label>갤러리 종류<select name="kind"><option value="normal">일반 갤러리</option>
 <option value="minor">마이너 갤러리</option>
@@ -36,7 +36,8 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <button value="2">두 주기 시험</button>
 <button value="compare_name">우클릭 저장명 비교</button>
 <button value="save_recorded">확인한 이름으로 한 장 저장</button>
-<button value="collect_post">다음 글 이미지 수집</button></form></main>
+<button value="collect_post">다음 글 이미지 수집</button>
+<button value="collect_batch">대기 글 최대 3건 수집</button></form></main>
 <script>
 const form=document.querySelector('form'), f=form.elements;
 function dates(){for(const [key,id,show] of [['start','from',f.mode.value!=='new'],
@@ -87,7 +88,7 @@ def choose_profile(driver, executables, settings):
                 raise
             try:
                 cycles = fields.pop("cycles")
-                if cycles in {"compare_name", "save_recorded", "collect_post"}:
+                if cycles in {"compare_name", "save_recorded", "collect_post", "collect_batch"}:
                     return SearchProfile.parse(fields), datetime.now(UTC), cycles
                 if cycles not in ("1", "2"):
                     raise ValueError("시험 횟수를 선택하세요.")

@@ -237,8 +237,11 @@ def preview(
     now=lambda: datetime.now(UTC),
     sleep=time.sleep,
     collect_root=None,
+    batch=False,
 ):
-    """Call under the profile database lease. A trial visits one list and at most one post."""
+    """Visit one list under the database lease, then consume a bounded set of queued posts."""
+    if batch and collect_root is None:
+        raise ValueError("Batch collection requires an output directory")
     key = profile.identity()
     started = accepted_at or now()
     with db:
@@ -264,6 +267,8 @@ def preview(
         saved_files=0,
     )
 
+    if batch:
+        result["post_results"] = []
     if collect_root is not None:
         result["image_save_counts"] = {}
     if not visit(db, result, page, profile.url(), now=now, sleep=sleep, wait_for_slot=True):
@@ -316,20 +321,62 @@ def preview(
     result["pending_candidates"] = db.execute(
         "SELECT COUNT(*) FROM search_candidates WHERE scope=? AND unavailable=0", (key,)
     ).fetchone()[0]
-    candidate = db.execute(
+    candidates = db.execute(
         """SELECT post FROM search_candidates WHERE scope=? AND unavailable=0
-           ORDER BY attempts, first_seen, uncertain, rowid LIMIT 1""",
-        (key,),
-    ).fetchone()
-    if candidate is None:
-        return result | {"status": checked}
-    post_id = candidate[0]
+           ORDER BY attempts, first_seen, uncertain, rowid LIMIT ?""",
+        (key, 3 if batch else 1),
+    ).fetchall()
+    result["status"] = checked
+    for (post_id,) in candidates:
+        turn = dict(status="waiting", stage="post", detail_pages=0, saved_files=0)
+        turn["candidate_on_current_page"] = post_id in present
+        turn["next_request_kst"] = result["next_request_kst"]
+        try:
+            turn = _inspect_candidate(
+                db, profile, page, post_id, bounds, turn, collect_root, now, sleep
+            )
+        except Exception as error:
+            if not batch:
+                raise
+            record_failure(turn, error)
+        if turn["status"] == "page_checked":
+            result["pending_candidates"] -= 1
+            turn["status"] = checked
+        if not batch:
+            return result | turn
+        result["post_results"].append(turn)
+        result.update(status=turn["status"], stage="post")
+        for field in ("next_request_kst", "http_status"):
+            if field in turn:
+                result[field] = turn[field]
+            else:
+                result.pop(field, None)
+        for field in (
+            "detail_pages",
+            "saved_files",
+            "body_images",
+            "excluded_images",
+            "pending_images",
+            "recorded_images",
+            "observed_image_responses",
+            "response_filename_hints",
+        ):
+            if field in turn:
+                result[field] = result.get(field, 0) + turn[field]
+        totals = result["image_save_counts"]
+        for outcome, count in turn.get("image_save_counts", {}).items():
+            totals[outcome] = totals.get(outcome, 0) + count
+        if turn["status"] != "page_checked":
+            break
+    return result
+
+
+def _inspect_candidate(db, profile, page, post_id, bounds, result, collect_root, now, sleep):
+    key = profile.identity()
     path = LIST_PATHS[profile.kind].replace("/lists/", "/view/")
     expected = f"https://{HOST}{path}?id={profile.gallery}&no={post_id}"
     if validate_post_url(expected)["post_id"] != post_id:
         raise ValueError("Invalid stored candidate")
-    result["candidate_on_current_page"] = post_id in present
-    result["stage"] = "post"
     due = datetime.fromisoformat(result["next_request_kst"])
     sleep(max(0, (due - now()).total_seconds()))
     with db:
@@ -355,8 +402,7 @@ def preview(
                         "UPDATE search_candidates SET unavailable=1 WHERE scope=? AND post=?",
                         (key, post_id),
                     )
-                result.update(status=checked, post_date_decision="unavailable")
-                result["pending_candidates"] -= 1
+                result.update(status="page_checked", post_date_decision="unavailable")
             return result
         result["detail_pages"] = 1
         try:
@@ -444,13 +490,12 @@ def preview(
             ],
         )
         db.execute("DELETE FROM search_candidates WHERE scope=? AND post=?", (key, post_id))
-    result["pending_candidates"] -= 1
     result.update(
         recorded_images=len(images),
         observed_image_responses=seen_responses,
         response_filename_hints=hints,
     )
-    return result | {"status": checked}
+    return result | {"status": "page_checked"}
 
 
 def search_trial(db, profile, page, cycles, **options):
@@ -510,9 +555,14 @@ def run_setup(work_root: Path):
             )
             try:
                 page = browser.new_page(accept_downloads=False)
-                if cycles == "collect_post":
+                if cycles in {"collect_post", "collect_batch"}:
                     return preview(
-                        db, profile, page, accepted_at=accepted_at, collect_root=work_root
+                        db,
+                        profile,
+                        page,
+                        accepted_at=accepted_at,
+                        collect_root=work_root,
+                        batch=cycles == "collect_batch",
                     )
                 if cycles == "save_recorded":
                     from image_monitor.recorded_save import run_recorded_save
@@ -562,6 +612,10 @@ def summary_ko(result):
     parts = [messages[result["status"]]]
     if "image_save_counts" in result and result["status"] == "page_checked":
         parts = ["다음 글 이미지 수집을 마쳤습니다."]
+    if "post_results" in result:
+        if result["status"] == "page_checked":
+            parts = ["대기 글 묶음 수집을 마쳤습니다."]
+        parts.append(f"수집 대상 최대 3건 중 {len(result['post_results'])}건을 시도했습니다.")
     if result["status"] in {"waiting", "server_wait"} and "next_request_kst" in result:
         parts.append(f"다음 요청 가능 시각 {result['next_request_kst']} (한국 시간).")
     if "startup_wait_seconds" in result:

@@ -1,12 +1,19 @@
 from contextlib import closing
 from urllib.parse import quote
 
+import pytest
 from test_configured_search import Clock
 from test_search_list import browser as browser
 from test_windows_post_pipeline import fixture_assets
 
 from image_monitor import recorded_save
-from image_monitor.configured_search import DEFAULTS, SearchProfile, open_profiles, preview
+from image_monitor.configured_search import (
+    DEFAULTS,
+    SearchProfile,
+    open_profiles,
+    preview,
+    summary_ko,
+)
 
 
 def test_collect_new_post_on_first_visit_and_resume_partial_save(browser, tmp_path, monkeypatch):
@@ -89,3 +96,109 @@ def test_collect_new_post_on_first_visit_and_resume_partial_save(browser, tmp_pa
         assert db.execute("SELECT count(*) FROM image_collection_results").fetchone() == (4,)
         assert second["response_filename_hints"] == 3
         assert run()["detail_pages"] == 0
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_batch_reads_list_once_and_resumes_queue(browser, tmp_path, interrupted):
+    clock = Clock()
+    profile = SearchProfile.parse(DEFAULTS | {"gallery": "fixture"})
+    start = clock.now()
+    prefix = "https://gall.dcinside.com/board/view/?id=fixture&no="
+    listing = profile.url()
+    stamp = "2026.11.29 09:00:10"
+    ids = ["24", "23", "22", "21"]
+    rows = "".join(
+        f'<tr class="ub-content"><td class="gall_num">{n}</td>'
+        f'<td class="gall_tit"><a href="{prefix}{n}">그림</a></td>'
+        f'<td class="gall_writer">작성자</td><td class="gall_date" title="{stamp}">09:00</td></tr>'
+        for n in ids
+    )
+    visits = []
+    image = fixture_assets("trial")["/render-first.png"][1]
+
+    def serve(route):
+        url = route.request.url
+        if route.request.resource_type == "document":
+            visits.append((url, clock.now()))
+        if url == listing:
+            route.fulfill(
+                content_type="text/html; charset=utf-8",
+                body=f'<table class="gall_list">{rows}</table>',
+            )
+        elif url == prefix + "23":
+            if interrupted:
+                route.fulfill(
+                    status=429,
+                    content_type="text/html",
+                    body="wait",
+                    headers={"Retry-After": "600"},
+                )
+            else:
+                route.fulfill(status=404, content_type="text/html", body="gone")
+        elif url.startswith(prefix):
+            n = url.removeprefix(prefix)
+            route.fulfill(
+                content_type="text/html; charset=utf-8",
+                body=f"""
+                <div class="gallview_head"><span class="gall_writer" data-nick="작성자"></span>
+                <span class="gall_date" title="{stamp}">09:00</span>
+                <span class="title_subject">그림</span></div>
+                <div class="write_div"><img src="https://images.example/{n}"></div>""",
+            )
+        elif url.startswith("https://images.example/"):
+            route.fulfill(
+                body=image,
+                content_type="image/png",
+                headers={"Content-Disposition": 'inline; filename="same.PNG"'},
+            )
+        else:
+            route.abort()
+
+    with browser.new_context() as context:
+        context.route("**/*", serve)
+
+        def run():
+            with closing(open_profiles(tmp_path / "search.db")) as db:
+                page = context.new_page()
+                try:
+                    return preview(
+                        db,
+                        profile,
+                        page,
+                        accepted_at=start,
+                        now=clock.now,
+                        sleep=clock.sleep,
+                        collect_root=tmp_path,
+                        batch=True,
+                    )
+                finally:
+                    page.close()
+
+        first = run()
+        attempted = 2 if interrupted else 3
+        assert first["stage"] == "post", str(first)
+        assert [url for url, _ in visits] == [listing, *(prefix + n for n in ids[:attempted])]
+        assert [int((ts - start).total_seconds()) for _, ts in visits] == [
+            i * 60 for i in range(attempted + 1)
+        ]
+        assert len(first["post_results"]) == attempted and first["list_pages"] == 1
+        assert first["new_candidates"] == 4
+        assert first["status"] == ("server_wait" if interrupted else "page_checked")
+        saved = 1 if interrupted else 2
+        assert first["saved_files"] == first["detail_pages"] == saved
+        assert first["image_save_counts"] == {"body_saved": saved}
+        assert first["pending_candidates"] == (3 if interrupted else 1)
+        assert f"새로 저장 {saved}장" in summary_ko(first)
+        if interrupted:
+            assert run()["status"] == "waiting" and len(visits) == 3
+            clock.sleep(600)
+            interrupted = False
+        second = run()
+        assert second["new_candidates"] == second["pending_candidates"] == 0
+        assert second["status"] == "page_checked"
+        assert second["saved_files"] + first["saved_files"] == 3
+        assert [url for url, _ in visits].count(prefix + "24") == 1
+        assert len(list((tmp_path / "saved-images").rglob("same.PNG"))) == 3
+        empty = run()
+        assert empty["status"] == "page_checked" and empty["post_results"] == []
+        assert empty["list_pages"] == 1 and empty["detail_pages"] == 0

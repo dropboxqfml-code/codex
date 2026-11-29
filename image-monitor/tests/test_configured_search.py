@@ -86,6 +86,7 @@ class Clock:
         ("우클릭 저장명 비교", "compare_name"),
         ("확인한 이름으로 한 장 저장", "save_recorded"),
         ("다음 글 이미지 수집", "collect_post"),
+        ("대기 글 최대 3건 수집", "collect_batch"),
     ],
 )
 def test_configured_form_in_a_real_browser(browser, monkeypatch, button, count):

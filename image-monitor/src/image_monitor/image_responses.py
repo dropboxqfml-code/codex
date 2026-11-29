@@ -1,6 +1,7 @@
 """Read filename hints from the displayed image's response during a single post visit."""
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 from email.message import Message
 from email.utils import collapse_rfc2231_value
 from urllib.parse import urldefrag
@@ -33,15 +34,25 @@ def disposition_name(header):
             return None
     else:
         value = plain[0]
-    if (
+    return value if usable_name(value) else None
+
+
+def usable_name(value):
+    return not (
         not value
         or len(value) > 255
         or any(ord(char) < 32 or char in '<>:"/\\|?*\x7f' for char in value)
         or value.endswith((" ", "."))
         or value.split(".")[0].upper() in RESERVED
-    ):
-        return None
-    return value
+    )
+
+
+@dataclass(frozen=True)
+class ImageResponse:
+    status: str
+    name: str | None = None
+    url: str | None = None
+    mime: str | None = None
 
 
 @contextmanager
@@ -60,20 +71,26 @@ def observe_image_responses(page):
             return
         if frame != page.main_frame:
             return
-        url = response.url
-        if len(responses) >= 1024 and url not in responses:
+        if response.status in {301, 302, 303, 307, 308}:
             return
         headers = response.headers
         mime = headers.get("content-type", "").partition(";")[0].strip().lower()
         if response.status == 200 and mime.startswith("image/"):
             header = headers.get("content-disposition")
             name = disposition_name(header)
-            current = ("header_name" if name else "no_usable_name", name)
+            current = ImageResponse(
+                "header_name" if name else "no_usable_name", name, response.url, mime
+            )
         else:
-            current = ("unconfirmed_response", None)
-        previous = responses.setdefault(url, current)
-        if previous != current:
-            responses[url] = ("ambiguous", None)
+            current = ImageResponse("unconfirmed_response")
+        request = response.request
+        while request is not None:
+            url = urldefrag(request.url).url
+            if len(responses) < 1024 or url in responses:
+                previous = responses.setdefault(url, current)
+                if previous != current:
+                    responses[url] = ImageResponse("ambiguous")
+            request = request.redirected_from
 
     page.on("response", capture)
     try:
@@ -84,4 +101,5 @@ def observe_image_responses(page):
 
 def name_evidence(image, responses):
     url = urldefrag(image["display_url"]).url
-    return responses.get(url, ("response_not_seen", None))
+    evidence = responses.get(url, ImageResponse("response_not_seen"))
+    return evidence.status, evidence.name

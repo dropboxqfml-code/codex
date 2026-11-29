@@ -132,6 +132,13 @@ def open_profiles(path):
             browser TEXT NOT NULL, response_status TEXT NOT NULL, header_name TEXT,
             PRIMARY KEY(scope, post, stable_key)
         );
+        CREATE TABLE IF NOT EXISTS image_name_checks (
+            scope TEXT NOT NULL, post TEXT NOT NULL, stable_key TEXT NOT NULL,
+            browser TEXT NOT NULL,
+            checked TEXT NOT NULL, dialog_text TEXT NOT NULL, filter_extension TEXT,
+            candidate_names TEXT NOT NULL,
+            comparison TEXT NOT NULL, PRIMARY KEY(scope, post, stable_key, browser)
+        );
     """)
     with db:
         first_inventory = db.execute(
@@ -166,6 +173,57 @@ def classify(stamp, bounds):
     return "in_range" if start <= published and (end is None or published < end) else "outside"
 
 
+def record_failure(result, error):
+    result.update(
+        status="inspection_failed",
+        error_type=type(error).__name__,
+        error_code=_error_code(error),
+    )
+
+
+def set_due(db, result, value):
+    result["next_request_kst"] = value.astimezone(SEOUL).isoformat()
+    with db:
+        db.execute(
+            "INSERT OR REPLACE INTO preferences VALUES ('next_request',?)", (value.isoformat(),)
+        )
+
+
+def visit(db, result, page, url, *, now, sleep, wait_for_slot=False):
+    before = now()
+    row = db.execute("SELECT value FROM preferences WHERE key='next_request'").fetchone()
+    if row and (due := datetime.fromisoformat(row[0])) > before:
+        result["next_request_kst"] = due.astimezone(SEOUL).isoformat()
+        remaining = due - before
+        if not wait_for_slot or remaining > INTERVAL:
+            return False
+        result["startup_wait_seconds"] = remaining.total_seconds()
+        sleep(remaining.total_seconds())
+        before = now()
+        if before < due:
+            return False
+    set_due(db, result, before + INTERVAL)
+    try:
+        response = page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+    except Exception as error:
+        set_due(db, result, now() + INTERVAL)
+        record_failure(result, error)
+        return False
+    finished = now()
+    status = response.status if response else None
+    server = retry_after(response.header_value("retry-after"), finished) if response else None
+    due = max(finished + INTERVAL, server or finished)
+    set_due(db, result, due)
+    result.update(http_status=status, next_request_kst=due.astimezone(SEOUL).isoformat())
+    if server or status == 429:
+        result["status"] = "server_wait"
+        return False
+    if status != 200:
+        result["status"] = "http_error"
+        return False
+    return True
+
+
 def preview(
     db, profile, page, *, accepted_at=None, now=lambda: datetime.now(UTC), sleep=time.sleep
 ):
@@ -195,55 +253,7 @@ def preview(
         saved_files=0,
     )
 
-    def record_failure(error):
-        result.update(
-            status="inspection_failed",
-            error_type=type(error).__name__,
-            error_code=_error_code(error),
-        )
-
-    def set_due(value):
-        result["next_request_kst"] = value.astimezone(SEOUL).isoformat()
-        with db:
-            db.execute(
-                "INSERT OR REPLACE INTO preferences VALUES ('next_request',?)", (value.isoformat(),)
-            )
-
-    def visit(url, *, wait_for_slot=False):
-        before = now()
-        row = db.execute("SELECT value FROM preferences WHERE key='next_request'").fetchone()
-        if row and (due := datetime.fromisoformat(row[0])) > before:
-            result["next_request_kst"] = due.astimezone(SEOUL).isoformat()
-            remaining = due - before
-            if not wait_for_slot or remaining > INTERVAL:
-                return False
-            result["startup_wait_seconds"] = remaining.total_seconds()
-            sleep(remaining.total_seconds())
-            before = now()
-            if before < due:
-                return False
-        set_due(before + INTERVAL)
-        try:
-            response = page.goto(url, wait_until="domcontentloaded", timeout=30_000)
-        except Exception as error:
-            set_due(now() + INTERVAL)
-            record_failure(error)
-            return False
-        finished = now()
-        status = response.status if response else None
-        server = retry_after(response.header_value("retry-after"), finished) if response else None
-        due = max(finished + INTERVAL, server or finished)
-        set_due(due)
-        result.update(http_status=status, next_request_kst=due.astimezone(SEOUL).isoformat())
-        if server or status == 429:
-            result["status"] = "server_wait"
-            return False
-        if status != 200:
-            result["status"] = "http_error"
-            return False
-        return True
-
-    if not visit(profile.url(), wait_for_slot=True):
+    if not visit(db, result, page, profile.url(), now=now, sleep=sleep, wait_for_slot=True):
         return result
     try:
         listing = inspect_list(
@@ -254,10 +264,10 @@ def preview(
             observed_at=now(),
         )
     except Exception as error:
-        record_failure(error)
+        record_failure(result, error)
         return result
     finally:
-        set_due(now() + INTERVAL)
+        set_due(db, result, now() + INTERVAL)
     result.update(
         list_pages=1,
         layout=listing["layout_status"],
@@ -315,7 +325,7 @@ def preview(
             (key, post_id),
         )
     with observe_image_responses(page) as responses:
-        if not visit(expected):
+        if not visit(db, result, page, expected, now=now, sleep=sleep):
             if (
                 result["status"] == "http_error"
                 and result["http_status"] in {404, 410}
@@ -348,10 +358,10 @@ def preview(
             if validate_post_url(page.url)["canonical_url"] != expected:
                 raise ValueError("Post identity changed")
         except Exception as error:
-            record_failure(error)
+            record_failure(result, error)
             return result
         finally:
-            set_due(now() + INTERVAL)
+            set_due(db, result, now() + INTERVAL)
     result["post_date_decision"] = decision
     if decision == "unknown":
         return result | {"status": "post_date_uncertain"}
@@ -456,6 +466,10 @@ def run_setup(work_root: Path):
             return {"status": "cancelled", "version": PUBLIC_VERSION}
         profile, accepted_at, cycles = selected
         with watch_run_lock(path, MONITOR_SCOPE):
+            if cycles == "compare_name":
+                from image_monitor.name_trial import run_name_trial
+
+                return run_name_trial(db, profile, driver, work_root)
             browser = driver.chromium.launch(
                 executable_path=str(executables[profile.browser]), headless=True, timeout=30_000
             )
@@ -483,6 +497,10 @@ def summary_ko(result):
         "post_date_uncertain": "본문 작성 시각을 확정할 수 없습니다.",
         "images_pending": "로딩 또는 확인이 끝나지 않은 본문 이미지가 있습니다.",
         "inspection_failed": "페이지 확인 중 중단했습니다.",
+        "no_recorded_image": "비교할 이미지가 없습니다. 먼저 첫 페이지 시험을 실행하세요.",
+        "reference_changed": "기록한 글이나 본문 이미지를 다시 확인할 수 없습니다.",
+        "name_compared": "우클릭 저장 창의 이름을 읽고 취소했습니다.",
+        "name_trial_failed": "우클릭 저장명 확인을 완료하지 못했습니다.",
         "setup_failed": "설정 또는 브라우저 실행 단계에서 중단했습니다.",
     }
     if "cycles" in result:
@@ -509,6 +527,14 @@ def summary_ko(result):
             f"본문 이미지 {result['body_images']}개, 제외 {result['excluded_images']}개, "
             f"확인 대기 {result['pending_images']}개."
         )
+    if "comparison" in result:
+        labels = {
+            "full_match": "확장자를 포함한 이름이 일치합니다.",
+            "stem_match": "이름 부분이 일치합니다. 확장자는 확인되지 않았습니다.",
+            "different": "일치하는 후보가 없습니다.",
+            "no_candidate": "비교할 파일명 후보가 없습니다.",
+        }
+        parts.append(labels[result["comparison"]])
     if result.get("recorded_images"):
         parts.append(
             f"이미지 기록 {result['recorded_images']}개, "

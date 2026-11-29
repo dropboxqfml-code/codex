@@ -34,7 +34,7 @@ def test_response_hints_require_matching_display_url_frame_and_consistent_name()
         url=url,
         status=200,
         frame=page.main_frame,
-        request=SimpleNamespace(resource_type="image"),
+        request=SimpleNamespace(resource_type="image", url=url, redirected_from=None),
         headers={"content-type": "image/png"},
     )
     image = {"display_url": url + "#image"}
@@ -48,3 +48,28 @@ def test_response_hints_require_matching_display_url_frame_and_consistent_name()
         emit(response)
         assert name_evidence(image, seen) == ("ambiguous", None)
     assert not listeners
+
+
+def test_redirect_terminal_image_response_belongs_to_initial_display_url():
+    listeners = {}
+    frame = object()
+    page = SimpleNamespace(
+        main_frame=frame,
+        on=listeners.__setitem__,
+        remove_listener=lambda event, callback: listeners.pop(event),
+    )
+    first = SimpleNamespace(
+        resource_type="image", url="https://img.test/show", redirected_from=None
+    )
+    last = SimpleNamespace(
+        resource_type="image", url="https://img.test/display.png", redirected_from=first
+    )
+    with observe_image_responses(page) as seen:
+        for req, status, headers in [(first, 302, {}), (last, 200, {"content-type": "image/png"})]:
+            listeners["response"](
+                SimpleNamespace(
+                    request=req, status=status, url=req.url, frame=frame, headers=headers
+                )
+            )
+    assert seen[first.url] == seen[last.url]
+    assert seen[first.url].url == last.url

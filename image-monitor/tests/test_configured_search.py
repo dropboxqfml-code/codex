@@ -78,7 +78,10 @@ class Clock:
         self.value += timedelta(seconds=seconds)
 
 
-@pytest.mark.parametrize(("button", "count"), [("첫 페이지 시험", 1), ("두 주기 시험", 2)])
+@pytest.mark.parametrize(
+    ("button", "count"),
+    [("첫 페이지 시험", 1), ("두 주기 시험", 2), ("우클릭 저장명 비교", "compare_name")],
+)
 def test_configured_form_in_a_real_browser(browser, monkeypatch, button, count):
     # Run the complete chooser, including the submitted form and validation loop, headlessly.
     context = browser.new_context()

@@ -33,7 +33,8 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <div class="row"><label id="from">시작일 (한국 시간)<input type="date" name="start"></label>
 <label id="until">종료일 (포함)<input type="date" name="end"></label></div>
 <p id="error" role="alert"></p><button value="1">첫 페이지 시험</button>
-<button value="2">두 주기 시험</button></form></main>
+<button value="2">두 주기 시험</button>
+<button value="compare_name">우클릭 저장명 비교</button></form></main>
 <script>
 const form=document.querySelector('form'), f=form.elements;
 function dates(){for(const [key,id,show] of [['start','from',f.mode.value!=='new'],
@@ -84,6 +85,8 @@ def choose_profile(driver, executables, settings):
                 raise
             try:
                 cycles = fields.pop("cycles")
+                if cycles == "compare_name":
+                    return SearchProfile.parse(fields), datetime.now(UTC), cycles
                 if cycles not in ("1", "2"):
                     raise ValueError("시험 횟수를 선택하세요.")
                 return SearchProfile.parse(fields), datetime.now(UTC), int(cycles)

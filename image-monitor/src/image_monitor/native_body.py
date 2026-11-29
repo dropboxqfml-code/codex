@@ -100,6 +100,17 @@ def save_body_image(
     before_native_input: Callable[[], None] | None = None,
 ) -> dict:
     """Save an inspected image, arming durable state before the first page interaction."""
+    return _body_image_dialog(
+        page, ui, post_url, image, Path(staging_directory), before_native_input
+    )
+
+
+def read_body_image_name(page, ui, *, post_url, image):
+    """Read the pinned image's native name and cancel the dialog without starting a save."""
+    return _body_image_dialog(page, ui, post_url, image, None, None)
+
+
+def _body_image_dialog(page, ui, post_url, image, staging_directory, before_native_input):
     ui.browser_suggested_filename = None
     ui.browser_suggested_extension = None
     ui.browser_suggested_file_type = None
@@ -148,12 +159,12 @@ def save_body_image(
         ):
             raise NativeUIError("Expected post header metadata is invalid")
         expected_header = expected_header.copy()
-    staging_directory = Path(staging_directory)
-    if staging_directory.is_symlink() or not staging_directory.is_dir():
-        raise NativeUIError("A dedicated native staging directory is required")
-    staging_directory = staging_directory.resolve()
-    if any(staging_directory.iterdir()):
-        raise NativeUIError("The dedicated native staging directory must be empty")
+    if staging_directory is not None:
+        if staging_directory.is_symlink() or not staging_directory.is_dir():
+            raise NativeUIError("A dedicated native staging directory is required")
+        staging_directory = staging_directory.resolve()
+        if any(staging_directory.iterdir()):
+            raise NativeUIError("The dedicated native staging directory must be empty")
 
     def identity():
         try:
@@ -253,6 +264,10 @@ def save_body_image(
         focused_source()
         selected.click(button="right", timeout=_LOAD_TIMEOUT_MS)
         ui.click_save_image_menu()
+        if staging_directory is None:
+            suggested = ui.read_image_name()
+            same_image()
+            return suggested
         target = None
 
         def target_factory(suggested):

@@ -302,6 +302,27 @@ def test_save_dialog_records_suggestion_and_requires_exact_path(retains_path):
     edit.set_edit_text.assert_not_called()
 
 
+@pytest.mark.parametrize("cancel_label", ["Cancel", "취소"])
+def test_read_only_image_name_invokes_only_cancel(cancel_label):
+    ui = WindowsUI.__new__(WindowsUI)
+    dialog, edit, save, cancel = (MagicMock() for _ in range(4))
+    dialog.descendants.return_value = [save, cancel]
+    save.element_info.automation_id = "1"
+    cancel.element_info.automation_id = "2"
+    cancel.window_text.return_value = cancel_label
+    cancel.is_enabled.return_value = True
+    edit.get_value.return_value = "화면 이름"
+    ui._image_dialog = MagicMock(return_value=(dialog, None, edit, "화면 이름", None))
+    ui.assert_control_ready = MagicMock()
+    ui._wait_dialog_closed = MagicMock()
+    ui._replace_filename_text = MagicMock()
+    assert ui.read_image_name() == "화면 이름"
+    ui._replace_filename_text.assert_not_called()
+    save.invoke.assert_not_called()
+    cancel.invoke.assert_called_once()
+    ui._wait_dialog_closed.assert_called_once_with(dialog)
+
+
 def test_same_process_other_window_focus_is_rejected():
     ui = desktop_guard(foreground_hwnd=200)
     with pytest.raises(NativeUIError, match="outside the bound"):

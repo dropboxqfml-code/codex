@@ -464,3 +464,16 @@ def test_dialog_closure_waits_for_native_state_not_the_incomplete_uia_desktop(cl
     assert ui.save_dialog("C:\\staging\\image.png") == "fixture-original.png"
     assert polls == [None, True]
     ui.owned_windows.assert_not_called()
+
+
+def test_cancel_reads_hidden_extension_type_without_setting_filename():
+    ui, state, edit, cancel = dialog_ui()
+    edit.get_value.side_effect = ["render-first", "render-first"]
+    cancel.element_info.automation_id = "2"
+    cancel.window_text.return_value = "Cancel"
+    cancel.invoke.side_effect = lambda: state.update(exists=False)
+    file_type_control(ui, edit, cancel, "PNG Image (*.png)")
+    assert ui.read_image_name() == "render-first"
+    assert ui.browser_suggested_extension == ".png"
+    ui.user32.SendMessageTimeoutW.assert_not_called()
+    cancel.invoke.assert_called_once()

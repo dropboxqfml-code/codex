@@ -703,7 +703,7 @@ class WindowsUI:
         if filename.get_value() != target:
             raise NativeUIError("Save dialog did not retain the exact staging path")
 
-    def save_dialog(self, target: str | Callable[[str | None], str]) -> str | None:
+    def _image_dialog(self, *, resolve_extension, require_type=True):
         self.stage = "save_dialog"
         self.browser_suggested_extension = None
         self.browser_suggested_file_type = None
@@ -750,31 +750,78 @@ class WindowsUI:
         self.browser_suggested_filename = suggested
         type_control = None
         if (
-            callable(target)
+            resolve_extension
             and isinstance(suggested, str)
             and suggested
             and not PureWindowsPath(suggested).suffix
         ):
-            type_control = choose_unique(
-                dialog.descendants(control_type="ComboBox"),
-                lambda combo: (
-                    combo.element_info.automation_id == "FileTypeControlHost" and combo.is_visible()
-                ),
-                "native file type ComboBox with automation ID FileTypeControlHost",
-            )
+            controls = [
+                combo
+                for combo in dialog.descendants(control_type="ComboBox")
+                if combo.element_info.automation_id == "FileTypeControlHost" and combo.is_visible()
+            ]
+            if len(controls) != 1:
+                if require_type:
+                    raise NativeUIError("Expected one native file type ComboBox")
+                return dialog, filename_host, filename, suggested, None
+            type_control = controls[0]
             self.assert_control_ready(type_control, dialog)
             try:
                 file_type = type_control.selected_text()
             except Exception as error:
+                if not require_type:
+                    return dialog, filename_host, filename, suggested, None
                 raise NativeUIError("Cannot read the selected native image file type") from error
             self.assert_control_ready(type_control, dialog)
             self.browser_suggested_file_type = file_type if isinstance(file_type, str) else None
             extension = image_filter_extension(file_type)
             if extension is None:
                 extension = registry_image_extension(file_type, _registry_file_type_description)
-            if extension is None:
+            if extension is None and require_type:
                 raise NativeUIError("Native image file type is unsupported or ambiguous")
             self.browser_suggested_extension = extension
+        return dialog, filename_host, filename, suggested, type_control
+
+    def _wait_dialog_closed(self, dialog):
+        dialog_handle = dialog.handle
+        self.wait_for(
+            lambda: (
+                True
+                if not self.user32.IsWindow(dialog_handle)
+                or not self.user32.IsWindowVisible(dialog_handle)
+                else None
+            )
+        )
+
+    def read_image_name(self):
+        dialog, _, filename, suggested, type_control = self._image_dialog(
+            resolve_extension=True, require_type=False
+        )
+        cancel = choose_unique(
+            dialog.descendants(control_type="Button"),
+            lambda button: (
+                button.element_info.automation_id == "2"
+                and normalize_label(button.window_text()) in {"Cancel", "취소"}
+                and button.is_enabled()
+            ),
+            "Cancel button with automation ID 2",
+        )
+        self.assert_control_ready(filename, dialog)
+        if not suggested or filename.get_value() != suggested:
+            raise NativeUIError("Native filename is missing or changed")
+        if type_control is not None:
+            self.assert_control_ready(type_control, dialog)
+            if type_control.selected_text() != self.browser_suggested_file_type:
+                raise NativeUIError("Selected image type changed before cancel")
+        self.assert_control_ready(cancel, dialog)
+        cancel.invoke()
+        self._wait_dialog_closed(dialog)
+        return suggested
+
+    def save_dialog(self, target: str | Callable[[str | None], str]) -> str | None:
+        dialog, filename_host, filename, suggested, type_control = self._image_dialog(
+            resolve_extension=callable(target)
+        )
         if callable(target):
             target = target(suggested)
         if not isinstance(target, str) or not target or "\0" in target:
@@ -806,15 +853,7 @@ class WindowsUI:
         self._replace_filename_text(filename, filename_host, dialog, target)
         self.assert_control_ready(save, dialog)
         save.invoke()
-        dialog_handle = dialog.handle
-        self.wait_for(
-            lambda: (
-                True
-                if not self.user32.IsWindow(dialog_handle)
-                or not self.user32.IsWindowVisible(dialog_handle)
-                else None
-            )
-        )
+        self._wait_dialog_closed(dialog)
         return suggested
 
 

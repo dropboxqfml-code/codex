@@ -182,7 +182,17 @@ def main() -> int:
         result["summary_ko"] = summary_ko(result)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return (
-            0 if result["status"] in {"page_checked", "cancelled", "waiting", "server_wait"} else 2
+            0
+            if result["status"]
+            in {
+                "page_checked",
+                "cancelled",
+                "waiting",
+                "server_wait",
+                "name_compared",
+                "no_recorded_image",
+            }
+            else 2
         )
     if args.command == "test-list-recovery":
         from image_monitor.auto_monitor_cli import run_auto_monitor_cli

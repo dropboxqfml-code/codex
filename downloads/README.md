@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.43 Windows 검색 설정 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.43.zip?raw=1)
+[0.5.0-alpha.44 Windows 검색 설정 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.44.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 더블클릭하세요. 첫 페이지 시험에서는 대기 중인 본문 최대 한 건과 이미지 응답의 파일명 단서를 확인하고 결과 TXT를 엽니다.
+ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 더블클릭하세요. ‘우클릭 저장명 비교’를 선택하면 이전에 기록한 이미지 한 장의 Windows 대화상자 이름과 후보를 대조합니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

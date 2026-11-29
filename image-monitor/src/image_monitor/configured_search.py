@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 import time
+from collections import Counter
 from contextlib import closing, nullcontext
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -37,7 +38,7 @@ DEFAULTS = dict(
 )
 MODES = {"new": "지금부터 새 글만", "period": "지정 기간만", "since": "지정일부터 계속"}
 INTERVAL = timedelta(seconds=60)
-MISSING_POST_DELAY = timedelta(hours=1)
+POST_RETRY_DELAY = timedelta(hours=1)
 BACKLOG_LIMIT = 10
 
 
@@ -692,8 +693,14 @@ def _collect_candidates(
             turn["status"] = checked
         if not batch:
             return result | turn
+        if turn["status"] == "images_pending":
+            turn["post_retry_after_kst"] = _defer_post(db, profile.identity(), post_id, now())
+            result["image_deferred_posts"] = result.get("image_deferred_posts", 0) + 1
+            status = checked
+        else:
+            status = turn["status"]
         result["post_results"].append(turn)
-        result.update(status=turn["status"], stage="post")
+        result.update(status=status, stage="post")
         for field in ("next_request_kst", "http_status"):
             if field in turn:
                 result[field] = turn[field]
@@ -714,9 +721,19 @@ def _collect_candidates(
         totals = result["image_save_counts"]
         for outcome, count in turn.get("image_save_counts", {}).items():
             totals[outcome] = totals.get(outcome, 0) + count
-        if turn["status"] != "page_checked":
+        if status != "page_checked":
             break
     return result
+
+
+def _defer_post(db, key, post_id, observed):
+    retry = observed.astimezone(UTC) + POST_RETRY_DELAY
+    with db:
+        db.execute(
+            "UPDATE search_candidates SET retry_after_utc=? WHERE scope=? AND post=?",
+            (retry.isoformat(), key, post_id),
+        )
+    return retry.astimezone(SEOUL).isoformat()
 
 
 def _inspect_candidate(db, profile, page, post_id, bounds, result, collect_root, now, sleep):
@@ -751,16 +768,10 @@ def _inspect_candidate(db, profile, page, post_id, bounds, result, collect_root,
                     missing_post_outcome="unavailable",
                 )
             elif target is not None:
-                retry = now().astimezone(UTC) + MISSING_POST_DELAY
-                with db:
-                    db.execute(
-                        "UPDATE search_candidates SET retry_after_utc=? WHERE scope=? AND post=?",
-                        (retry.isoformat(), key, post_id),
-                    )
                 result.update(
                     status="page_checked",
                     missing_post_outcome="deferred",
-                    post_retry_after_kst=retry.astimezone(SEOUL).isoformat(),
+                    post_retry_after_kst=_defer_post(db, key, post_id, now()),
                 )
             return result
         result["detail_pages"] = 1
@@ -800,7 +811,12 @@ def _inspect_candidate(db, profile, page, post_id, bounds, result, collect_root,
             pending_images=counts["pending"],
         )
         if counts["pending"]:
-            return result | {"status": "images_pending"}
+            return result | {
+                "status": "images_pending",
+                "pending_image_reasons": dict(
+                    Counter(item["reason"] for item in post["pending_images"])
+                ),
+            }
     if any(
         value in {"body_response_unavailable", "file_write_failed"} for value in outcomes.values()
     ):
@@ -1049,6 +1065,8 @@ def summary_ko(result):
                 f" 본문 404·410 응답으로 대기에서 제외 {counts.get('unavailable', 0)}건, "
                 f"대상 불명으로 1시간 보류 {counts.get('deferred', 0)}건."
             )
+        if count := result.get("image_deferred_posts"):
+            text += f" 이미지 확인을 마치지 못해 1시간 재시도로 넘긴 글 {count}건(누적 시도 기준)."
         if "picture_priority_attempts" in result:
             text += (
                 f" 사진 표시로 우선 선택한 글 {result['picture_priority_attempts']}건 중 "
@@ -1113,6 +1131,8 @@ def summary_ko(result):
             f"신규 후보 {result['new_candidates']}건, "
             f"남은 본문 후보 {result['pending_candidates']}건."
         )
+    if count := result.get("image_deferred_posts"):
+        parts.append(f"이미지 확인을 마치지 못한 글 {count}건은 1시간 후부터 다시 확인합니다.")
     if result.get("detail_pages"):
         parts.append(f"본문 방문 {result['detail_pages']}건.")
     if "body_images" in result:

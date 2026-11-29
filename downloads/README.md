@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.61 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.61.zip?raw=1)
+[0.5.0-alpha.62 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.62.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 기존 검색 조건에서 ‘대기 글 수집 범위’를 ‘최근 연결한 구간’으로 바꾸고 ‘저장된 대기 글만 최대 10건 수집’을 누르세요. 마지막으로 연결한 구간 안의 대기 글 본문을 확인합니다.
+ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 기존 검색 조건에서 ‘대기 글 수집 범위’를 ‘최근 연결한 구간’으로 바꾸고 ‘저장된 대기 글만 최대 10건 수집’을 누르세요. 이미지 확인을 마치지 못한 글은 한 시간 뒤 재시도할 수 있도록 남기고 다음 글의 수집을 이어갑니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

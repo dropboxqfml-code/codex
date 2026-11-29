@@ -136,6 +136,11 @@ def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime
             stop_requested=panel.stopped,
         )
         for post in turn["post_results"]:
+            if post["status"] == "images_pending" and "post_retry_after_kst" in post:
+                report["last_image_deferral"] = {
+                    field: post[field]
+                    for field in ("pending_image_reasons", "post_retry_after_kst")
+                }
             if outcome := post.get("missing_post_outcome"):
                 counts = report["missing_post_outcomes"]
                 counts[outcome] = counts.get(outcome, 0) + 1
@@ -153,6 +158,8 @@ def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime
                 report["picture_priority_attempts"] += 1
                 report["picture_priority_with_images"] += int(post.get("body_images", 0) > 0)
                 report["picture_priority_saved_files"] += post["saved_files"]
+        if count := turn.get("image_deferred_posts"):
+            report["image_deferred_posts"] = report.get("image_deferred_posts", 0) + count
         report["picture_marker_rows"] += turn.get("picture_marker_rows", 0)
         if "head_check" in turn:
             status = turn["head_check"]

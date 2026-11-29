@@ -16,6 +16,7 @@ from image_monitor.configured_search import (
     open_profiles,
     summary_ko,
 )
+from image_monitor.search_monitor import monitor
 
 
 def seed(db, profile, started, ids):
@@ -217,3 +218,116 @@ def test_latest_connected_range_limits_order_and_retries(tmp_path):
         assert out["backlog_scope"] == "latest_connected_gap"
         assert out["list_pages"] == out["detail_pages"] == 0
         assert datetime.fromisoformat(out["next_candidate_kst"]) == retry
+
+
+@pytest.mark.parametrize("mode", ["recent_gap", "server_wait", "monitor"])
+def test_pending_image_defers_one_post_and_resumes(browser, tmp_path, mode):
+    clock = Clock()
+    profile = SearchProfile.parse(DEFAULTS)
+    panel = Panel(clock)
+    path = tmp_path / "db"
+    start = clock.now()
+    with closing(open_profiles(path)) as db, db:
+        seed(db, profile, start, [1, 2, 3])
+        db.execute(
+            """INSERT INTO search_gap_progress
+            (scope,observed,previous_head,current_head,attempted,page_ids,started,connected)
+            VALUES (?,?,'["1"]','["3"]',?,'[]',1,1)""",
+            (profile.identity(), start.isoformat(), start.isoformat()),
+        )
+    prefix = "https://gall.dcinside.com/board/view/?id=comic_new6&no="
+    picture = "https://images.example/body.png"
+    image = fixture_assets("defer")["/render-first.png"][1]
+    stamp = "2026.11.29 09:00:01"
+    hits = []
+    recovered = False
+
+    def serve(route):
+        url = route.request.url
+        if url == profile.url():
+            rows = "".join(
+                f'<tr class="ub-content"><td class="gall_num">{n}</td><td class="gall_tit">'
+                f'<a href="{prefix}{n}">글</a></td><td class="gall_writer">닉</td>'
+                f'<td class="gall_date" title="{stamp}">09:00</td></tr>'
+                for n in (3, 2, 1)
+            )
+            route.fulfill(content_type="text/html", body=f'<table class="gall_list">{rows}</table>')
+            return
+        if url == picture:
+            route.fulfill(
+                content_type="image/png",
+                body=image,
+                headers={"Content-Disposition": 'inline; filename="body.PNG"'},
+            )
+            return
+        assert url.startswith(prefix)
+        n = int(url.removeprefix(prefix))
+        hits.append(n)
+        if n == 2 and mode == "server_wait":
+            route.fulfill(status=429, headers={"Retry-After": "600"}, body="wait")
+            return
+        # The complete image in the same post must wait for a complete snapshot.
+        markup = f'<img src="{picture}">'
+        if n == 1 and not recovered:
+            pixel = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+            markup += f'<img width="4" height="4" src="data:image/gif;base64,{pixel}">'
+        route.fulfill(
+            content_type="text/html; charset=utf-8",
+            body=f'<div class="gallview_head"><span class="gall_writer" data-nick="닉"></span>'
+            f'<span class="gall_date" title="{stamp}"></span><span class="title_subject">글</span>'
+            f'</div><div class="write_div">{markup}</div>',
+        )
+
+    with browser.new_context() as ctx:
+        ctx.route("**/*", serve)
+        page = ctx.new_page()
+
+        def backlog(db):
+            return collect_backlog(
+                db, profile, page, tmp_path, panel, connected_only=True, now=clock.now
+            )
+
+        with closing(open_profiles(path)) as db:
+            if mode == "monitor":
+                panel.stopped = lambda: len(hits) >= 3
+                out = monitor(db, profile, page, tmp_path, start, panel, now=clock.now)
+                batch = out["last_cycle"]
+                assert out["status"] == "cancelled"
+                assert out["last_image_deferral"]["pending_image_reasons"] == {
+                    "display_url_unavailable_or_unsupported": 1
+                }
+            else:
+                out = batch = backlog(db)
+                assert batch["list_pages"] == 0
+            assert out["image_deferred_posts"] == 1 and "1시간" in summary_ko(out)
+            first = batch["post_results"][0]
+            assert first["status"] == "images_pending" and first["saved_files"] == 0
+            assert first["pending_image_reasons"] == {"display_url_unavailable_or_unsupported": 1}
+            assert db.execute("SELECT count(*) FROM inspected_posts WHERE post='1'").fetchone() == (
+                0,
+            )
+            (retry,) = db.execute(
+                "SELECT retry_after_utc FROM search_candidates WHERE post='1'"
+            ).fetchone()
+            deadline = datetime.fromisoformat(retry)
+            assert deadline == datetime.fromisoformat(first["post_retry_after_kst"])
+            assert deadline == start + timedelta(hours=1, minutes=int(mode == "monitor"))
+            if mode == "server_wait":
+                assert hits == [1, 2] and out["status"] == "server_wait"
+                assert out["pending_candidates"] == 3 and backlog(db)["status"] == "waiting"
+                return
+            assert batch["status"] == "page_checked" and hits == [1, 2, 3]
+            assert out["pending_candidates"] == 1 and out["saved_files"] == 2
+        panel = Panel(clock)
+        with closing(open_profiles(path)) as db:
+            early = backlog(db)
+            assert early["status"] == "queue_deferred" and early["detail_pages"] == 0
+            assert early["next_candidate_kst"] == first["post_retry_after_kst"]
+            clock.sleep((deadline - clock.now()).total_seconds())
+            recovered = True
+            final = backlog(db)
+            assert final["status"] == "page_checked" and final["pending_candidates"] == 0
+            assert final["saved_files"] == 1 and hits == [1, 2, 3, 1]
+            assert backlog(db)["status"] == "queue_empty"
+            files = list(tmp_path.rglob("body.PNG"))
+            assert len(files) == 3 and all(f.read_bytes() == image for f in files)

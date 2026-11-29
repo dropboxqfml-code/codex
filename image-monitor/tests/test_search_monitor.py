@@ -99,6 +99,8 @@ def test_monitor_prioritizes_new_post_and_preserves_backlog(browser, tmp_path, e
         assert len(lists) == report["list_pages"] == 2
         assert (lists[1] - lists[0]).total_seconds() == 240
         assert posts[:4] == ["25", "24", "23", "27"]
+        assert report["head_checks"] == {"baseline": 1, "overlap": 1}
+        assert report["followup_pages"] == report["followup_new_candidates"] == 0
         assert report["new_candidates"] == 8
         if end == "server_wait":
             assert len(posts) == 4 and report["status"] == "server_wait"

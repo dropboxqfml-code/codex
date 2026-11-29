@@ -82,6 +82,9 @@ def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime
         saved_files=0,
         new_candidates=0,
         image_save_counts={},
+        head_checks={},
+        followup_pages=0,
+        followup_new_candidates=0,
     )
     while not panel.stopped():
         panel.update(
@@ -101,6 +104,12 @@ def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime
             sleep=panel.wait,
             stop_requested=panel.stopped,
         )
+        if "head_check" in turn:
+            status = turn["head_check"]
+            checks = report["head_checks"]
+            checks[status] = checks.get(status, 0) + 1
+        report["followup_pages"] += max(0, turn["list_pages"] - 1)
+        report["followup_new_candidates"] += turn.get("second_page", {}).get("new_candidates", 0)
         if turn["list_pages"] or "last_cycle" not in report:
             report["last_cycle"] = turn
         elif turn["status"] != "page_checked":
@@ -111,7 +120,7 @@ def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime
         for status, count in turn.get("image_save_counts", {}).items():
             counts = report["image_save_counts"]
             counts[status] = counts.get(status, 0) + count
-        for field in ("next_request_kst", "pending_candidates"):
+        for field in ("next_request_kst", "pending_candidates", "unresolved_windows"):
             if field in turn:
                 report[field] = turn[field]
         if turn["status"] != "page_checked":

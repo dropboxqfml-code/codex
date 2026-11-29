@@ -15,7 +15,8 @@ from image_monitor import PUBLIC_VERSION
 from image_monitor.artifact_files import _plain_path
 from image_monitor.dcinside import HOST, _published, inspect_post, validate_post_url
 from image_monitor.image_responses import name_evidence, observe_image_responses
-from image_monitor.list_links import LIST_PATHS, SEARCH_TYPES, build_list_url
+from image_monitor.list_inspection import _adjacent_latest_link
+from image_monitor.list_links import LIST_PATHS, SEARCH_TYPES, build_list_url, validate_list_url
 from image_monitor.native_probe import browser_executable
 from image_monitor.paths import SEOUL
 from image_monitor.retry import retry_after
@@ -136,6 +137,13 @@ def open_profiles(path):
             scope TEXT NOT NULL, post TEXT NOT NULL, stable_key TEXT NOT NULL,
             browser TEXT NOT NULL, outcome TEXT NOT NULL, PRIMARY KEY(scope,post,stable_key,browser)
         );
+        CREATE TABLE IF NOT EXISTS search_list_heads (
+            scope TEXT PRIMARY KEY, posts TEXT NOT NULL, unresolved INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS search_unresolved_windows (
+            scope TEXT NOT NULL, observed TEXT NOT NULL, previous_head TEXT NOT NULL,
+            current_head TEXT NOT NULL, reason TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS image_name_checks (
             scope TEXT NOT NULL, post TEXT NOT NULL, stable_key TEXT NOT NULL,
             browser TEXT NOT NULL,
@@ -201,7 +209,12 @@ def visit(db, result, page, url, *, now, sleep, wait_for_slot=False, stop_reques
         remaining = due - before
         if not wait_for_slot or remaining > INTERVAL:
             return False
-        result["startup_wait_seconds"] = remaining.total_seconds()
+        field = (
+            "second_page_wait_seconds"
+            if result.get("stage") == "second_list"
+            else "startup_wait_seconds"
+        )
+        result[field] = remaining.total_seconds()
         sleep(remaining.total_seconds())
         before = now()
         if stop_requested and stop_requested():
@@ -231,6 +244,125 @@ def visit(db, result, page, url, *, now, sleep, wait_for_slot=False, stop_reques
     return True
 
 
+def _read_list(db, profile, page, url, result, now, sleep, stop_requested):
+    if stop_requested and stop_requested():
+        result["status"] = "cancelled"
+        return None
+    if not visit(
+        db,
+        result,
+        page,
+        url,
+        now=now,
+        sleep=sleep,
+        wait_for_slot=True,
+        stop_requested=stop_requested,
+    ):
+        return None
+    try:
+        return inspect_list(
+            page,
+            expected_url=url,
+            search_type=profile.search,
+            full_dates=True,
+            observed_at=now(),
+        )
+    except Exception as error:
+        record_failure(result, error)
+        return None
+    finally:
+        set_due(db, result, now() + INTERVAL)
+
+
+def _pending_count(db, key):
+    return db.execute(
+        "SELECT COUNT(*) FROM search_candidates WHERE scope=? AND unavailable=0", (key,)
+    ).fetchone()[0]
+
+
+def _queue_rows(db, key, rows, bounds, first_seen, result, prefer_fresh=False):
+    fresh = []
+    with db:
+        for row in rows:
+            post_id = row["post_id"]
+            decision = classify(_published(row["published_at_raw"])[0], bounds)
+            result[decision] += 1
+            if decision == "outside":
+                continue
+            inserted = db.execute(
+                """INSERT OR IGNORE INTO search_candidates(scope,post,first_seen,uncertain)
+                   SELECT ?,?,?,? WHERE NOT EXISTS
+                   (SELECT 1 FROM inspected_posts WHERE scope=? AND post=?)""",
+                (key, post_id, first_seen, decision == "unknown", key, post_id),
+            )
+            result["new_candidates"] += inserted.rowcount
+            if prefer_fresh and inserted.rowcount and decision == "in_range":
+                fresh.append(post_id)
+    return fresh
+
+
+def _check_head(db, profile, page, listing, present, bounds, result, now, sleep, stop_requested):
+    key = profile.identity()
+    row = db.execute(
+        "SELECT posts,unresolved FROM search_list_heads WHERE scope=?", (key,)
+    ).fetchone()
+    old = set(json.loads(row[0])) if row else set()
+    unresolved = row[1] if row else 0
+    result["unresolved_windows"] = unresolved
+    status = "overlap" if old else "baseline"
+    upgrade = (
+        not old
+        and result["in_range"] > 0
+        and db.execute("SELECT 1 FROM inspected_posts WHERE scope=? LIMIT 1", (key,)).fetchone()
+        is not None
+    )
+    if (old and present.isdisjoint(old)) or upgrade:
+        target = validate_list_url(listing["url"], search_type=profile.search)
+        link = _adjacent_latest_link(target, listing)
+        status = "baseline_no_verified_link" if upgrade else "no_verified_link"
+        if "url" in link:
+            result.update(stage="second_list", head_check="followup_pending")
+            second = _read_list(db, profile, page, link["url"], result, now, sleep, stop_requested)
+            if second is None:
+                return False
+            result["list_pages"] += 1
+            if (
+                second["status"] not in {"observed", "empty"}
+                or second["counts"]["list_containers"] != 1
+            ):
+                result["status"] = "list_requires_review"
+                return False
+            counts = dict(new_candidates=0, in_range=0, outside=0, unknown=0)
+            _queue_rows(db, key, second["rows"], bounds, now().isoformat(), counts)
+            result["second_page"] = counts
+            result["new_candidates"] += counts["new_candidates"]
+            result["pending_candidates"] = _pending_count(db, key)
+            if not second["rows_complete"]:
+                result["status"] = "partial_page"
+                return False
+            status = (
+                "baseline_with_second"
+                if upgrade
+                else "overlap_on_second"
+                if any(r["post_id"] in old for r in second["rows"])
+                else "no_overlap_in_two_pages"
+            )
+    current_head = json.dumps(sorted(present))
+    with db:
+        if status in {"no_verified_link", "no_overlap_in_two_pages"}:
+            db.execute(
+                "INSERT INTO search_unresolved_windows VALUES (?,?,?,?,?)",
+                (key, now().isoformat(), row[0], current_head, status),
+            )
+            unresolved += 1
+        db.execute(
+            "INSERT OR REPLACE INTO search_list_heads(scope,posts,unresolved) VALUES (?,?,?)",
+            (key, current_head, unresolved),
+        )
+    result.update(head_check=status, unresolved_windows=unresolved)
+    return True
+
+
 def preview(
     db,
     profile,
@@ -244,7 +376,7 @@ def preview(
     prefer_fresh=False,
     stop_requested=None,
 ):
-    """Visit one list under the database lease, then consume a bounded set of queued posts."""
+    """Read the current search under its lease, then collect a bounded set of queued posts."""
     if batch and collect_root is None:
         raise ValueError("Batch collection requires an output directory")
     key = profile.identity()
@@ -276,32 +408,9 @@ def preview(
         result["post_results"] = []
     if collect_root is not None:
         result["image_save_counts"] = {}
-    if stop_requested and stop_requested():
-        return result | {"status": "cancelled"}
-    if not visit(
-        db,
-        result,
-        page,
-        profile.url(),
-        now=now,
-        sleep=sleep,
-        wait_for_slot=True,
-        stop_requested=stop_requested,
-    ):
+    listing = _read_list(db, profile, page, profile.url(), result, now, sleep, stop_requested)
+    if listing is None:
         return result
-    try:
-        listing = inspect_list(
-            page,
-            expected_url=profile.url(),
-            search_type=profile.search,
-            full_dates=True,
-            observed_at=now(),
-        )
-    except Exception as error:
-        record_failure(result, error)
-        return result
-    finally:
-        set_due(db, result, now() + INTERVAL)
     result.update(
         list_pages=1,
         layout=listing["layout_status"],
@@ -317,29 +426,14 @@ def preview(
         return result | {"status": "list_requires_review"}
     checked = "page_checked" if listing["rows_complete"] else "partial_page"
     result["new_candidates"] = 0
-    first_seen = now().isoformat()
-    present = set()
-    fresh = []
-    with db:
-        for row in listing["rows"]:
-            post_id = row["post_id"]
-            present.add(post_id)
-            decision = classify(_published(row["published_at_raw"])[0], bounds)
-            result[decision] += 1
-            if decision == "outside":
-                continue
-            inserted = db.execute(
-                """INSERT OR IGNORE INTO search_candidates(scope,post,first_seen,uncertain)
-                   SELECT ?,?,?,? WHERE NOT EXISTS
-                   (SELECT 1 FROM inspected_posts WHERE scope=? AND post=?)""",
-                (key, post_id, first_seen, decision == "unknown", key, post_id),
-            )
-            result["new_candidates"] += inserted.rowcount
-            if prefer_fresh and inserted.rowcount and decision == "in_range":
-                fresh.append(post_id)
-    result["pending_candidates"] = db.execute(
-        "SELECT COUNT(*) FROM search_candidates WHERE scope=? AND unavailable=0", (key,)
-    ).fetchone()[0]
+    present = {row["post_id"] for row in listing["rows"]}
+    fresh = _queue_rows(db, key, listing["rows"], bounds, now().isoformat(), result, prefer_fresh)
+    result["pending_candidates"] = _pending_count(db, key)
+    if prefer_fresh and present and listing["rows_complete"]:
+        if not _check_head(
+            db, profile, page, listing, present, bounds, result, now, sleep, stop_requested
+        ):
+            return result
     limit = 3 if batch else 1
     candidates = db.execute(
         """SELECT post FROM search_candidates WHERE scope=? AND unavailable=0
@@ -616,7 +710,7 @@ def summary_ko(result):
     messages = {
         "page_checked": "첫 페이지 시험을 마쳤습니다.",
         "collection_retry": "응답 읽기나 파일 쓰기를 마치지 못해 글을 재시도 목록에 남겼습니다.",
-        "partial_page": "첫 쪽에 식별하지 못한 행이 남았습니다.",
+        "partial_page": "검색 목록에 식별하지 못한 행이 남았습니다.",
         "cancelled": "설정 창을 닫았습니다.",
         "waiting": "직전 요청의 대기 시간이 남았습니다.",
         "server_wait": "서버 대기 요청으로 시험을 마쳤습니다.",
@@ -650,6 +744,13 @@ def summary_ko(result):
             f"{reason} 목록 {result['list_pages']}회, 본문 {result['detail_pages']}건, "
             f"새로 저장 {result['saved_files']}장."
         )
+        if "followup_pages" in result:
+            text += (
+                f" 둘째 쪽 확인 {result['followup_pages']}회, "
+                f"그 쪽에서 새로 등록한 글 {result['followup_new_candidates']}건."
+            )
+        if result.get("unresolved_windows"):
+            text += f" 이 검색의 누적 미확인 구간 {result['unresolved_windows']}회."
         if "pending_candidates" in result:
             text += f" 남은 후보 {result['pending_candidates']}건."
         if result.get("next_request_kst") and result["status"] in {"waiting", "server_wait"}:

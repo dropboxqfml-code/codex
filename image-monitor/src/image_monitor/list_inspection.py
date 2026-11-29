@@ -187,7 +187,9 @@ def _adjacent_latest_link(target: dict, snapshot: dict) -> dict:
         if not isinstance(observed, dict):
             continue
         try:
-            candidate = validate_list_url(observed.get("canonical_url"))
+            candidate = validate_list_url(
+                observed.get("canonical_url"), search_type=target["search_type"]
+            )
         except DCSnapshotError:
             continue
         if (

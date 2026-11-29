@@ -96,3 +96,42 @@ def test_visible_page_behind_its_own_omnibox_accepts_one_focus_click(tmp_path, m
             close_ci_browser(process, owned, created, session, ui)
         finally:
             runtime.disconnect()
+
+
+def test_name_trial_resumes_from_owned_omnibox_then_reads_and_cancels(tmp_path, monkeypatch):
+    from contextlib import closing, contextmanager
+
+    from playwright.sync_api import sync_playwright
+    from test_name_trial import exercise
+    from test_windows_post_pipeline import foreground_ci_window
+
+    from image_monitor import name_trial
+    from image_monitor.configured_search import open_profiles
+
+    real_browser = name_trial.reference_browser
+    with closing(open_profiles(tmp_path / "search.sqlite")) as db, sync_playwright() as driver:
+
+        @contextmanager
+        def session():
+            with real_browser(driver, tmp_path, "chrome") as (page, bind):
+
+                def bind_with_toolbar_focus():
+                    ui = bind()
+                    foreground_ci_window(page, ui)
+                    focus_owned_omnibox(page, ui)
+                    return ui
+
+                poll = page.wait_for_timeout
+
+                def click_when_prompted(interval):
+                    button = page.get_by_role("button", name="파일명 비교 계속")
+                    if button.count():
+                        button.click(timeout=5_000)
+                    else:
+                        poll(interval)
+
+                monkeypatch.setattr(page, "wait_for_timeout", click_when_prompted)
+                yield page, bind_with_toolbar_focus
+
+        result = exercise(db, tmp_path, monkeypatch, session())
+        assert result["focus_resume"] == "resumed"

@@ -13,6 +13,7 @@ from image_monitor import PUBLIC_VERSION
 from image_monitor.configured_search import INTERVAL, set_due, visit
 from image_monitor.dcinside import _shared_no_identity, inspect_post, validate_post_url
 from image_monitor.image_responses import observe_image_responses, usable_name
+from image_monitor.monitor_foreground import wait_for_foreground_click
 from image_monitor.native_body import _SUPPORTED_SUFFIXES, read_body_image_name
 from image_monitor.native_probe import (
     close_probe_browser,
@@ -20,7 +21,7 @@ from image_monitor.native_probe import (
     wait_for_debug_port,
 )
 from image_monitor.native_state import PendingSave, shared_state_path
-from image_monitor.native_ui import NativeSaveLock
+from image_monitor.native_ui import NativeFocusError, NativeSaveLock
 from image_monitor.post_worker import NativeRuntime
 
 MIME_SUFFIX = {
@@ -56,32 +57,44 @@ def filename_candidates(source, response):
                 consider(method, leaf)
             elif suffix:
                 consider(method, path.stem + suffix)
-    if suffix and _shared_no_identity(source, body=True):
+            else:
+                consider(method + "_stem", path.stem)
+    if _shared_no_identity(source, body=True):
         token = dict(parse_qsl(urlsplit(source).query))["no"]
-        consider(
-            "image_query_no",
-            token if PurePosixPath(token).suffix.lower() in IMAGE_SUFFIXES else token + suffix,
-        )
+        if PurePosixPath(token).suffix.lower() in IMAGE_SUFFIXES:
+            consider("image_query_no", token)
+        elif suffix:
+            consider("image_query_no", token + suffix)
+        else:
+            consider("image_query_no_stem", token)
     return names
 
 
 def compare_names(suggested, candidates):
     if not candidates:
         return "no_candidate", []
-    visible_suffix = PurePosixPath(suggested).suffix.lower() in IMAGE_SUFFIXES
-    matches = [
+    native = PurePosixPath(suggested)
+    visible_suffix = native.suffix.lower() in IMAGE_SUFFIXES
+    exact = [
         method
         for method, name in candidates.items()
-        if (
-            PurePosixPath(name).stem
-            if not visible_suffix and PurePosixPath(name).suffix.lower() in IMAGE_SUFFIXES
+        if visible_suffix and not method.endswith("_stem") and name == suggested
+    ]
+    if exact:
+        return "full_match", exact
+    matches = []
+    for method, name in candidates.items():
+        if visible_suffix and not method.endswith("_stem"):
+            continue
+        candidate = PurePosixPath(name)
+        stem = (
+            candidate.stem
+            if not method.endswith("_stem") and candidate.suffix.lower() in IMAGE_SUFFIXES
             else name
         )
-        == suggested
-    ]
-    if not matches:
-        return "different", []
-    return ("full_match" if visible_suffix else "stem_match"), matches
+        if stem == (native.stem if visible_suffix else suggested):
+            matches.append(method)
+    return ("stem_match" if matches else "different"), matches
 
 
 @contextmanager
@@ -103,9 +116,7 @@ def reference_browser(driver, work_root, browser_kind):
             def bind():
                 title = "Image Monitor " + uuid.uuid4().hex
                 page.evaluate("title => {document.title = title}", title)
-                ui = runtime.bind(process, title)
-                ui.wait_for_initial_foreground()
-                return ui
+                return runtime.bind(process, title)
 
             yield page, bind
         finally:
@@ -114,6 +125,66 @@ def reference_browser(driver, work_root, browser_kind):
             elif process.poll() is None:
                 process.terminate()
                 process.wait(timeout=10)
+
+
+def _measure(page, ui, target, responses, result, now):
+    _, url, key, source, width, height, stamp = target
+    result["stage"] = "image_inspection"
+    ui.assert_target_ready()
+    if not page.evaluate("document.visibilityState === 'visible' && document.hasFocus()"):
+        raise NativeFocusError("Source document is not focused")
+    post = inspect_post(
+        page,
+        expected_url=url,
+        observed_at=now(),
+        before_interaction=ui.assert_target_ready,
+    )
+    images = [
+        img
+        for img in post["images"]
+        if img["stable_key"] == key
+        and (
+            img["display_url"],
+            img["natural_width"],
+            img["natural_height"],
+        )
+        == (source, width, height)
+    ]
+    if post["published_at"] != stamp or len(images) != 1:
+        return None
+    response = responses.get(urldefrag(source).url)
+    result["image_response"] = response.status if response else "response_not_seen"
+    result["image_http_status"] = response.http_status if response else None
+    candidates = filename_candidates(source, response)
+    header = {k: post[k] for k in ("title", "nickname", "published_at_raw")}
+    result["stage"] = "native_dialog"
+    result["candidate_methods"] = list(candidates)
+    suggested = read_body_image_name(
+        page,
+        ui,
+        post_url=url,
+        image=images[0] | {"expected_header": header},
+    )
+    return suggested, candidates
+
+
+def _wait_for_name_focus(page, ui, bound_url, title, result):
+    result.update(stage="waiting_for_focus", focus_resume="waiting")
+    deadline = time.monotonic() + 120
+    try:
+        wait_for_foreground_click(
+            page,
+            ui,
+            bound_url,
+            title,
+            should_stop=lambda: time.monotonic() >= deadline,
+            notice="이 글의 이미지 저장명을 확인하려면 ",
+            label="파일명 비교 계속",
+        )
+    except NativeFocusError:
+        result["focus_resume"] = "timed_out"
+        raise
+    result["focus_resume"] = "resumed"
 
 
 def run_name_trial(
@@ -140,7 +211,7 @@ def run_name_trial(
     ).fetchone()
     if target is None:
         return result | {"status": "no_recorded_image"}
-    post_id, url, key, source, width, height, stamp = target
+    post_id, url, key, *_ = target
     identity = validate_post_url(url)
     if (
         identity["gallery_type"],
@@ -160,30 +231,22 @@ def run_name_trial(
                 try:
                     result["stage"] = "window_binding"
                     ui = bind()
-                    result["stage"] = "image_inspection"
-                    post = inspect_post(
-                        page,
-                        expected_url=url,
-                        observed_at=now(),
-                        before_interaction=ui.assert_target_ready,
-                    )
-                    images = [
-                        img
-                        for img in post["images"]
-                        if img["stable_key"] == key
-                        and (img["display_url"], img["natural_width"], img["natural_height"])
-                        == (source, width, height)
-                    ]
-                    if post["published_at"] != stamp or len(images) != 1:
-                        return result | {"status": "reference_changed"}
-                    response = responses.get(urldefrag(source).url)
-                    result["image_response"] = response.status if response else "response_not_seen"
-                    candidates = filename_candidates(source, response)
-                    header = {k: post[k] for k in ("title", "nickname", "published_at_raw")}
-                    result["stage"] = "native_dialog"
-                    suggested = read_body_image_name(
-                        page, ui, post_url=url, image=images[0] | {"expected_header": header}
-                    )
+                    bound_url, title = page.url, page.title()
+                    for attempt in range(2):
+                        try:
+                            measurement = _measure(page, ui, target, responses, result, now)
+                            if measurement is None:
+                                return result | {"status": "reference_changed"}
+                            suggested, candidates = measurement
+                            break
+                        except NativeFocusError:
+                            # A menu may already be open from the right_click stage onward.
+                            pre_click = (
+                                result["stage"] == "image_inspection" or ui.stage == "image_load"
+                            )
+                            if attempt or not pre_click:
+                                raise
+                            _wait_for_name_focus(page, ui, bound_url, title, result)
                 finally:
                     set_due(db, result, now() + INTERVAL)
             result["stage"] = "browser_close"

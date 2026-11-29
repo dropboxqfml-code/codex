@@ -527,10 +527,14 @@ def summary_ko(result):
             f"본문 이미지 {result['body_images']}개, 제외 {result['excluded_images']}개, "
             f"확인 대기 {result['pending_images']}개."
         )
+    if result.get("focus_resume") == "resumed":
+        parts.append("전용 창에서 포커스를 확인하고 같은 글의 비교를 재개했습니다.")
+    elif result.get("focus_resume") == "timed_out":
+        parts.append("2분 동안 비교 재개 버튼과 전용 창의 포커스를 확인하지 못했습니다.")
     if "comparison" in result:
         labels = {
             "full_match": "확장자를 포함한 이름이 일치합니다.",
-            "stem_match": "이름 부분이 일치합니다. 확장자는 확인되지 않았습니다.",
+            "stem_match": "이름 부분이 일치합니다. 전체 파일명은 미확정입니다.",
             "different": "일치하는 후보가 없습니다.",
             "no_candidate": "비교할 파일명 후보가 없습니다.",
         }

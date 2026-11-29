@@ -53,6 +53,7 @@ class ImageResponse:
     name: str | None = None
     url: str | None = None
     mime: str | None = None
+    http_status: int | None = None
 
 
 @contextmanager
@@ -79,10 +80,18 @@ def observe_image_responses(page):
             header = headers.get("content-disposition")
             name = disposition_name(header)
             current = ImageResponse(
-                "header_name" if name else "no_usable_name", name, response.url, mime
+                "header_name" if name else "no_usable_name",
+                name,
+                response.url,
+                mime,
+                response.status,
             )
         else:
-            current = ImageResponse("unconfirmed_response")
+            current = ImageResponse(
+                "unconfirmed_response",
+                url=response.url if response.status == 200 else None,
+                http_status=response.status,
+            )
         request = response.request
         while request is not None:
             url = urldefrag(request.url).url

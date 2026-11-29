@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.46 Windows 검색 설정 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.46.zip?raw=1)
+[0.5.0-alpha.47 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.47.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 더블클릭하세요. ‘확인한 이름으로 한 장 저장’을 선택하면 이전에 우클릭 저장명을 확인한 이미지 한 장을 백그라운드에서 저장합니다.
+ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. ‘다음 글 이미지 수집’을 누르면 선택한 검색에서 글을 최대 한 건 열고, 표시된 본문 이미지 응답에서 파일명을 확인해 저장합니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

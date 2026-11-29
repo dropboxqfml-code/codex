@@ -35,7 +35,8 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <p id="error" role="alert"></p><button value="1">첫 페이지 시험</button>
 <button value="2">두 주기 시험</button>
 <button value="compare_name">우클릭 저장명 비교</button>
-<button value="save_recorded">확인한 이름으로 한 장 저장</button></form></main>
+<button value="save_recorded">확인한 이름으로 한 장 저장</button>
+<button value="collect_post">다음 글 이미지 수집</button></form></main>
 <script>
 const form=document.querySelector('form'), f=form.elements;
 function dates(){for(const [key,id,show] of [['start','from',f.mode.value!=='new'],
@@ -86,7 +87,7 @@ def choose_profile(driver, executables, settings):
                 raise
             try:
                 cycles = fields.pop("cycles")
-                if cycles in {"compare_name", "save_recorded"}:
+                if cycles in {"compare_name", "save_recorded", "collect_post"}:
                     return SearchProfile.parse(fields), datetime.now(UTC), cycles
                 if cycles not in ("1", "2"):
                     raise ValueError("시험 횟수를 선택하세요.")

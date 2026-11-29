@@ -1,4 +1,4 @@
-"""Save one displayed body response under its previously observed native dialog name."""
+"""Save displayed body images under observed native dialog or response filenames."""
 
 import base64
 import time
@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urldefrag
 
 from image_monitor import PUBLIC_VERSION
-from image_monitor.artifact_files import _plain_path, _publish
+from image_monitor.artifact_files import ArtifactError, _plain_path, _publish
 from image_monitor.configured_search import INTERVAL, set_due, visit
 from image_monitor.dcinside import inspect_post, validate_post_url
 from image_monitor.image_responses import disposition_name, usable_name
@@ -37,29 +37,47 @@ def recorded_filename(text, extension):
 
 
 @contextmanager
-def displayed_response(page, source):
-    """Observe only a top-frame image request starting at the exact DOM source."""
+def displayed_responses(page, only_source=None):
+    """Index original top-frame image URLs and keep redirects tied to their request ID."""
     session = page.context.new_cdp_session(page.main_frame)
     try:
         frame = session.send("Page.getFrameTree")["frameTree"]["frame"]["id"]
-        source = urldefrag(source).url
+        by_source = {}
         matched = set()
         completed = set()
         lengths = {}
         responses = {}
+        if only_source is not None:
+            only_source = urldefrag(only_source).url
 
         def requested(event):
             if (
-                event.get("type") == "Image"
-                and event.get("frameId") == frame
-                and urldefrag(event["request"]["url"]).url == source
+                event.get("type") != "Image"
+                or event.get("frameId") != frame
+                or "redirectResponse" in event
             ):
-                matched.add(event["requestId"])
+                return
+            source = urldefrag(event["request"]["url"]).url
+            if only_source is not None and source != only_source:
+                return
+            if len(by_source) >= 1024 and source not in by_source:
+                return
+            key = event["requestId"]
+            if source in by_source and by_source[source] != key:
+                by_source[source] = None  # A repeated request cannot identify unique bytes.
+                return
+            by_source[source] = key
+            matched.add(key)
 
         def received(event):
             key = event["requestId"]
             if key in matched and event.get("frameId") == frame and event["type"] == "Image":
-                responses[key] = event["response"]
+                response = event["response"]
+                headers = {k.lower(): v for k, v in response["headers"].items()}
+                responses[key] = (
+                    response["status"],
+                    disposition_name(headers.get("content-disposition")),
+                )
 
         def count_bytes(event):
             key = event["requestId"]
@@ -80,12 +98,12 @@ def displayed_response(page, source):
             {"maxResourceBufferSize": MAX_BYTES, "maxTotalBufferSize": MAX_BYTES * 2},
         )
 
-        def read():
-            if len(matched) != 1 or matched != completed:
+        def read(source):
+            key = by_source.get(urldefrag(source).url)
+            if key not in completed or key not in responses:
                 return None
-            key = next(iter(matched))
-            response = responses.get(key)
-            if not response or response["status"] != 200 or lengths.get(key, 0) > MAX_BYTES:
+            status, header_name = responses[key]
+            if status != 200 or lengths.get(key, 0) > MAX_BYTES:
                 return None
             body = session.send("Network.getResponseBody", {"requestId": key}, timeout=10_000)
             if not body["base64Encoded"] or len(body["body"]) > 4 * ((MAX_BYTES + 2) // 3):
@@ -93,8 +111,7 @@ def displayed_response(page, source):
             data = base64.b64decode(body["body"], validate=True)
             if not 0 < len(data) <= MAX_BYTES:
                 return None
-            headers = {k.lower(): v for k, v in response["headers"].items()}
-            return data, disposition_name(headers.get("content-disposition"))
+            return data, header_name
 
         yield read
     finally:
@@ -127,8 +144,52 @@ def publish_response(root, folder, name, data, width, height, result):
                 return "save_name_conflict"
             return "already_saved" if existing.sha256 == verified.sha256 else "save_name_conflict"
         _publish(staged, target, verified.to_dict())
-        result["saved_files"] = 1
+        result["saved_files"] = result.get("saved_files", 0) + 1
         return "body_saved"
+
+
+def image_folder(profile, post_id, order):
+    return Path(f"{profile.kind}-{profile.gallery}") / f"post-{post_id}" / f"image-{order}"
+
+
+def collect_images(profile, post_id, images, read, root, result):
+    """Publish eligible images independently. Return the result for each inventory entry."""
+    from playwright.sync_api import Error as BrowserError
+
+    outcomes = {}
+    counts = result["image_save_counts"] = {}
+    for image in images:
+        try:
+            payload = read(image["display_url"])
+            if payload is None:
+                status = "body_response_unavailable"
+            else:
+                data, header = payload
+                name = recorded_filename(header, None)
+                if name is None:
+                    status = "name_unresolved"
+                else:
+                    folder = image_folder(profile, post_id, image["body_order"])
+                    publication = {}
+                    status = publish_response(
+                        root / "saved-images",
+                        folder,
+                        name,
+                        data,
+                        image["natural_width"],
+                        image["natural_height"],
+                        publication,
+                    )
+                    result["saved_files"] += publication.get("saved_files", 0)
+        except VerificationError:
+            status = "invalid_image_bytes"
+        except BrowserError:
+            status = "body_response_unavailable"
+        except (OSError, ArtifactError):
+            status = "file_write_failed"
+        outcomes[image["stable_key"]] = status
+        counts[status] = counts.get(status, 0) + 1
+    return outcomes
 
 
 def run_recorded_save(
@@ -173,7 +234,7 @@ def run_recorded_save(
         return result | {"status": "name_unresolved"}
     result["stage"] = "post"
     try:
-        with displayed_response(page, source) as read:
+        with displayed_responses(page, source) as read:
             if not visit(db, result, page, url, now=now, sleep=sleep, wait_for_slot=True):
                 return result
             result["detail_pages"] = 1
@@ -182,7 +243,7 @@ def run_recorded_save(
                 if not matching_recorded_image(post, key, source, width, height, stamp):
                     return result | {"status": "reference_changed"}
                 result["stage"] = "image_response"
-                payload = read()
+                payload = read(source)
                 if payload is None:
                     return result | {"status": "body_response_unavailable"}
                 data, header_name = payload
@@ -192,7 +253,7 @@ def run_recorded_save(
         if header_name:
             result["header_comparison"] = "full_match" if header_name == name else "different"
         result["stage"] = "verify_and_save"
-        folder = Path(f"{profile.kind}-{profile.gallery}") / f"post-{post_id}" / f"image-{order}"
+        folder = image_folder(profile, post_id, order)
         status = publish_response(
             work_root / "saved-images", folder, name, data, width, height, result
         )

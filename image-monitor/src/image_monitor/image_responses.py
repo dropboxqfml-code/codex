@@ -76,11 +76,13 @@ def observe_image_responses(page):
             return
         headers = response.headers
         mime = headers.get("content-type", "").partition(";")[0].strip().lower()
-        if response.status == 200 and mime.startswith("image/"):
+        if response.status == 200:
             header = headers.get("content-disposition")
             name = disposition_name(header)
             current = ImageResponse(
-                "header_name" if name else "no_usable_name",
+                "header_name"
+                if name
+                else ("no_usable_name" if mime.startswith("image/") else "unconfirmed_response"),
                 name,
                 response.url,
                 mime,
@@ -89,7 +91,6 @@ def observe_image_responses(page):
         else:
             current = ImageResponse(
                 "unconfirmed_response",
-                url=response.url if response.status == 200 else None,
                 http_status=response.status,
             )
         request = response.request

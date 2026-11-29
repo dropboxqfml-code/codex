@@ -4,7 +4,7 @@ import json
 import re
 import sqlite3
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as day_time
@@ -132,6 +132,10 @@ def open_profiles(path):
             browser TEXT NOT NULL, response_status TEXT NOT NULL, header_name TEXT,
             PRIMARY KEY(scope, post, stable_key)
         );
+        CREATE TABLE IF NOT EXISTS image_collection_results (
+            scope TEXT NOT NULL, post TEXT NOT NULL, stable_key TEXT NOT NULL,
+            browser TEXT NOT NULL, outcome TEXT NOT NULL, PRIMARY KEY(scope,post,stable_key,browser)
+        );
         CREATE TABLE IF NOT EXISTS image_name_checks (
             scope TEXT NOT NULL, post TEXT NOT NULL, stable_key TEXT NOT NULL,
             browser TEXT NOT NULL,
@@ -225,7 +229,14 @@ def visit(db, result, page, url, *, now, sleep, wait_for_slot=False):
 
 
 def preview(
-    db, profile, page, *, accepted_at=None, now=lambda: datetime.now(UTC), sleep=time.sleep
+    db,
+    profile,
+    page,
+    *,
+    accepted_at=None,
+    now=lambda: datetime.now(UTC),
+    sleep=time.sleep,
+    collect_root=None,
 ):
     """Call under the profile database lease. A trial visits one list and at most one post."""
     key = profile.identity()
@@ -253,6 +264,8 @@ def preview(
         saved_files=0,
     )
 
+    if collect_root is not None:
+        result["image_save_counts"] = {}
     if not visit(db, result, page, profile.url(), now=now, sleep=sleep, wait_for_slot=True):
         return result
     try:
@@ -324,7 +337,13 @@ def preview(
             "UPDATE search_candidates SET attempts=attempts+1 WHERE scope=? AND post=?",
             (key, post_id),
         )
-    with observe_image_responses(page) as responses:
+    collector = nullcontext()
+    outcomes = {}
+    if collect_root is not None:
+        from image_monitor.recorded_save import collect_images, displayed_responses
+
+        collector = displayed_responses(page)
+    with observe_image_responses(page) as responses, collector as read:
         if not visit(db, result, page, expected, now=now, sleep=sleep):
             if (
                 result["status"] == "http_error"
@@ -357,6 +376,10 @@ def preview(
                 counts = post["image_counts"]
             if validate_post_url(page.url)["canonical_url"] != expected:
                 raise ValueError("Post identity changed")
+            if read is not None and decision == "in_range" and not counts["pending"]:
+                outcomes = collect_images(
+                    profile, post_id, post["images"], read, collect_root, result
+                )
         except Exception as error:
             record_failure(result, error)
             return result
@@ -373,6 +396,10 @@ def preview(
         )
         if counts["pending"]:
             return result | {"status": "images_pending"}
+    if any(
+        value in {"body_response_unavailable", "file_write_failed"} for value in outcomes.values()
+    ):
+        return result | {"status": "collection_retry"}
     images = post["images"] if decision == "in_range" else []
     observed = now().isoformat()
     hints = 0
@@ -407,6 +434,14 @@ def preview(
                ON CONFLICT(scope,post) DO UPDATE SET published=excluded.published,
                decision=excluded.decision,image_count=excluded.image_count""",
             (key, post_id, stamp, decision, result.get("body_images", 0)),
+        )
+        db.executemany(
+            """INSERT OR REPLACE INTO image_collection_results
+               (scope,post,stable_key,browser,outcome) VALUES (?,?,?,?,?)""",
+            [
+                (key, post_id, stable, profile.browser, outcome)
+                for stable, outcome in outcomes.items()
+            ],
         )
         db.execute("DELETE FROM search_candidates WHERE scope=? AND post=?", (key, post_id))
     result["pending_candidates"] -= 1
@@ -475,6 +510,10 @@ def run_setup(work_root: Path):
             )
             try:
                 page = browser.new_page(accept_downloads=False)
+                if cycles == "collect_post":
+                    return preview(
+                        db, profile, page, accepted_at=accepted_at, collect_root=work_root
+                    )
                 if cycles == "save_recorded":
                     from image_monitor.recorded_save import run_recorded_save
 
@@ -493,6 +532,7 @@ def run_setup(work_root: Path):
 def summary_ko(result):
     messages = {
         "page_checked": "첫 페이지 시험을 마쳤습니다.",
+        "collection_retry": "응답 읽기나 파일 쓰기를 마치지 못해 글을 재시도 목록에 남겼습니다.",
         "partial_page": "첫 쪽에 식별하지 못한 행이 남았습니다.",
         "cancelled": "설정 창을 닫았습니다.",
         "waiting": "직전 요청의 대기 시간이 남았습니다.",
@@ -520,6 +560,8 @@ def summary_ko(result):
     if "cycles" in result:
         return " ".join(f"{i}차: {summary_ko(turn)}" for i, turn in enumerate(result["cycles"], 1))
     parts = [messages[result["status"]]]
+    if "image_save_counts" in result and result["status"] == "page_checked":
+        parts = ["다음 글 이미지 수집을 마쳤습니다."]
     if result["status"] in {"waiting", "server_wait"} and "next_request_kst" in result:
         parts.append(f"다음 요청 가능 시각 {result['next_request_kst']} (한국 시간).")
     if "startup_wait_seconds" in result:
@@ -541,7 +583,14 @@ def summary_ko(result):
             f"본문 이미지 {result['body_images']}개, 제외 {result['excluded_images']}개, "
             f"확인 대기 {result['pending_images']}개."
         )
-    if result["status"] in {"body_saved", "already_saved"}:
+    if "image_save_counts" in result:
+        counts = result["image_save_counts"]
+        existing = counts.get("already_saved", 0)
+        deferred = sum(counts.values()) - result["saved_files"] - existing
+        parts.append(
+            f"새로 저장 {result['saved_files']}장, 기존 파일 {existing}장, 보류 {deferred}장."
+        )
+    if result["status"] in {"body_saved", "already_saved"} or result.get("saved_files"):
         parts.append(r"저장 폴더는 %LOCALAPPDATA%\ImageMonitorSearch\saved-images 입니다.")
     if result.get("focus_resume") == "resumed":
         parts.append("전용 창에서 포커스를 확인하고 같은 글의 비교를 재개했습니다.")

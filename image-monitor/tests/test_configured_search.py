@@ -92,6 +92,7 @@ class Clock:
         ("미확인 구간 재확인", "recover_gap"),
         ("최근 저장 파일명 대조", "check_saved_name"),
         ("저장된 대기 글만 최대 10건 수집", "collect_backlog"),
+        ("저장된 대기 글만 최대 10건 수집", "collect_gap_backlog"),
         ("보류 이미지 저장명 복구", "recover_names"),
     ],
 )
@@ -112,6 +113,8 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, button, count):
             page.locator("[name=mode]").select_option("period")
             page.locator("[name=start]").fill("2026-11-25")
             page.locator("[name=end]").fill("2026-11-29")
+            if count in {"collect_gap_backlog", "monitor"}:
+                page.get_by_label("대기 글 수집 범위").select_option("collect_gap_backlog")
             page.get_by_role("button", name=button).click()
             return original(expr, **(kwargs | {"timeout": 5000}))
 
@@ -410,6 +413,7 @@ def test_upgrade_requeues_only_pre_inventory_positive_posts_once(tmp_path):
         ({"status": "no_saved_reference"}, 0),
         ({"status": "queue_empty"}, 0),
         ({"status": "queue_deferred"}, 0),
+        ({"status": "no_connected_gap"}, 0),
         ({"status": "saved_bytes_changed"}, 2),
         ({"status": "saved_file_missing"}, 2),
         ({"status": "setup_failed"}, 2),

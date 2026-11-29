@@ -15,6 +15,11 @@ OPEN_GAPS = """FROM search_unresolved_windows g LEFT JOIN search_gap_progress r
     WHERE g.scope=? AND COALESCE(r.connected,0)=0"""
 
 
+def gap_post_range(previous, current):
+    endpoints = [int(post) for post in (*previous, *current)]
+    return min(endpoints), max(endpoints)
+
+
 def recover_gap(db, profile, page, panel, *, now=lambda: datetime.now(UTC)):
     scope = profile.identity()
     remaining = db.execute("SELECT count(*) " + OPEN_GAPS, (scope,)).fetchone()[0]
@@ -40,8 +45,7 @@ def recover_gap(db, profile, page, panel, *, now=lambda: datetime.now(UTC)):
         (scope,),
     ).fetchone()
     older, newer = set(json.loads(previous)), set(json.loads(current))
-    endpoints = [int(post) for post in older | newer]
-    lower, upper = min(endpoints), max(endpoints)
+    lower, upper = gap_post_range(older, newer)
     bounds = profile.bounds(
         datetime.fromisoformat(
             db.execute("SELECT started FROM search_profiles WHERE scope=?", (scope,)).fetchone()[0]

@@ -1,5 +1,6 @@
+import json
 from contextlib import closing
-from datetime import timedelta
+from datetime import datetime, timedelta
 from itertools import pairwise
 
 import pytest
@@ -10,6 +11,7 @@ from test_windows_post_pipeline import fixture_assets
 from image_monitor.configured_search import (
     DEFAULTS,
     SearchProfile,
+    _queued_candidates,
     collect_backlog,
     open_profiles,
     summary_ko,
@@ -150,3 +152,68 @@ def test_deferred_or_new_scope_needs_no_visit(tmp_path):
         out = collect_backlog(db, profile, None, tmp_path, panel, now=clock.now)
         assert out["status"] == "queue_deferred" and out["pending_candidates"] == 1
         assert "재시도 시각" in summary_ko(out)
+
+
+def test_latest_connected_range_limits_order_and_retries(tmp_path):
+    clock = Clock()
+    panel = Panel(clock)
+    profile = SearchProfile.parse(DEFAULTS)
+    other = SearchProfile.parse(DEFAULTS | {"keyword": "other"})
+    low = 10**19 - 3
+    high = low + 11
+    with closing(open_profiles(tmp_path / "db")) as db:
+        seed(db, profile, clock.now(), [7, 9, low - 1, *range(low, high + 2)])
+
+        def gap(owner, first, last, connected):
+            clock.sleep(1)
+            stamp = clock.now().isoformat()
+            with db:
+                db.execute(
+                    """INSERT INTO search_gap_progress
+                    (scope,observed,previous_head,current_head,attempted,page_ids,started,connected)
+                    VALUES (?,?,?,?,?,'[]',1,?)""",
+                    (
+                        owner.identity(),
+                        stamp,
+                        json.dumps([str(first)]),
+                        json.dumps([str(last)]),
+                        stamp,
+                        connected,
+                    ),
+                )
+
+        def run():
+            return collect_backlog(
+                db, profile, None, tmp_path, panel, connected_only=True, now=clock.now
+            )
+
+        gap(other, 1, 99, True)
+        gap(profile, 5, 9, False)
+        assert run()["status"] == "no_connected_gap"
+        gap(profile, 7, 9, True)
+        gap(profile, low, high, True)
+        gap(profile, 1, high + 1, False)
+        gap(other, 7, 9, True)
+
+        for n in range(low, high + 1):
+            clock.sleep(1)
+            with db:
+                db.execute(
+                    "UPDATE search_candidates SET first_seen=?, attempts=? WHERE post=?",
+                    (clock.now().isoformat(), int(n == high), str(n)),
+                )
+        picked = _queued_candidates(
+            db, profile.identity(), clock.now().isoformat(), 10, post_range=(str(low), str(high))
+        )
+        assert list(picked) == [str(n) for n in range(high - 1, high - 11, -1)]
+        retry = clock.now() + timedelta(hours=1)
+        with db:
+            db.executemany(
+                "UPDATE search_candidates SET retry_after_utc=? WHERE post=?",
+                [(retry.isoformat(), str(n)) for n in range(low, high + 1)],
+            )
+        out = run()
+        assert out["status"] == "queue_deferred" and out["initial_pending"] == 12
+        assert out["backlog_scope"] == "latest_connected_gap"
+        assert out["list_pages"] == out["detail_pages"] == 0
+        assert datetime.fromisoformat(out["next_candidate_kst"]) == retry

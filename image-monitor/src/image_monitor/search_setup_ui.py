@@ -40,9 +40,12 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <button value="collect_post">다음 글 이미지 수집</button>
 <button value="collect_batch">대기 글 최대 3건 수집</button>
 <button value="recover_gap">미확인 구간 재확인</button>
-<button value="collect_backlog">저장된 대기 글만 최대 10건 수집</button>
 <button value="monitor">연속 감시 시작</button>
-<button value="recover_names">보류 이미지 저장명 복구</button></form></main>
+<button value="recover_names">보류 이미지 저장명 복구</button>
+<div style="margin-top:16px"><label>대기 글 수집 범위<select id="backlog-scope">
+<option value="collect_backlog">전체 대기 글</option>
+<option value="collect_gap_backlog">최근 연결한 구간</option></select></label>
+<button value="collect_backlog">저장된 대기 글만 최대 10건 수집</button></div></form></main>
 <script>
 const form=document.querySelector('form'), f=form.elements;
 function dates(){for(const [key,id,show] of [['start','from',f.mode.value!=='new'],
@@ -52,6 +55,8 @@ function dates(){for(const [key,id,show] of [['start','from',f.mode.value!=='new
 f.mode.onchange=dates;f.start.onchange=dates;
 form.onsubmit=e=>{e.preventDefault();window.submission=Object.fromEntries(new FormData(form));
  window.submission.cycles=e.submitter?.value || '1';
+ if(window.submission.cycles==='collect_backlog')
+  window.submission.cycles=document.querySelector('#backlog-scope').value;
  window.submission.start ||= '';window.submission.end ||= '';
  for(const b of form.querySelectorAll('button'))b.disabled=true;};
 </script></html>"""
@@ -103,6 +108,7 @@ def choose_profile(driver, executables, settings):
                     "collect_batch",
                     "recover_gap",
                     "collect_backlog",
+                    "collect_gap_backlog",
                     "monitor",
                 }:
                     return SearchProfile.parse(fields), datetime.now(UTC), cycles

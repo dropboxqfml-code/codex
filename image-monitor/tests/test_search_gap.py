@@ -228,7 +228,24 @@ def test_revisit_saved_gap(browser, tmp_path, scenario):
             )
             assert {int(row[0]) for row in queued} == {70, 69, 60, 61, 50}
             assert not docs
-            out = collect_backlog(db, profile, page, tmp_path, panel, now=clock.now)
+            with db:
+                db.execute(
+                    "INSERT INTO search_candidates(scope,post,first_seen,uncertain) "
+                    "VALUES(?,?,?,0)",
+                    (profile.identity(), "99", clock.now().isoformat()),
+                )
+            out = collect_backlog(
+                db, profile, page, tmp_path, panel, connected_only=True, now=clock.now
+            )
+            assert set(docs) == {70, 69, 60, 61, 50}
+            assert out["initial_pending"] == 5 and out["pending_candidates"] == 0
+            assert out["list_pages"] == 0
+            again = collect_backlog(
+                db, profile, None, tmp_path, panel, connected_only=True, now=clock.now
+            )
+            assert again["status"] == "queue_empty"
+            assert "최근 연결한 구간에 대기 글이 없습니다" in summary_ko(again)
+
             assert out["saved_files"] == 1 and 50 in docs
             assert next(tmp_path.rglob("recovered.PNG")).read_bytes() == image
 

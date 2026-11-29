@@ -22,14 +22,18 @@ class StatusPanel:
     def __init__(self, page, *, activity="monitor"):
         self.page = page
         page.set_content(PANEL)
-        if activity in {"collect_backlog", "recover_gap"}:
-            label = "저장된 대기 글 수집" if activity == "collect_backlog" else "미확인 구간 재확인"
+        labels = {
+            "collect_backlog": "저장된 대기 글 수집",
+            "collect_gap_backlog": "최근 연결한 구간의 대기 글 수집",
+            "recover_gap": "미확인 구간 재확인",
+        }
+        if label := labels.get(activity):
             page.evaluate(
                 """label => {
                 document.title = 'Image Monitor · ' + label;
                 document.querySelector('h1').textContent = label;
                 document.querySelector('#stop').textContent =
-                    label === '저장된 대기 글 수집' ? '수집 중지' : '탐색 중지';
+                    label === '미확인 구간 재확인' ? '탐색 중지' : '수집 중지';
                 document.querySelector('#progress + p').textContent =
                     '요청 사이에는 약 1분 기다립니다. 중지하면 처리한 기록을 보존합니다.';
             }""",

@@ -195,6 +195,7 @@ def main() -> int:
                 "gap_seeking",
                 "gap_unconfirmed",
                 "gap_restart",
+                "no_connected_gap",
                 "queue_empty",
                 "queue_deferred",
                 "saved_name_checked",

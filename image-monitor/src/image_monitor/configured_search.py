@@ -543,26 +543,45 @@ def preview(
     )
 
 
-def _queued_candidates(db, key, eligible_at, limit):
+def _pending_query(key, post_range):
+    query = " FROM search_candidates WHERE scope=? AND unavailable=0"
+    if post_range is None:
+        return query, (key,)
+    low, high = post_range
+    # Canonical decimal IDs may exceed SQLite's signed integer range.
+    return query + " AND (length(post),post) BETWEEN (?,?) AND (?,?)", (
+        key,
+        len(low),
+        low,
+        len(high),
+        high,
+    )
+
+
+def _queued_candidates(db, key, eligible_at, limit, *, post_range=None):
+    query, params = _pending_query(key, post_range)
+    order = "first_seen" if post_range is None else "first_seen DESC"
     queue = db.execute(
-        """SELECT post FROM search_candidates WHERE scope=? AND unavailable=0
-           AND retry_after_utc<=? ORDER BY attempts, first_seen, uncertain, rowid LIMIT ?""",
-        (key, eligible_at, limit),
+        "SELECT post"
+        + query
+        + f" AND retry_after_utc<=? ORDER BY attempts, {order}, uncertain, rowid LIMIT ?",
+        (*params, eligible_at, limit),
     )
     return {post_id: "queue" for (post_id,) in queue}
 
 
-def collect_backlog(db, profile, page, root, panel, *, now=lambda: datetime.now(UTC)):
+def collect_backlog(
+    db, profile, page, root, panel, *, connected_only=False, now=lambda: datetime.now(UTC)
+):
     key = profile.identity()
-    pending = _pending_count(db, key)
     result = dict(
         version=PUBLIC_VERSION,
         browser=profile.browser,
         status="queue_empty",
         stage="queue",
         queue_limit=BACKLOG_LIMIT,
-        initial_pending=pending,
-        pending_candidates=pending,
+        initial_pending=0,
+        pending_candidates=0,
         list_pages=0,
         detail_pages=0,
         saved_files=0,
@@ -570,15 +589,31 @@ def collect_backlog(db, profile, page, root, panel, *, now=lambda: datetime.now(
         image_save_counts={},
         post_results=[],
     )
+    post_range = None
+    if connected_only:
+        from image_monitor.search_gap import gap_post_range
+
+        result["backlog_scope"] = "latest_connected_gap"
+        row = db.execute(
+            """SELECT previous_head,current_head FROM search_gap_progress
+               WHERE scope=? AND connected=1 ORDER BY attempted DESC,observed DESC LIMIT 1""",
+            (key,),
+        ).fetchone()
+        if row is None:
+            return result | {"status": "no_connected_gap"}
+        post_range = tuple(str(n) for n in gap_post_range(json.loads(row[0]), json.loads(row[1])))
+    query, params = _pending_query(key, post_range)
+    pending, earliest = db.execute(
+        "SELECT count(*),min(retry_after_utc)" + query, params
+    ).fetchone()
+    result.update(initial_pending=pending, pending_candidates=pending)
     if not pending:
         return result
     (started,) = db.execute("SELECT started FROM search_profiles WHERE scope=?", (key,)).fetchone()
-    candidates = _queued_candidates(db, key, now().astimezone(UTC).isoformat(), BACKLOG_LIMIT)
+    candidates = _queued_candidates(
+        db, key, now().astimezone(UTC).isoformat(), BACKLOG_LIMIT, post_range=post_range
+    )
     if not candidates:
-        (earliest,) = db.execute(
-            "SELECT MIN(retry_after_utc) FROM search_candidates WHERE scope=? AND unavailable=0",
-            (key,),
-        ).fetchone()
         return result | {
             "status": "queue_deferred",
             "next_candidate_kst": datetime.fromisoformat(earliest).astimezone(SEOUL).isoformat(),
@@ -885,7 +920,7 @@ def run_setup(work_root: Path):
             )
             try:
                 page = browser.new_page(accept_downloads=False)
-                if cycles in {"monitor", "collect_backlog", "recover_gap"}:
+                if cycles in {"monitor", "collect_backlog", "collect_gap_backlog", "recover_gap"}:
                     from image_monitor.search_monitor import monitor, status_window
 
                     with status_window(
@@ -895,8 +930,15 @@ def run_setup(work_root: Path):
                             from image_monitor.search_gap import recover_gap
 
                             return recover_gap(db, profile, page, panel)
-                        if cycles == "collect_backlog":
-                            return collect_backlog(db, profile, page, work_root, panel)
+                        if cycles in {"collect_backlog", "collect_gap_backlog"}:
+                            return collect_backlog(
+                                db,
+                                profile,
+                                page,
+                                work_root,
+                                panel,
+                                connected_only=cycles == "collect_gap_backlog",
+                            )
                         return monitor(db, profile, page, work_root, accepted_at, panel)
                 if cycles in {"collect_post", "collect_batch"}:
                     return preview(
@@ -925,6 +967,7 @@ def run_setup(work_root: Path):
 def summary_ko(result):
     messages = {
         "page_checked": "첫 페이지 시험을 마쳤습니다.",
+        "no_connected_gap": "이 검색에서 양쪽 기준 글을 확인한 구간이 아직 없습니다.",
         "queue_empty": "이 검색에 본문 확인을 기다리는 글이 없습니다.",
         "queue_deferred": "남은 대기 글은 모두 재시도 대기 중입니다.",
         "collection_retry": "응답 읽기나 파일 쓰기를 마치지 못해 글을 재시도 목록에 남겼습니다.",
@@ -1041,6 +1084,11 @@ def summary_ko(result):
             parts = ["저장된 대기 글 수집을 마쳤습니다."]
         elif result["status"] == "cancelled":
             parts = ["사용자 요청으로 대기 글 수집을 중지했습니다."]
+        if result.get("backlog_scope") == "latest_connected_gap":
+            if result["status"] == "queue_empty":
+                parts = ["최근 연결한 구간에 대기 글이 없습니다."]
+            else:
+                parts.append("수집 범위는 최근 연결한 구간입니다.")
         parts.append(
             f"시작 시 대기 {result['initial_pending']}건 중 "
             f"이번에 {len(result['post_results'])}건을 시도했습니다."

@@ -9,6 +9,7 @@ from image_monitor.list_inspection import _adjacent_latest_link
 from image_monitor.list_links import build_list_url, validate_list_url
 
 PAGE_BUDGET = 3
+RESUMED_PAGE_BUDGET = 6
 OPEN_GAPS = """FROM search_unresolved_windows g LEFT JOIN search_gap_progress r
     USING(scope,observed,previous_head,current_head)
     WHERE g.scope=? AND COALESCE(r.connected,0)=0"""
@@ -30,8 +31,9 @@ def recover_gap(db, profile, page, panel, *, now=lambda: datetime.now(UTC)):
     )
     if not remaining:
         return result | {"status": "no_open_gap"}
-    observed, previous, current, saved_url, saved_ids, started = db.execute(
-        "SELECT g.observed,g.previous_head,g.current_head,r.page_url,r.page_ids,r.started "
+    observed, previous, current, saved_url, saved_ids, started, seek_url = db.execute(
+        "SELECT g.observed,g.previous_head,g.current_head,r.page_url,r.page_ids,"
+        "r.started,r.seek_url "
         + OPEN_GAPS
         + """ ORDER BY (r.page_url IS NOT NULL) DESC, COALESCE(r.attempted,''),
                                   g.observed DESC LIMIT 1""",
@@ -46,12 +48,12 @@ def recover_gap(db, profile, page, panel, *, now=lambda: datetime.now(UTC)):
         )
     )
 
-    def remember(url, ids, found, connected=False):
+    def remember(url, ids, found, connected=False, seek=None):
         with db:
             db.execute(
                 """INSERT OR REPLACE INTO search_gap_progress
                 (scope,observed,previous_head,current_head,attempted,page_url,page_ids,
-                 started,connected) VALUES(?,?,?,?,?,?,?,?,?)""",
+                 started,connected,seek_url) VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (
                     scope,
                     observed,
@@ -62,22 +64,38 @@ def recover_gap(db, profile, page, panel, *, now=lambda: datetime.now(UTC)):
                     json.dumps(sorted(ids)),
                     int(found),
                     int(connected),
+                    seek,
                 ),
             )
 
-    url = saved_url or profile.url()
-    try:
-        saved_page = validate_list_url(url, search_type=profile.search)["page"]
-        expected = build_list_url(
-            profile.kind, profile.gallery, profile.keyword, saved_page, search_type=profile.search
+    def scoped_page(url):
+        try:
+            number = validate_list_url(url, search_type=profile.search)["page"]
+            expected = build_list_url(
+                profile.kind, profile.gallery, profile.keyword, number, search_type=profile.search
+            )
+        except ValueError:
+            return None
+        return number if url == expected else None
+
+    checkpoint = set(json.loads(saved_ids)) if saved_url else set()
+    url = seek_url or saved_url or profile.url()
+    number = scoped_page(url)
+    anchor_page = scoped_page(saved_url) if saved_url else None
+    if (
+        number is None
+        or (saved_url and anchor_page is None)
+        or (
+            seek_url and (not anchor_page or not started or not checkpoint or number <= anchor_page)
         )
-    except ValueError:
-        expected = None
-    if url != expected:
+    ):
         remember(None, [], False)
         return result | {"status": "gap_restart"}
-    checkpoint = set(json.loads(saved_ids)) if saved_url else set()
-    for _ in range(PAGE_BUDGET):
+    if saved_url:
+        result["resume_page"] = number
+    budget = RESUMED_PAGE_BUDGET if started and checkpoint else PAGE_BUDGET
+    result["page_budget"] = budget
+    for _ in range(budget):
         target = validate_list_url(url, search_type=profile.search)
         number = target["page"]
         panel.update(f"검색 목록 {number}쪽 확인 중 · 이번 신규 후보 {result['new_candidates']}건")
@@ -95,9 +113,22 @@ def recover_gap(db, profile, page, panel, *, now=lambda: datetime.now(UTC)):
         rows = listing["rows"]
         ids = {r["post_id"] for r in rows}
         touches_new = not ids.isdisjoint(newer)
+        link = _adjacent_latest_link(target, listing)
         if checkpoint and started and ids.isdisjoint(checkpoint) and not touches_new:
+            # Numbers only indicate a direction. Keep the original anchor until an
+            # observed post actually overlaps, even across stops and rate limits.
+            if ids and min(map(int, ids)) > max(map(int, checkpoint)) and "url" in link:
+                url = link["url"]
+                remember(saved_url, checkpoint, True, seek=url)
+                result["resume_evidence"] = "seeking_checkpoint"
+                result["seek_pages"] = result.get("seek_pages", 0) + 1
+                continue
             remember(None, [], False)
-            return result | {"status": "gap_restart"}
+            return result | {"status": "gap_restart", "resume_evidence": "disconnected"}
+        if checkpoint and started:
+            result["resume_evidence"] = (
+                "checkpoint_overlap" if not ids.isdisjoint(checkpoint) else "newer_head"
+            )
         checkpoint = set()
         started = bool(started or touches_new)
         result["gap_start_found"] = started
@@ -115,10 +146,9 @@ def recover_gap(db, profile, page, panel, *, now=lambda: datetime.now(UTC)):
             if not ids.isdisjoint(older):
                 remember(None, [], True, connected=True)
                 return result | {"status": "gap_connected", "remaining_gaps": remaining - 1}
-        link = _adjacent_latest_link(target, listing)
         if "url" not in link or (not started and not ids.isdisjoint(older)):
             remember(None, [], False)
             return result | {"status": "gap_unconfirmed"}
         remember(url, ids, started)
         url = link["url"]
-    return result | {"status": "gap_continues"}
+    return result | {"status": "gap_seeking" if checkpoint else "gap_continues"}

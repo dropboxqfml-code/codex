@@ -151,6 +151,7 @@ def open_profiles(path):
             scope TEXT NOT NULL, observed TEXT NOT NULL, previous_head TEXT NOT NULL,
             current_head TEXT NOT NULL, attempted TEXT NOT NULL, page_url TEXT,
             page_ids TEXT NOT NULL, started INTEGER NOT NULL, connected INTEGER NOT NULL,
+            seek_url TEXT,
             PRIMARY KEY(scope,observed,previous_head,current_head)
         );
         CREATE TABLE IF NOT EXISTS name_recovery_visits (
@@ -168,6 +169,9 @@ def open_profiles(path):
     with db:
         # Serialize the schema check with another settings window opening the same database.
         db.execute("BEGIN IMMEDIATE")
+        gap_columns = {c[1] for c in db.execute("PRAGMA table_info(search_gap_progress)")}
+        if "seek_url" not in gap_columns:
+            db.execute("ALTER TABLE search_gap_progress ADD COLUMN seek_url TEXT")
         columns = {c[1] for c in db.execute("PRAGMA table_info(search_candidates)")}
         if "picture_marker" not in columns:
             db.execute(
@@ -961,12 +965,17 @@ def summary_ko(result):
         gap_messages = {
             "no_open_gap": "이 검색에는 재확인할 구간이 없습니다.",
             "gap_continues": "이번 탐색 위치를 저장했습니다.",
+            "gap_seeking": "저장된 글이 뒤로 밀려 다음에 확인할 쪽을 기록했습니다.",
             "gap_restart": "이전 탐색 위치가 달라 다음에는 첫 쪽부터 다시 확인합니다.",
             "gap_unconfirmed": "구간의 양쪽을 연결하지 못했습니다.",
             "gap_connected": "검색 목록에서 구간 양쪽의 글을 다시 확인했습니다.",
             "cancelled": "구간 재확인을 중지했습니다.",
         }
         reason = gap_messages.get(result["status"]) or messages[result["status"]]
+        if result.get("resume_page") and result.get("last_gap_page"):
+            reason += (
+                f" {result['resume_page']}쪽부터 {result['last_gap_page']}쪽까지 확인했습니다."
+            )
         return (
             f"{reason} 목록 {result['list_pages']}쪽, 신규 후보 {result['new_candidates']}건, "
             f"남은 미확인 구간 {result['remaining_gaps']}건."

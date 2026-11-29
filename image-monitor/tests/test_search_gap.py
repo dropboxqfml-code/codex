@@ -18,7 +18,20 @@ from image_monitor.search_gap import recover_gap
 
 
 @pytest.mark.parametrize(
-    "scenario", ["connect", "shift", "foreign", "limited", "stop", "older_only"]
+    "scenario",
+    [
+        "connect",
+        "shift",
+        "foreign",
+        "limited",
+        "stop",
+        "older_only",
+        "moved",
+        "seek_limited",
+        "seek_stop",
+        "long_seek",
+        "bad_seek",
+    ],
 )
 def test_revisit_saved_gap(browser, tmp_path, scenario):
     clock = Clock()
@@ -45,6 +58,7 @@ def test_revisit_saved_gap(browser, tmp_path, scenario):
     hits = []
     docs = []
     failed = False
+    moved = False
     image = fixture_assets("gap")["/render-first.png"][1]
     prefix = "https://gall.dcinside.com/board/view/?id=comic_new6&no="
     picture = "https://images.example/observed.png"
@@ -75,7 +89,9 @@ def test_revisit_saved_gap(browser, tmp_path, scenario):
         n = int(parse_qs(urlsplit(url).query)["page"][0])
         assert url == profile.url().replace("page=1", f"page={n}")
         hits.append(n)
-        if n == 3 and scenario == "limited" and not failed:
+        if not failed and (
+            (n == 3 and scenario == "limited") or (moved and n == 4 and scenario == "seek_limited")
+        ):
             failed = True
             route.fulfill(status=429, headers={"Retry-After": "600"}, body="wait")
             return
@@ -140,8 +156,60 @@ def test_revisit_saved_gap(browser, tmp_path, scenario):
                 assert run()["status"] == "gap_restart" and hits[-1] == 3
                 assert run()["status"] == "gap_connected" and hits[-3:] == [1, 2, 3]
                 return
-            result = run()
-            assert result["status"] == "gap_connected" and hits == [1, 2, 3, 3, 4]
+            if scenario in {"moved", "seek_limited", "seek_stop", "long_seek", "bad_seek"}:
+                moved = True
+                page_with_anchor = 9 if scenario in {"long_seek", "bad_seek"} else 6
+                pages.update({n: [100 + page_with_anchor - n] for n in range(3, page_with_anchor)})
+                pages[page_with_anchor] = [61, 60]
+                pages[page_with_anchor + 1] = [50, 40, 30]
+                if scenario == "seek_stop":
+
+                    def stop_after_seek(seconds):
+                        if hits[-2:] == [3, 3]:
+                            panel.stop = True
+                        else:
+                            clock.sleep(seconds)
+
+                    panel.wait = stop_after_seek
+                result = run()
+                if scenario != "moved":
+                    expected = {"seek_limited": "server_wait", "seek_stop": "cancelled"}.get(
+                        scenario, "gap_seeking"
+                    )
+                    assert result["status"] == expected and result["new_candidates"] == 0
+                    assert result["remaining_gaps"] == 1
+                    with closing(open_profiles(path)) as db:
+                        anchor, ids, seek = db.execute(
+                            "SELECT page_url,page_ids,seek_url FROM search_gap_progress"
+                        ).fetchone()
+                        assert "page=3" in anchor and ids == '["60", "61", "69"]'
+                        next_page = 9 if scenario in {"long_seek", "bad_seek"} else 4
+                        assert seek == profile.url().replace("page=1", f"page={next_page}")
+                        if scenario == "bad_seek":
+                            with db:
+                                db.execute(
+                                    "UPDATE search_gap_progress SET seek_url=?", (other.url(),)
+                                )
+                            before = hits.copy()
+                            assert run()["status"] == "gap_restart" and hits == before
+                            return
+                    if scenario == "seek_limited":
+                        assert run()["status"] == "waiting"
+                        clock.sleep(600)
+                    if scenario == "long_seek":
+                        assert hits[-6:] == [3, 4, 5, 6, 7, 8]
+                    panel = Panel(clock)
+                    result = run()
+                    assert result["resume_page"] == next_page
+                else:
+                    assert hits[-5:] == [3, 4, 5, 6, 7] and result["seek_pages"] == 3
+                assert (
+                    result["page_budget"] == 6 and result["resume_evidence"] == "checkpoint_overlap"
+                )
+                assert result["status"] == "gap_connected"
+            else:
+                result = run()
+                assert result["status"] == "gap_connected" and hits == [1, 2, 3, 3, 4]
             assert result["new_candidates"] == 1
         assert run()["status"] == "no_open_gap"
         with closing(open_profiles(path)) as db:
@@ -163,3 +231,23 @@ def test_revisit_saved_gap(browser, tmp_path, scenario):
             out = collect_backlog(db, profile, page, tmp_path, panel, now=clock.now)
             assert out["saved_files"] == 1 and 50 in docs
             assert next(tmp_path.rglob("recovered.PNG")).read_bytes() == image
+
+
+def test_open_alpha59_gap_checkpoint(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("""CREATE TABLE search_gap_progress (
+            scope TEXT, observed TEXT, previous_head TEXT, current_head TEXT, attempted TEXT,
+            page_url TEXT, page_ids TEXT, started INTEGER, connected INTEGER,
+            PRIMARY KEY(scope,observed,previous_head,current_head))""")
+        db.execute(
+            "INSERT INTO search_gap_progress VALUES (?,?,?,?,?,?,?,?,?)",
+            ("scope", "date", "[]", "[]", "last", "page3", '["61"]', 1, 0),
+        )
+    for _ in range(2):
+        with closing(open_profiles(path)) as db:
+            assert db.execute(
+                "SELECT page_url,page_ids,started,seek_url FROM search_gap_progress"
+            ).fetchone() == ("page3", '["61"]', 1, None)

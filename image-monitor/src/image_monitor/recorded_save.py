@@ -1,6 +1,7 @@
 """Save displayed body images under observed native dialog or response filenames."""
 
 import base64
+import hashlib
 import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -150,6 +151,35 @@ def publish_response(root, folder, name, data, width, height, result):
 
 def image_folder(profile, post_id, order):
     return Path(f"{profile.kind}-{profile.gallery}") / f"post-{post_id}" / f"image-{order}"
+
+
+def compare_saved_file(folder, data, suggested):
+    """Compare the native field with the on-disk name only for byte-identical images."""
+    try:
+        entries = (
+            entry
+            for entry in _plain_path(folder).iterdir()
+            if entry.suffix.lower() in SUFFIX_FORMAT
+        )
+        path = next(entries, None)
+        if path is None:
+            return {"status": "saved_file_missing"}
+        if next(entries, None) is not None:
+            return {"status": "saved_file_ambiguous"}
+        verified = verify_image(_plain_path(path), writer_finished=True, max_bytes=MAX_BYTES)
+    except FileNotFoundError:
+        return {"status": "saved_file_missing"}
+    except (ArtifactError, OSError, VerificationError):
+        return {"status": "saved_file_unverified"}
+    if verified.sha256 != hashlib.sha256(data).hexdigest():
+        return {"status": "saved_bytes_changed"}
+    if path.name == suggested:
+        comparison = "full_match"
+    elif path.stem == suggested:
+        comparison = "stem_match"
+    else:
+        comparison = "different"
+    return {"status": "saved_name_checked", "saved_name_comparison": comparison}
 
 
 def collect_images(profile, post_id, images, read, root, result):

@@ -34,6 +34,7 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <label id="until">종료일 (포함)<input type="date" name="end"></label></div>
 <p id="error" role="alert"></p><button value="1">첫 페이지 시험</button>
 <button value="2">두 주기 시험</button>
+<button value="check_saved_name">최근 저장 파일명 대조</button>
 <button value="compare_name">우클릭 저장명 비교</button>
 <button value="save_recorded">확인한 이름으로 한 장 저장</button>
 <button value="collect_post">다음 글 이미지 수집</button>
@@ -95,6 +96,7 @@ def choose_profile(driver, executables, settings):
                 if cycles in {
                     "recover_names",
                     "compare_name",
+                    "check_saved_name",
                     "save_recorded",
                     "collect_post",
                     "collect_batch",

@@ -187,3 +187,29 @@ def test_recover_two_held_images_using_real_chrome_dialogs(tmp_path, monkeypatch
         exercise_recovery(
             tmp_path, monkeypatch, session(), ["render-first.png", "render-animation.gif"]
         )
+
+
+def test_compare_collected_filename_with_real_chrome_dialog(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    from playwright.sync_api import sync_playwright
+    from test_saved_name import exercise_saved_name
+    from test_windows_post_pipeline import foreground_ci_window
+
+    from image_monitor.name_trial import reference_browser
+
+    with sync_playwright() as driver:
+
+        @contextmanager
+        def session():
+            with reference_browser(driver, tmp_path, "chrome") as (page, bind):
+
+                def foreground():
+                    ui = bind()
+                    foreground_ci_window(page, ui)
+                    return ui
+
+                resume_name_prompt(page, monkeypatch)
+                yield page, foreground
+
+        assert exercise_saved_name(tmp_path, monkeypatch, session()) in {"full_match", "stem_match"}

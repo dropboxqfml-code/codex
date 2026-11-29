@@ -3,7 +3,7 @@
 import json
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
@@ -208,7 +208,14 @@ def measure_name(page, ui, target, responses, result, now, expected_order=None):
 
 
 def run_name_trial(
-    db, profile, driver, work_root, *, now=lambda: datetime.now(UTC), sleep=time.sleep
+    db,
+    profile,
+    driver,
+    work_root,
+    *,
+    saved_file=False,
+    now=lambda: datetime.now(UTC),
+    sleep=time.sleep,
 ):
     result = dict(
         version=PUBLIC_VERSION,
@@ -220,22 +227,41 @@ def run_name_trial(
         list_pages=0,
     )
     scope = profile.identity()
-    target = db.execute(
-        """SELECT i.post,i.post_url,i.stable_key,i.display_url,i.width,i.height,p.published
-           FROM search_body_images i JOIN inspected_posts p USING(scope,post)
-           LEFT JOIN image_collection_results c USING(scope,post,stable_key,browser)
-           WHERE i.scope=? AND i.browser=? AND p.decision='in_range'
-             AND COALESCE(c.outcome,'') <> 'excluded_link_preview' AND NOT EXISTS (
-             SELECT 1 FROM image_name_checks n WHERE n.scope=i.scope AND n.post=i.post
-             AND n.stable_key=i.stable_key AND n.browser=i.browser)
-           ORDER BY CASE WHEN c.outcome IN ('name_unresolved','name_format_mismatch') THEN 0
-                         WHEN c.outcome IS NULL THEN 1 ELSE 2 END,
-                    i.observed DESC,i.body_order,i.post LIMIT 1""",
-        (scope, profile.browser),
-    ).fetchone()
-    if target is None:
-        return result | {"status": "no_recorded_image"}
-    post_id, url, key, *_ = target
+    if saved_file:
+        from image_monitor.recorded_save import (
+            compare_saved_file,
+            displayed_responses,
+            image_folder,
+        )
+
+        row = db.execute(
+            """SELECT i.post,i.post_url,i.stable_key,i.display_url,i.width,i.height,
+                      p.published,i.body_order
+               FROM search_body_images i JOIN inspected_posts p USING(scope,post)
+               JOIN image_collection_results c USING(scope,post,stable_key,browser)
+               WHERE i.scope=? AND i.browser=? AND p.decision='in_range'
+                 AND c.outcome IN ('body_saved','already_saved')
+               ORDER BY i.observed DESC,i.post,i.body_order LIMIT 1""",
+            (scope, profile.browser),
+        ).fetchone()
+    else:
+        row = db.execute(
+            """SELECT i.post,i.post_url,i.stable_key,i.display_url,i.width,i.height,p.published,NULL
+               FROM search_body_images i JOIN inspected_posts p USING(scope,post)
+               LEFT JOIN image_collection_results c USING(scope,post,stable_key,browser)
+               WHERE i.scope=? AND i.browser=? AND p.decision='in_range'
+                 AND COALESCE(c.outcome,'') <> 'excluded_link_preview' AND NOT EXISTS (
+                 SELECT 1 FROM image_name_checks n WHERE n.scope=i.scope AND n.post=i.post
+                 AND n.stable_key=i.stable_key AND n.browser=i.browser)
+               ORDER BY CASE WHEN c.outcome IN ('name_unresolved','name_format_mismatch') THEN 0
+                             WHEN c.outcome IS NULL THEN 1 ELSE 2 END,
+                        i.observed DESC,i.body_order,i.post LIMIT 1""",
+            (scope, profile.browser),
+        ).fetchone()
+    if row is None:
+        return result | {"status": "no_saved_reference" if saved_file else "no_recorded_image"}
+    *target, order = row
+    post_id, url, key, source, _, _, _ = target
     identity = validate_post_url(url)
     if (
         identity["gallery_type"],
@@ -244,24 +270,40 @@ def run_name_trial(
         identity["canonical_url"],
     ) != (profile.kind, profile.gallery, post_id, url):
         return result | {"status": "reference_changed"}
+    if saved_file and (type(order) is not int or order < 1):
+        return result | {"status": "reference_changed"}
     try:
         result["stage"] = "browser_launch"
         with reference_browser(driver, work_root, profile.browser) as (page, bind):
             result["stage"] = "post"
-            with observe_image_responses(page) as responses:
+            collector = displayed_responses(page, source) if saved_file else nullcontext()
+            with collector as read, observe_image_responses(page) as responses:
                 if not visit(db, result, page, url, now=now, sleep=sleep, wait_for_slot=True):
                     return result
                 result["detail_pages"] = 1
                 try:
                     result["stage"] = "window_binding"
                     ui = bind()
-                    measurement = measure_name(page, ui, target, responses, result, now)
+                    measurement = measure_name(
+                        page, ui, target, responses, result, now, expected_order=order
+                    )
                     if measurement is None:
                         return result | {"status": "reference_changed"}
                     suggested, candidates = measurement
+                    if saved_file:
+                        result["stage"] = "image_response"
+                        payload = read(source)
+                        if payload is None:
+                            result["status"] = "body_response_unavailable"
+                            return result
+                        result["stage"] = "saved_file_comparison"
+                        folder = work_root / "saved-images" / image_folder(profile, post_id, order)
+                        result.update(compare_saved_file(folder, payload[0], suggested))
                 finally:
                     set_due(db, result, now() + INTERVAL)
             result["stage"] = "browser_close"
+        if saved_file:
+            return result | {"stage": "complete"}
         result["stage"] = "record_comparison"
         extension = ui.browser_suggested_extension
         outcome, matches = compare_names(suggested, candidates)

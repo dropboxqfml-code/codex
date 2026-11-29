@@ -858,10 +858,12 @@ def run_setup(work_root: Path):
                 from image_monitor.name_recovery import recover_names
 
                 return recover_names(db, profile, driver, work_root)
-            if cycles == "compare_name":
+            if cycles in {"compare_name", "check_saved_name"}:
                 from image_monitor.name_trial import run_name_trial
 
-                return run_name_trial(db, profile, driver, work_root)
+                return run_name_trial(
+                    db, profile, driver, work_root, saved_file=cycles == "check_saved_name"
+                )
             browser = driver.chromium.launch(
                 executable_path=str(executables[profile.browser]), headless=True, timeout=30_000
             )
@@ -929,6 +931,12 @@ def summary_ko(result):
         "no_deferred_names": "이 검색 조건과 브라우저에 복구할 이름 보류 이미지가 없습니다.",
         "recovery_checked": "한 글의 이름 보류 이미지 확인을 마쳤습니다.",
         "recovery_failed": "저장명 복구 도중 중단했습니다.",
+        "no_saved_reference": "이 검색과 브라우저에 수집 완료로 기록된 본문 이미지가 없습니다.",
+        "saved_file_missing": "이미지 폴더에서 비교할 저장 파일을 찾지 못했습니다.",
+        "saved_file_ambiguous": "대상 폴더에 이미지 파일이 여러 개 있어 이름 비교를 보류했습니다.",
+        "saved_file_unverified": "저장 파일을 읽거나 검증할 수 없어 이름 비교를 보류했습니다.",
+        "saved_bytes_changed": "저장 파일과 현재 본문 이미지의 내용이 달라 비교를 보류했습니다.",
+        "saved_name_checked": "현재 본문 이미지와 저장 파일의 내용이 일치합니다.",
         "name_compared": "우클릭 저장 창의 이름을 읽고 취소했습니다.",
         "name_trial_failed": "우클릭 저장명 확인을 완료하지 못했습니다.",
         "setup_failed": "설정 또는 브라우저 실행 단계에서 중단했습니다.",
@@ -1036,6 +1044,13 @@ def summary_ko(result):
         parts.append("전용 창에서 포커스를 확인하고 같은 글의 비교를 재개했습니다.")
     elif result.get("focus_resume") == "timed_out":
         parts.append("2분 동안 비교 재개 버튼과 전용 창의 포커스를 확인하지 못했습니다.")
+    if "saved_name_comparison" in result:
+        labels = {
+            "full_match": "우클릭 저장 창과 실제 파일의 이름이 확장자와 대소문자까지 일치합니다.",
+            "stem_match": "확장자를 뺀 파일명이 일치합니다. 전체 파일명은 미확인입니다.",
+            "different": "우클릭 저장 창의 이름과 실제 파일명이 다릅니다.",
+        }
+        parts.append(labels[result["saved_name_comparison"]])
     if "comparison" in result:
         labels = {
             "full_match": "확장자를 포함한 이름이 일치합니다.",

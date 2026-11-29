@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.58 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.58.zip?raw=1)
+[0.5.0-alpha.59 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.59.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 기존 검색 조건에서 ‘최근 저장 파일명 대조’를 누르면 저장된 본문 이미지 한 장의 실제 파일명을 우클릭 저장 창과 비교합니다.
+ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 기존 검색 조건에서 ‘미확인 구간 재확인’을 누르면 이전 감시에서 이어지지 않았던 목록을 최대 세 쪽 확인하고 발견한 글을 대기열에 등록합니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

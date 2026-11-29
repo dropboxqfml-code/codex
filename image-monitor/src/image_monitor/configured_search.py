@@ -147,6 +147,12 @@ def open_profiles(path):
             scope TEXT NOT NULL, observed TEXT NOT NULL, previous_head TEXT NOT NULL,
             current_head TEXT NOT NULL, reason TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS search_gap_progress (
+            scope TEXT NOT NULL, observed TEXT NOT NULL, previous_head TEXT NOT NULL,
+            current_head TEXT NOT NULL, attempted TEXT NOT NULL, page_url TEXT,
+            page_ids TEXT NOT NULL, started INTEGER NOT NULL, connected INTEGER NOT NULL,
+            PRIMARY KEY(scope,observed,previous_head,current_head)
+        );
         CREATE TABLE IF NOT EXISTS name_recovery_visits (
             scope TEXT NOT NULL, browser TEXT NOT NULL, post TEXT NOT NULL,
             attempted TEXT NOT NULL, PRIMARY KEY(scope,browser,post)
@@ -356,7 +362,11 @@ def _check_head(db, profile, page, listing, present, bounds, result, now, sleep,
     ).fetchone()
     old = set(json.loads(row[0])) if row else set()
     unresolved = row[1] if row else 0
+    connected = db.execute(
+        "SELECT count(*) FROM search_gap_progress WHERE scope=? AND connected=1", (key,)
+    ).fetchone()[0]
     result["unresolved_windows"] = unresolved
+    result["remaining_gaps"] = unresolved - connected
     status = "overlap" if old else "baseline"
     upgrade = (
         not old
@@ -413,7 +423,9 @@ def _check_head(db, profile, page, listing, present, bounds, result, now, sleep,
             "INSERT OR REPLACE INTO search_list_heads(scope,posts,unresolved) VALUES (?,?,?)",
             (key, current_head, unresolved),
         )
-    result.update(head_check=status, unresolved_windows=unresolved)
+    result.update(
+        head_check=status, unresolved_windows=unresolved, remaining_gaps=unresolved - connected
+    )
     return True
 
 
@@ -869,12 +881,16 @@ def run_setup(work_root: Path):
             )
             try:
                 page = browser.new_page(accept_downloads=False)
-                if cycles in {"monitor", "collect_backlog"}:
+                if cycles in {"monitor", "collect_backlog", "recover_gap"}:
                     from image_monitor.search_monitor import monitor, status_window
 
                     with status_window(
-                        driver, executables[profile.browser], backlog=cycles == "collect_backlog"
+                        driver, executables[profile.browser], activity=cycles
                     ) as panel:
+                        if cycles == "recover_gap":
+                            from image_monitor.search_gap import recover_gap
+
+                            return recover_gap(db, profile, page, panel)
                         if cycles == "collect_backlog":
                             return collect_backlog(db, profile, page, work_root, panel)
                         return monitor(db, profile, page, work_root, accepted_at, panel)
@@ -941,6 +957,20 @@ def summary_ko(result):
         "name_trial_failed": "우클릭 저장명 확인을 완료하지 못했습니다.",
         "setup_failed": "설정 또는 브라우저 실행 단계에서 중단했습니다.",
     }
+    if result.get("stage") == "gap_list":
+        gap_messages = {
+            "no_open_gap": "이 검색에는 재확인할 구간이 없습니다.",
+            "gap_continues": "이번 탐색 위치를 저장했습니다.",
+            "gap_restart": "이전 탐색 위치가 달라 다음에는 첫 쪽부터 다시 확인합니다.",
+            "gap_unconfirmed": "구간의 양쪽을 연결하지 못했습니다.",
+            "gap_connected": "검색 목록에서 구간 양쪽의 글을 다시 확인했습니다.",
+            "cancelled": "구간 재확인을 중지했습니다.",
+        }
+        reason = gap_messages.get(result["status"]) or messages[result["status"]]
+        return (
+            f"{reason} 목록 {result['list_pages']}쪽, 신규 후보 {result['new_candidates']}건, "
+            f"남은 미확인 구간 {result['remaining_gaps']}건."
+        )
     if "remaining_name_holds" in result:
         counts = result["recovery_counts"]
         return (
@@ -984,7 +1014,9 @@ def summary_ko(result):
                 f"그 쪽에서 새로 등록한 글 {result['third_new_candidates']}건."
             )
         if result.get("unresolved_windows"):
-            text += f" 이 검색의 누적 미확인 구간 {result['unresolved_windows']}회."
+            text += f" 기록된 구간 누적 {result['unresolved_windows']}회."
+            if "remaining_gaps" in result:
+                text += f" 현재 미확인 구간 {result['remaining_gaps']}건."
         if "pending_candidates" in result:
             text += f" 남은 후보 {result['pending_candidates']}건."
         if result.get("next_request_kst") and result["status"] in {"waiting", "server_wait"}:

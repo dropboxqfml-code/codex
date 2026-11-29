@@ -89,6 +89,7 @@ class Clock:
         ("다음 글 이미지 수집", "collect_post"),
         ("대기 글 최대 3건 수집", "collect_batch"),
         ("연속 감시 시작", "monitor"),
+        ("미확인 구간 재확인", "recover_gap"),
         ("최근 저장 파일명 대조", "check_saved_name"),
         ("저장된 대기 글만 최대 10건 수집", "collect_backlog"),
         ("보류 이미지 저장명 복구", "recover_names"),

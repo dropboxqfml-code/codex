@@ -19,15 +19,22 @@ button{font:inherit;padding:8px 18px;color:white;background:#204c8d;border:0;bor
 
 
 class StatusPanel:
-    def __init__(self, page, *, backlog=False):
+    def __init__(self, page, *, activity="monitor"):
         self.page = page
         page.set_content(PANEL)
-        if backlog:
-            page.evaluate("""() => {
-                document.title = 'Image Monitor · 대기 글 수집';
-                document.querySelector('h1').textContent = '저장된 대기 글 수집';
-                document.querySelector('#stop').textContent = '수집 중지';
-            }""")
+        if activity in {"collect_backlog", "recover_gap"}:
+            label = "저장된 대기 글 수집" if activity == "collect_backlog" else "미확인 구간 재확인"
+            page.evaluate(
+                """label => {
+                document.title = 'Image Monitor · ' + label;
+                document.querySelector('h1').textContent = label;
+                document.querySelector('#stop').textContent =
+                    label === '저장된 대기 글 수집' ? '수집 중지' : '탐색 중지';
+                document.querySelector('#progress + p').textContent =
+                    '요청 사이에는 약 1분 기다립니다. 중지하면 처리한 기록을 보존합니다.';
+            }""",
+                label,
+            )
 
     def stopped(self):
         from playwright.sync_api import Error
@@ -68,10 +75,12 @@ class StatusPanel:
 
 
 @contextmanager
-def status_window(driver, executable, *, backlog=False):
+def status_window(driver, executable, *, activity="monitor"):
     browser = driver.chromium.launch(executable_path=str(executable), headless=False)
     try:
-        yield StatusPanel(browser.new_page(viewport={"width": 680, "height": 360}), backlog=backlog)
+        yield StatusPanel(
+            browser.new_page(viewport={"width": 680, "height": 360}), activity=activity
+        )
     finally:
         if browser.is_connected():
             browser.close()
@@ -159,7 +168,12 @@ def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime
         for status, count in turn.get("image_save_counts", {}).items():
             counts = report["image_save_counts"]
             counts[status] = counts.get(status, 0) + count
-        for field in ("next_request_kst", "pending_candidates", "unresolved_windows"):
+        for field in (
+            "next_request_kst",
+            "pending_candidates",
+            "unresolved_windows",
+            "remaining_gaps",
+        ):
             if field in turn:
                 report[field] = turn[field]
         if turn["status"] != "page_checked":

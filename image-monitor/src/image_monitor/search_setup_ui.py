@@ -39,6 +39,7 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <button value="save_recorded">확인한 이름으로 한 장 저장</button>
 <button value="collect_post">다음 글 이미지 수집</button>
 <button value="collect_batch">대기 글 최대 3건 수집</button>
+<button value="recover_gap">미확인 구간 재확인</button>
 <button value="collect_backlog">저장된 대기 글만 최대 10건 수집</button>
 <button value="monitor">연속 감시 시작</button>
 <button value="recover_names">보류 이미지 저장명 복구</button></form></main>
@@ -100,6 +101,7 @@ def choose_profile(driver, executables, settings):
                     "save_recorded",
                     "collect_post",
                     "collect_batch",
+                    "recover_gap",
                     "collect_backlog",
                     "monitor",
                 }:

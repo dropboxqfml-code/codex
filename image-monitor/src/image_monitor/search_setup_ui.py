@@ -44,7 +44,8 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <button value="recover_names">보류 이미지 저장명 복구</button>
 <div style="margin-top:16px"><label>대기 글 수집 범위<select id="backlog-scope">
 <option value="collect_backlog">전체 대기 글</option>
-<option value="collect_gap_backlog">최근 연결한 구간</option></select></label>
+<option value="collect_gap_backlog">최근 연결한 구간</option>
+<option value="collect_gap_retries">최근 연결한 구간의 재시도 글</option></select></label>
 <button value="collect_backlog">저장된 대기 글만 최대 10건 수집</button></div></form></main>
 <script>
 const form=document.querySelector('form'), f=form.elements;
@@ -109,6 +110,7 @@ def choose_profile(driver, executables, settings):
                     "recover_gap",
                     "collect_backlog",
                     "collect_gap_backlog",
+                    "collect_gap_retries",
                     "monitor",
                 }:
                     return SearchProfile.parse(fields), datetime.now(UTC), cycles

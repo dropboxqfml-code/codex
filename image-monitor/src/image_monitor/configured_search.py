@@ -544,8 +544,10 @@ def preview(
     )
 
 
-def _pending_query(key, post_range):
+def _pending_query(key, post_range, retry_only):
     query = " FROM search_candidates WHERE scope=? AND unavailable=0"
+    if retry_only:
+        query += " AND attempts>0"
     if post_range is None:
         return query, (key,)
     low, high = post_range
@@ -559,8 +561,8 @@ def _pending_query(key, post_range):
     )
 
 
-def _queued_candidates(db, key, eligible_at, limit, *, post_range=None):
-    query, params = _pending_query(key, post_range)
+def _queued_candidates(db, key, eligible_at, limit, *, post_range=None, retry_only=False):
+    query, params = _pending_query(key, post_range, retry_only)
     order = "first_seen" if post_range is None else "first_seen DESC"
     queue = db.execute(
         "SELECT post"
@@ -572,7 +574,15 @@ def _queued_candidates(db, key, eligible_at, limit, *, post_range=None):
 
 
 def collect_backlog(
-    db, profile, page, root, panel, *, connected_only=False, now=lambda: datetime.now(UTC)
+    db,
+    profile,
+    page,
+    root,
+    panel,
+    *,
+    connected_only=False,
+    retry_only=False,
+    now=lambda: datetime.now(UTC),
 ):
     key = profile.identity()
     result = dict(
@@ -591,10 +601,12 @@ def collect_backlog(
         post_results=[],
     )
     post_range = None
-    if connected_only:
+    if connected_only or retry_only:
         from image_monitor.search_gap import gap_post_range
 
-        result["backlog_scope"] = "latest_connected_gap"
+        result["backlog_scope"] = (
+            "latest_connected_gap_retries" if retry_only else "latest_connected_gap"
+        )
         row = db.execute(
             """SELECT previous_head,current_head FROM search_gap_progress
                WHERE scope=? AND connected=1 ORDER BY attempted DESC,observed DESC LIMIT 1""",
@@ -603,7 +615,7 @@ def collect_backlog(
         if row is None:
             return result | {"status": "no_connected_gap"}
         post_range = tuple(str(n) for n in gap_post_range(json.loads(row[0]), json.loads(row[1])))
-    query, params = _pending_query(key, post_range)
+    query, params = _pending_query(key, post_range, retry_only)
     pending, earliest = db.execute(
         "SELECT count(*),min(retry_after_utc)" + query, params
     ).fetchone()
@@ -612,7 +624,12 @@ def collect_backlog(
         return result
     (started,) = db.execute("SELECT started FROM search_profiles WHERE scope=?", (key,)).fetchone()
     candidates = _queued_candidates(
-        db, key, now().astimezone(UTC).isoformat(), BACKLOG_LIMIT, post_range=post_range
+        db,
+        key,
+        now().astimezone(UTC).isoformat(),
+        BACKLOG_LIMIT,
+        post_range=post_range,
+        retry_only=retry_only,
     )
     if not candidates:
         return result | {
@@ -718,6 +735,8 @@ def _collect_candidates(
         ):
             if field in turn:
                 result[field] = result.get(field, 0) + turn[field]
+        if reasons := turn.get("excluded_image_reasons"):
+            result.setdefault("excluded_image_reasons", Counter()).update(reasons)
         totals = result["image_save_counts"]
         for outcome, count in turn.get("image_save_counts", {}).items():
             totals[outcome] = totals.get(outcome, 0) + count
@@ -810,6 +829,10 @@ def _inspect_candidate(db, profile, page, post_id, bounds, result, collect_root,
             excluded_images=counts["excluded"],
             pending_images=counts["pending"],
         )
+        if counts["excluded"]:
+            result["excluded_image_reasons"] = dict(
+                Counter(item["reason"] for item in post["excluded_images"])
+            )
         if counts["pending"]:
             return result | {
                 "status": "images_pending",
@@ -936,7 +959,8 @@ def run_setup(work_root: Path):
             )
             try:
                 page = browser.new_page(accept_downloads=False)
-                if cycles in {"monitor", "collect_backlog", "collect_gap_backlog", "recover_gap"}:
+                backlog_actions = {"collect_backlog", "collect_gap_backlog", "collect_gap_retries"}
+                if cycles in backlog_actions or cycles in {"monitor", "recover_gap"}:
                     from image_monitor.search_monitor import monitor, status_window
 
                     with status_window(
@@ -946,7 +970,7 @@ def run_setup(work_root: Path):
                             from image_monitor.search_gap import recover_gap
 
                             return recover_gap(db, profile, page, panel)
-                        if cycles in {"collect_backlog", "collect_gap_backlog"}:
+                        if cycles in backlog_actions:
                             return collect_backlog(
                                 db,
                                 profile,
@@ -954,6 +978,7 @@ def run_setup(work_root: Path):
                                 work_root,
                                 panel,
                                 connected_only=cycles == "collect_gap_backlog",
+                                retry_only=cycles == "collect_gap_retries",
                             )
                         return monitor(db, profile, page, work_root, accepted_at, panel)
                 if cycles in {"collect_post", "collect_batch"}:
@@ -978,6 +1003,22 @@ def run_setup(work_root: Path):
                 )
             finally:
                 browser.close()
+
+
+def _excluded_summary(reasons):
+    labels = {
+        "post_link_preview": "게시글 링크 미리보기",
+        "external_link_preview": "외부 링크 미리보기",
+        "video_content": "동영상 영역",
+        "comment_content": "댓글 영역",
+        "irrelevant_body_content": "광고·프로필 등",
+        "body_dccon": "디시콘",
+    }
+    return (
+        "제외 사유는 "
+        + ", ".join(f"{labels.get(key, key)} {count}개" for key, count in reasons.items())
+        + "입니다."
+    )
 
 
 def summary_ko(result):
@@ -1067,6 +1108,8 @@ def summary_ko(result):
             )
         if count := result.get("image_deferred_posts"):
             text += f" 이미지 확인을 마치지 못해 1시간 재시도로 넘긴 글 {count}건(누적 시도 기준)."
+        if reasons := result.get("excluded_image_reasons"):
+            text += " " + _excluded_summary(reasons)
         if "picture_priority_attempts" in result:
             text += (
                 f" 사진 표시로 우선 선택한 글 {result['picture_priority_attempts']}건 중 "
@@ -1102,7 +1145,12 @@ def summary_ko(result):
             parts = ["저장된 대기 글 수집을 마쳤습니다."]
         elif result["status"] == "cancelled":
             parts = ["사용자 요청으로 대기 글 수집을 중지했습니다."]
-        if result.get("backlog_scope") == "latest_connected_gap":
+        if result.get("backlog_scope") == "latest_connected_gap_retries":
+            if result["status"] == "queue_empty":
+                parts = ["최근 연결한 구간에 재시도할 대기 글이 없습니다."]
+            else:
+                parts.append("수집 범위는 최근 연결한 구간에서 이전에 시도한 대기 글입니다.")
+        elif result.get("backlog_scope") == "latest_connected_gap":
             if result["status"] == "queue_empty":
                 parts = ["최근 연결한 구간에 대기 글이 없습니다."]
             else:
@@ -1140,6 +1188,8 @@ def summary_ko(result):
             f"본문 이미지 {result['body_images']}개, 제외 {result['excluded_images']}개, "
             f"확인 대기 {result['pending_images']}개."
         )
+    if reasons := result.get("excluded_image_reasons"):
+        parts.append(_excluded_summary(reasons))
     if "image_save_counts" in result:
         counts = result["image_save_counts"]
         existing = counts.get("already_saved", 0)

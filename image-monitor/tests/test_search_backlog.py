@@ -232,7 +232,7 @@ def test_pending_image_defers_one_post_and_resumes(browser, tmp_path, mode):
         db.execute(
             """INSERT INTO search_gap_progress
             (scope,observed,previous_head,current_head,attempted,page_ids,started,connected)
-            VALUES (?,?,'["1"]','["3"]',?,'[]',1,1)""",
+            VALUES (?,?,'["1"]','["5"]',?,'[]',1,1)""",
             (profile.identity(), start.isoformat(), start.isoformat()),
         )
     prefix = "https://gall.dcinside.com/board/view/?id=comic_new6&no="
@@ -268,6 +268,7 @@ def test_pending_image_defers_one_post_and_resumes(browser, tmp_path, mode):
             return
         # The complete image in the same post must wait for a complete snapshot.
         markup = f'<img src="{picture}">'
+        markup += f'<a class="og-wrap" href="{prefix}7"><img src="{picture}"></a>'
         if n == 1 and not recovered:
             pixel = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
             markup += f'<img width="4" height="4" src="data:image/gif;base64,{pixel}">'
@@ -282,12 +283,21 @@ def test_pending_image_defers_one_post_and_resumes(browser, tmp_path, mode):
         ctx.route("**/*", serve)
         page = ctx.new_page()
 
-        def backlog(db):
+        def backlog(db, retry_only=False):
             return collect_backlog(
-                db, profile, page, tmp_path, panel, connected_only=True, now=clock.now
+                db,
+                profile,
+                page,
+                tmp_path,
+                panel,
+                connected_only=True,
+                retry_only=retry_only,
+                now=clock.now,
             )
 
         with closing(open_profiles(path)) as db:
+            empty = backlog(db, retry_only=True)
+            assert empty["status"] == "queue_empty" and empty["initial_pending"] == 0
             if mode == "monitor":
                 panel.stopped = lambda: len(hits) >= 3
                 out = monitor(db, profile, page, tmp_path, start, panel, now=clock.now)
@@ -299,6 +309,10 @@ def test_pending_image_defers_one_post_and_resumes(browser, tmp_path, mode):
             else:
                 out = batch = backlog(db)
                 assert batch["list_pages"] == 0
+            assert out["excluded_image_reasons"] == {
+                "post_link_preview": 1 if mode == "server_wait" else 3
+            }
+            assert "게시글 링크 미리보기" in summary_ko(out)
             assert out["image_deferred_posts"] == 1 and "1시간" in summary_ko(out)
             first = batch["post_results"][0]
             assert first["status"] == "images_pending" and first["saved_files"] == 0
@@ -320,14 +334,38 @@ def test_pending_image_defers_one_post_and_resumes(browser, tmp_path, mode):
             assert out["pending_candidates"] == 1 and out["saved_files"] == 2
         panel = Panel(clock)
         with closing(open_profiles(path)) as db:
-            early = backlog(db)
+            with db:
+                db.executemany(
+                    """INSERT INTO search_candidates(scope,post,first_seen,uncertain,attempts)
+                       VALUES(?,?,?,0,?)""",
+                    [
+                        (profile.identity(), str(n), start.isoformat(), tries)
+                        for n, tries in [(4, 0), (6, 1)]
+                    ],
+                )
+            early = backlog(db, retry_only=True)
+            assert early["backlog_scope"] == "latest_connected_gap_retries"
+            assert early["initial_pending"] == 1
             assert early["status"] == "queue_deferred" and early["detail_pages"] == 0
             assert early["next_candidate_kst"] == first["post_retry_after_kst"]
             clock.sleep((deadline - clock.now()).total_seconds())
             recovered = True
-            final = backlog(db)
+            final = backlog(db, retry_only=True)
             assert final["status"] == "page_checked" and final["pending_candidates"] == 0
             assert final["saved_files"] == 1 and hits == [1, 2, 3, 1]
-            assert backlog(db)["status"] == "queue_empty"
+            # alpha.61 saved an attempt count without a per-post retry timestamp.
+            with db:
+                db.execute(
+                    """INSERT INTO search_candidates(scope,post,first_seen,uncertain,attempts)
+                       VALUES(?,'5',?,0,1)""",
+                    (profile.identity(), start.isoformat()),
+                )
+            legacy = backlog(db, retry_only=True)
+            assert legacy["initial_pending"] == legacy["saved_files"] == 1
+            assert hits == [1, 2, 3, 1, 5]
+            empty = backlog(db, retry_only=True)
+            assert empty["status"] == "queue_empty" and empty["list_pages"] == 0
+            assert "재시도할 대기 글이 없습니다" in summary_ko(empty)
+            assert set(db.execute("SELECT post FROM search_candidates")) == {("4",), ("6",)}
             files = list(tmp_path.rglob("body.PNG"))
-            assert len(files) == 3 and all(f.read_bytes() == image for f in files)
+            assert len(files) == 4 and all(f.read_bytes() == image for f in files)

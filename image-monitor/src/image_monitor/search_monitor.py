@@ -1,5 +1,6 @@
 """Continuous configured search with a local stop window and bounded in-memory reporting."""
 
+from collections import Counter
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
@@ -24,6 +25,7 @@ class StatusPanel:
         page.set_content(PANEL)
         labels = {
             "collect_backlog": "저장된 대기 글 수집",
+            "collect_gap_retries": "최근 연결한 구간의 대기 글 재시도",
             "collect_gap_backlog": "최근 연결한 구간의 대기 글 수집",
             "recover_gap": "미확인 구간 재확인",
         }
@@ -158,6 +160,8 @@ def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime
                 report["picture_priority_attempts"] += 1
                 report["picture_priority_with_images"] += int(post.get("body_images", 0) > 0)
                 report["picture_priority_saved_files"] += post["saved_files"]
+        if reasons := turn.get("excluded_image_reasons"):
+            report.setdefault("excluded_image_reasons", Counter()).update(reasons)
         if count := turn.get("image_deferred_posts"):
             report["image_deferred_posts"] = report.get("image_deferred_posts", 0) + count
         report["picture_marker_rows"] += turn.get("picture_marker_rows", 0)

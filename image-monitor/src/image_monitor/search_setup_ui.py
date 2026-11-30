@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from image_monitor.configured_search import MODES, SearchProfile, recent_galleries
+from image_monitor.configured_search import MODES, MONITOR_LIMITS, SearchProfile, recent_galleries
 from image_monitor.list_links import SEARCH_TYPES
 from image_monitor.paths import SEOUL
 
@@ -50,6 +50,7 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <div style="margin-top:16px"><label>감시 종료<select id="monitor-end">
 <option value="monitor">직접 중지</option>
 <option value="monitor_twice">두 회차 후 자동 종료</option>
+<option value="monitor_ten">10회차 후 자동 종료</option>
 <option value="monitor_until_save">새 글 이미지를 저장한 회차 후 종료 (최대 10회)</option>
 </select></label>
 <label><input type="checkbox" id="session-only"> 이번 실행 후 작성된 글만 수집</label>
@@ -103,7 +104,7 @@ form.onsubmit=e=>{e.preventDefault();window.submission=selectedFields();
  if(window.submission.cycles==='monitor'){
   if(monitorEnd.value==='monitor_until_save')window.submission.cycles=monitorEnd.value;
   else window.submission.cycles=(sessionOnly.checked?'monitor_session':'monitor')+
-    (monitorEnd.value==='monitor_twice'?'_twice':'');
+    monitorEnd.value.slice('monitor'.length);
  }
  if(window.submission.cycles==='collect_backlog')
   window.submission.cycles=document.querySelector('#backlog-scope').value;
@@ -212,11 +213,7 @@ def choose_profile(driver, executables, settings, db, image_root):
                     "collect_backlog",
                     "collect_gap_backlog",
                     "collect_gap_retries",
-                    "monitor",
-                    "monitor_twice",
-                    "monitor_session",
-                    "monitor_session_twice",
-                    "monitor_until_save",
+                    *MONITOR_LIMITS,
                 }:
                     return SearchProfile.parse(fields), datetime.now(UTC), cycles
                 if cycles not in ("1", "2"):

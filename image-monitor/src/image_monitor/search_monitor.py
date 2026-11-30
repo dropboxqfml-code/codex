@@ -137,11 +137,14 @@ def monitor(
     scope = profile.identity()
     initial = _pending_count(db, scope)
     completed = 0
+    previous_first_request = None
     report = dict(
         version=PUBLIC_VERSION,
         browser=profile.browser,
         status="cancelled",
         monitor_cycles=0,
+        first_list_requests=0,
+        max_first_list_interval_seconds=None,
         session_started_kst=accepted_at.astimezone(SEOUL).isoformat(),
         session_post_saved_files=0,
         list_pages=0,
@@ -204,6 +207,16 @@ def monitor(
             sleep=panel.wait,
             stop_requested=panel.stopped,
         )
+        if timestamp := turn.get("first_list_request_kst"):
+            current = datetime.fromisoformat(timestamp)
+            report["first_list_requests"] += 1
+            if previous_first_request is not None:
+                elapsed = (current - previous_first_request).total_seconds()
+                if elapsed >= 0:
+                    report["max_first_list_interval_seconds"] = max(
+                        elapsed, report["max_first_list_interval_seconds"] or 0
+                    )
+            previous_first_request = current
         if session_only:
             report["session_filtered_rows"] += turn.get("session_filtered_rows", 0)
             report["session_pending_candidates"] = db.execute(

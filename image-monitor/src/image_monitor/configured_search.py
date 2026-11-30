@@ -37,6 +37,15 @@ DEFAULTS = dict(
     end="",
 )
 MODES = {"new": "지금부터 새 글만", "period": "지정 기간만", "since": "지정일부터 계속"}
+MONITOR_LIMITS = {
+    "monitor": None,
+    "monitor_twice": 2,
+    "monitor_ten": 10,
+    "monitor_session": None,
+    "monitor_session_twice": 2,
+    "monitor_session_ten": 10,
+    "monitor_until_save": 10,
+}
 INTERVAL = timedelta(seconds=60)
 POST_RETRY_DELAY = timedelta(hours=1)
 BACKLOG_LIMIT = 10
@@ -338,6 +347,8 @@ def visit(
         if before < due:
             return False
     set_due(db, result, before + INTERVAL)
+    if result.get("stage") == "list":
+        result["first_list_request_kst"] = now().astimezone(SEOUL).isoformat()
     try:
         response = page.goto(url, wait_until="domcontentloaded", timeout=30_000)
     except Exception as error:
@@ -1221,11 +1232,7 @@ def run_setup(work_root: Path):
                 page = browser.new_page(accept_downloads=False)
                 backlog_actions = {"collect_backlog", "collect_gap_backlog", "collect_gap_retries"}
                 if cycles in backlog_actions or cycles in {
-                    "monitor",
-                    "monitor_twice",
-                    "monitor_session",
-                    "monitor_session_twice",
-                    "monitor_until_save",
+                    *MONITOR_LIMITS,
                     "recover_gap",
                 }:
                     from image_monitor.search_monitor import monitor, status_window
@@ -1254,10 +1261,8 @@ def run_setup(work_root: Path):
                             work_root,
                             accepted_at,
                             panel,
-                            cycle_limit=2
-                            if cycles in {"monitor_twice", "monitor_session_twice"}
-                            else None,
-                            session_only=cycles in {"monitor_session", "monitor_session_twice"},
+                            cycle_limit=MONITOR_LIMITS[cycles],
+                            session_only=cycles.startswith("monitor_session"),
                             until_session_save=cycles == "monitor_until_save",
                         )
                 if cycles in {"collect_post", "collect_batch"}:
@@ -1380,10 +1385,15 @@ def summary_ko(result):
             reason = f"새 글 이미지를 저장한 {result['monitor_cycles']}회차를 마치고 종료했습니다."
         elif result.get("monitor_end_reason") == "cycle_limit":
             reason = f"새 글 이미지 저장 없이 {result['monitor_cycles']}회차를 마쳤습니다."
+        elif result["status"] == "monitor_completed":
+            reason = f"설정한 {result['monitor_cycles']}회차를 마쳤습니다."
         text = (
             f"{reason} 목록 {result['list_pages']}회, 본문 {result['detail_pages']}건, "
             f"새로 저장 {result['saved_files']}장."
         )
+        if (interval := result.get("max_first_list_interval_seconds")) is not None:
+            minutes, seconds = divmod(int(interval), 60)
+            text += f" 연속한 첫 쪽 요청 사이 최장 간격은 {minutes}분 {seconds}초였습니다."
         if "session_post_saved_files" in result:
             saved = result["session_post_saved_files"]
             text += f" 이 중 이번 감시 시작 이후 작성이 확인된 글에서 {saved}장을 저장했습니다."

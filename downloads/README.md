@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.75 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.75.zip?raw=1)
+[0.5.0-alpha.76 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.76.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 일반 연속 감시는 매 회차 새 글·사진 표시 후보를 고른 뒤 요청 가능한 글 중 가장 오래 기다린 글에 한 자리를 배정합니다.
+ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 감시 종료에서 ‘10회차 후 자동 종료’를 선택하면 열 회차 동안 본문 이미지를 수집하고 검색 첫 쪽 요청 사이 최장 간격을 결과 TXT에 표시합니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

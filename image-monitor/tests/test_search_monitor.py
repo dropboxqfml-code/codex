@@ -1,6 +1,7 @@
 import sqlite3
 from contextlib import closing
 from datetime import timedelta
+from itertools import pairwise
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -141,7 +142,12 @@ def test_monitor_prioritizes_new_post_and_preserves_backlog(browser, tmp_path, e
             now=clock.now,
         )
         assert len(lists) == report["list_pages"] == 2
-        assert (lists[1] - lists[0]).total_seconds() == 240
+        assert report["first_list_requests"] == 2
+        assert (
+            report["max_first_list_interval_seconds"]
+            == (lists[1] - lists[0]).total_seconds()
+            == 240
+        )
         if picture_test:
             assert posts == ["25", "21", "18", "27", "20", "24"]
             assert report["picture_marker_rows"] == 4
@@ -227,7 +233,8 @@ def test_stopping_before_first_request_measures_whole_persisted_queue(tmp_path):
             now=clock.now,
             session_only=True,
         )
-    assert report["monitor_cycles"] == 0
+    assert report["monitor_cycles"] == report["first_list_requests"] == 0
+    assert report["max_first_list_interval_seconds"] is None
     assert report["queue_change"] == dict(
         initial=1001,
         final=1001,
@@ -338,8 +345,10 @@ def test_session_only_filters_list_and_body_and_preserves_queue(browser, tmp_pat
         assert again["session_pending_candidates"] == again["detail_pages"] == 0
 
 
-@pytest.mark.parametrize("end", ["saved", "last_cycle", "limit", "server_wait", "cancelled"])
-def test_until_session_save_finishes_cycle_with_a_real_new_file(browser, tmp_path, end):
+@pytest.mark.parametrize(
+    "end", ["saved", "last_cycle", "limit", "server_wait", "cancelled", "fixed_ten"]
+)
+def test_monitor_cycle_limit_with_a_real_new_file(browser, tmp_path, end):
     from test_search_backlog import Panel, seed
 
     clock = Clock()
@@ -375,6 +384,8 @@ def test_until_session_save_finishes_cycle_with_a_real_new_file(browser, tmp_pat
                 body=f'<table class="gall_list">{content}</table>',
             )
         elif url == picture:
+            if end == "fixed_ten":
+                clock.sleep(150)
             route.fulfill(
                 content_type="image/png",
                 body=image,
@@ -408,15 +419,29 @@ def test_until_session_save_finishes_cycle_with_a_real_new_file(browser, tmp_pat
             tmp_path,
             start,
             panel,
-            until_session_save=True,
+            until_session_save=end != "fixed_ten",
+            session_only=end == "fixed_ten",
+            cycle_limit=10 if end == "fixed_ten" else None,
             now=clock.now,
         )
-        assert report["until_session_save"] and report["session_only"]
+        assert bool(report.get("until_session_save")) == (end != "fixed_ten")
+        assert report["session_only"]
         assert report["cycle_limit"] == 10
-        assert report["monitor_cycles"] == len(lists) == (10 if end == "limit" else save_cycle)
+        assert (
+            report["monitor_cycles"]
+            == len(lists)
+            == (10 if end in {"limit", "fixed_ten"} else save_cycle)
+        )
+        assert report["first_list_requests"] == len(lists)
+        longest = max((b - a).total_seconds() for a, b in pairwise(lists))
+        assert report["max_first_list_interval_seconds"] == longest
         assert report["excluded_image_reasons"] == {"irrelevant_body_content": 1}
         if end in {"server_wait", "cancelled"}:
             assert report["status"] == end and "monitor_end_reason" not in report
+        elif end == "fixed_ten":
+            assert report["status"] == "monitor_completed" and "monitor_end_reason" not in report
+            assert longest >= 300
+            assert "10회차" in summary_ko(report)
         else:
             assert report["status"] == "monitor_completed"
             assert report["monitor_end_reason"] == (

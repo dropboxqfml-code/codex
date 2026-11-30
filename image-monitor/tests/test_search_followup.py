@@ -271,6 +271,8 @@ def test_monitor_reaches_third_page_only_through_verified_link(browser, tmp_path
         report = run()
         third = end != "wrong_scope"
         assert seen == pages[: 3 if third else 2]
+        assert report["first_list_requests"] == 1
+        assert report["max_first_list_interval_seconds"] is None
         assert report["followup_pages"] == 1 and report["third_pages"] == int(third)
         assert report["third_new_candidates"] == (2 if end == "gap" else int(third))
         registered_before_third = 3 if end == "session_collect" else 4

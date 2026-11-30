@@ -92,6 +92,8 @@ class Clock:
         ("대기 글 최대 3건 수집", "collect_batch"),
         ("연속 감시 시작", "monitor"),
         ("연속 감시 시작", "monitor_twice"),
+        ("연속 감시 시작", "monitor_ten"),
+        ("연속 감시 시작", "monitor_session_ten"),
         ("연속 감시 시작", "monitor_session"),
         ("연속 감시 시작", "monitor_session_twice"),
         ("연속 감시 시작", "monitor_until_save"),
@@ -142,10 +144,12 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
             page.locator("[name=mode]").select_option("period")
             page.locator("[name=start]").fill("2026-11-25")
             page.locator("[name=end]").fill("2026-11-29")
-            if count in {"monitor_session", "monitor_session_twice", 2}:
+            if count in {"monitor_session", "monitor_session_twice", "monitor_session_ten", 2}:
                 page.get_by_label("이번 실행 후 작성된 글만 수집").check()
             if count in {"monitor_twice", "monitor_session_twice", 2}:
                 page.get_by_label("감시 종료").select_option("monitor_twice")
+            if count in {"monitor_ten", "monitor_session_ten"}:
+                page.get_by_label("감시 종료").select_option("monitor_ten")
             if count in {"monitor_until_save", "monitor", "monitor_session", 2}:
                 end = page.get_by_label("감시 종료")
                 only = page.get_by_label("이번 실행 후 작성된 글만 수집")

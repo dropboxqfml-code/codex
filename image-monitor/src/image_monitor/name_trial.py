@@ -3,8 +3,8 @@
 import json
 import time
 import uuid
-from contextlib import contextmanager, nullcontext
-from datetime import UTC, datetime
+from contextlib import ExitStack, contextmanager, nullcontext
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qsl, unquote, urldefrag, urlsplit
@@ -207,6 +207,111 @@ def measure_name(page, ui, target, responses, result, now, expected_order=None):
             _wait_for_name_focus(page, ui, bound_url, title, result)
 
 
+def _reference_row(db, scope, browser, saved_file, now):
+    if saved_file:
+        return db.execute(
+            """SELECT i.post,i.post_url,i.stable_key,i.display_url,i.width,i.height,
+                      p.published,i.body_order,
+                      CASE WHEN i.response_status='header_name' THEN i.header_name END,
+                      CASE WHEN m.retry_after_utc > ? THEN m.retry_after_utc END AS retry_at
+               FROM search_body_images i JOIN inspected_posts p USING(scope,post)
+               JOIN image_collection_results c USING(scope,post,stable_key,browser)
+               LEFT JOIN saved_reference_holds m USING(scope,post,browser)
+               WHERE i.scope=? AND i.browser=? AND p.decision='in_range'
+                 AND c.outcome IN ('body_saved','already_saved')
+               ORDER BY retry_at,i.observed DESC,i.post,i.body_order,i.stable_key LIMIT 1""",
+            (now().astimezone(UTC).isoformat(), scope, browser),
+        ).fetchone()
+    return db.execute(
+        """SELECT i.post,i.post_url,i.stable_key,i.display_url,i.width,i.height,
+                  p.published,NULL,NULL,NULL
+           FROM search_body_images i JOIN inspected_posts p USING(scope,post)
+           LEFT JOIN image_collection_results c USING(scope,post,stable_key,browser)
+           WHERE i.scope=? AND i.browser=? AND p.decision='in_range'
+             AND COALESCE(c.outcome,'') <> 'excluded_link_preview' AND NOT EXISTS (
+             SELECT 1 FROM image_name_checks n WHERE n.scope=i.scope AND n.post=i.post
+             AND n.stable_key=i.stable_key AND n.browser=i.browser)
+           ORDER BY CASE WHEN c.outcome IN ('name_unresolved','name_format_mismatch') THEN 0
+                         WHEN c.outcome IS NULL THEN 1 ELSE 2 END,
+                    i.observed DESC,i.body_order,i.post LIMIT 1""",
+        (scope, browser),
+    ).fetchone()
+
+
+def _matches_profile(url, profile, post_id):
+    identity = validate_post_url(url)
+    return (
+        identity["gallery_type"],
+        identity["gallery_id"],
+        identity["post_id"],
+        identity["canonical_url"],
+    ) == (profile.kind, profile.gallery, post_id, url)
+
+
+def _inspect_reference(
+    db, profile, session, target, order, recorded_header, work_root, result, now, sleep, saved_file
+):
+    post_id, url, _, source, _, _, _ = target
+    page, bind = session
+    if saved_file:
+        from image_monitor.recorded_save import (
+            compare_saved_file,
+            displayed_responses,
+            image_folder,
+        )
+
+    result["stage"] = "post"
+    collector = displayed_responses(page, source) if saved_file else nullcontext()
+    with collector as read, observe_image_responses(page) as responses:
+        if not visit(
+            db,
+            result,
+            page,
+            url,
+            now=now,
+            sleep=sleep,
+            wait_for_slot=True,
+            identify_missing=saved_file,
+        ):
+            return None
+        result["detail_pages"] = 1
+        try:
+            result["stage"] = "window_binding"
+            ui = bind()
+            measurement = measure_name(
+                page, ui, target, responses, result, now, expected_order=order
+            )
+            if measurement is None:
+                result["status"] = "reference_changed"
+                return None
+            suggested, candidates = measurement
+            if saved_file:
+                result["stage"] = "image_response"
+                payload = read(source)
+                if payload is None:
+                    result["status"] = "body_response_unavailable"
+                    return None
+                result["stage"] = "saved_file_comparison"
+                folder = work_root / "saved-images" / image_folder(profile, post_id, order)
+                data, current_header = payload
+                result.update(
+                    compare_saved_file(
+                        folder,
+                        data,
+                        suggested,
+                        recorded_header=recorded_header,
+                        current_header=current_header,
+                    )
+                )
+            return suggested, candidates, ui.browser_suggested_extension if not saved_file else None
+        except Exception:
+            if result["stage"] == "native_dialog":
+                result["native_stage"] = ui.stage
+            raise
+        finally:
+            set_due(db, result, now() + INTERVAL)
+
+
 def run_name_trial(
     db,
     profile,
@@ -217,7 +322,7 @@ def run_name_trial(
     now=lambda: datetime.now(UTC),
     sleep=time.sleep,
 ):
-    result = dict(
+    base = dict(
         version=PUBLIC_VERSION,
         browser=profile.browser,
         status="waiting",
@@ -227,96 +332,76 @@ def run_name_trial(
         list_pages=0,
     )
     scope = profile.identity()
-    if saved_file:
-        from image_monitor.recorded_save import (
-            compare_saved_file,
-            displayed_responses,
-            image_folder,
-        )
 
-        row = db.execute(
-            """SELECT i.post,i.post_url,i.stable_key,i.display_url,i.width,i.height,
-                      p.published,i.body_order,
-                      CASE WHEN i.response_status='header_name' THEN i.header_name END
-               FROM search_body_images i JOIN inspected_posts p USING(scope,post)
-               JOIN image_collection_results c USING(scope,post,stable_key,browser)
-               WHERE i.scope=? AND i.browser=? AND p.decision='in_range'
-                 AND c.outcome IN ('body_saved','already_saved')
-               ORDER BY i.observed DESC,i.post,i.body_order LIMIT 1""",
-            (scope, profile.browser),
-        ).fetchone()
-    else:
-        row = db.execute(
-            """SELECT i.post,i.post_url,i.stable_key,i.display_url,i.width,i.height,
-                      p.published,NULL,NULL
-               FROM search_body_images i JOIN inspected_posts p USING(scope,post)
-               LEFT JOIN image_collection_results c USING(scope,post,stable_key,browser)
-               WHERE i.scope=? AND i.browser=? AND p.decision='in_range'
-                 AND COALESCE(c.outcome,'') <> 'excluded_link_preview' AND NOT EXISTS (
-                 SELECT 1 FROM image_name_checks n WHERE n.scope=i.scope AND n.post=i.post
-                 AND n.stable_key=i.stable_key AND n.browser=i.browser)
-               ORDER BY CASE WHEN c.outcome IN ('name_unresolved','name_format_mismatch') THEN 0
-                             WHEN c.outcome IS NULL THEN 1 ELSE 2 END,
-                        i.observed DESC,i.body_order,i.post LIMIT 1""",
-            (scope, profile.browser),
-        ).fetchone()
-    if row is None:
-        return result | {"status": "no_saved_reference" if saved_file else "no_recorded_image"}
-    *target, order, recorded_header = row
-    post_id, url, key, source, _, _, _ = target
-    identity = validate_post_url(url)
-    if (
-        identity["gallery_type"],
-        identity["gallery_id"],
-        identity["post_id"],
-        identity["canonical_url"],
-    ) != (profile.kind, profile.gallery, post_id, url):
-        return result | {"status": "reference_changed"}
-    if saved_file and (type(order) is not int or order < 1):
-        return result | {"status": "reference_changed"}
+    missing = []
+    result = base.copy()
+    if saved_file:
+        base["missing_reference_statuses"] = missing
     try:
-        result["stage"] = "browser_launch"
-        with reference_browser(driver, work_root, profile.browser) as (page, bind):
-            result["stage"] = "post"
-            collector = displayed_responses(page, source) if saved_file else nullcontext()
-            with collector as read, observe_image_responses(page) as responses:
-                if not visit(db, result, page, url, now=now, sleep=sleep, wait_for_slot=True):
-                    return result
-                result["detail_pages"] = 1
-                try:
-                    result["stage"] = "window_binding"
-                    ui = bind()
-                    measurement = measure_name(
-                        page, ui, target, responses, result, now, expected_order=order
+        with ExitStack() as stack:
+            session = None
+            for _ in range(3 if saved_file else 1):
+                result = base.copy()
+                row = _reference_row(db, scope, profile.browser, saved_file, now)
+                if row is None:
+                    status = "no_saved_reference" if saved_file else "no_recorded_image"
+                    return result | {"status": status}
+                *target, order, recorded_header, retry_at = row
+                if retry_at:
+                    return result | {
+                        "status": "saved_references_deferred",
+                        "reference_retry_after_utc": retry_at,
+                    }
+                post_id, url, key, *_ = target
+                if not _matches_profile(url, profile, post_id) or (
+                    saved_file and (type(order) is not int or order < 1)
+                ):
+                    return result | {"status": "reference_changed"}
+                if session is None:
+                    result["stage"] = "browser_launch"
+                    session = stack.enter_context(
+                        reference_browser(driver, work_root, profile.browser)
                     )
-                    if measurement is None:
-                        return result | {"status": "reference_changed"}
-                    suggested, candidates = measurement
-                    if saved_file:
-                        result["stage"] = "image_response"
-                        payload = read(source)
-                        if payload is None:
-                            result["status"] = "body_response_unavailable"
-                            return result
-                        result["stage"] = "saved_file_comparison"
-                        folder = work_root / "saved-images" / image_folder(profile, post_id, order)
-                        data, current_header = payload
-                        result.update(
-                            compare_saved_file(
-                                folder,
-                                data,
-                                suggested,
-                                recorded_header=recorded_header,
-                                current_header=current_header,
-                            )
+                measured = _inspect_reference(
+                    db,
+                    profile,
+                    session,
+                    target,
+                    order,
+                    recorded_header,
+                    work_root,
+                    result,
+                    now,
+                    sleep,
+                    saved_file,
+                )
+                if (
+                    saved_file
+                    and result["status"] == "http_error"
+                    and result.get("missing_response_target") == "same_post"
+                ):
+                    missing.append(result["http_status"])
+                    with db:
+                        db.execute(
+                            "INSERT OR REPLACE INTO saved_reference_holds VALUES (?,?,?,?)",
+                            (
+                                scope,
+                                profile.browser,
+                                post_id,
+                                (now().astimezone(UTC) + timedelta(days=1)).isoformat(),
+                            ),
                         )
-                finally:
-                    set_due(db, result, now() + INTERVAL)
+                    continue
+                if measured is None:
+                    return result
+                suggested, candidates, extension = measured
+                break
+            else:
+                return result | {"status": "saved_reference_limit", "stage": "complete"}
             result["stage"] = "browser_close"
         if saved_file:
             return result | {"stage": "complete"}
         result["stage"] = "record_comparison"
-        extension = ui.browser_suggested_extension
         outcome, matches = compare_names(suggested, candidates)
         with db:
             db.execute(
@@ -342,6 +427,4 @@ def run_name_trial(
             matching_methods=matches,
         )
     except Exception as error:
-        if result["stage"] == "native_dialog":
-            result["native_stage"] = ui.stage
         return result | {"status": "name_trial_failed", "error_type": type(error).__name__}

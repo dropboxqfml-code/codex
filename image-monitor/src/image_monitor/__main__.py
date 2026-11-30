@@ -201,6 +201,8 @@ def main() -> int:
                 "queue_deferred",
                 "saved_name_checked",
                 "no_saved_reference",
+                "saved_references_deferred",
+                "saved_reference_limit",
                 "name_compared",
                 "body_saved",
                 "already_saved",

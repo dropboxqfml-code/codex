@@ -437,6 +437,8 @@ def test_upgrade_requeues_only_pre_inventory_positive_posts_once(tmp_path):
     ]
     + [
         ({"status": "no_saved_reference"}, 0),
+        ({"status": "saved_references_deferred"}, 0),
+        ({"status": "saved_reference_limit"}, 0),
         ({"status": "queue_empty"}, 0),
         ({"status": "monitor_completed"}, 0),
         ({"status": "queue_deferred"}, 0),

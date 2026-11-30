@@ -141,6 +141,10 @@ def open_profiles(path):
             scope TEXT NOT NULL, post TEXT NOT NULL, stable_key TEXT NOT NULL,
             browser TEXT NOT NULL, outcome TEXT NOT NULL, PRIMARY KEY(scope,post,stable_key,browser)
         );
+        CREATE TABLE IF NOT EXISTS saved_reference_holds (
+            scope TEXT NOT NULL, browser TEXT NOT NULL, post TEXT NOT NULL,
+            retry_after_utc TEXT NOT NULL, PRIMARY KEY(scope,browser,post)
+        );
         CREATE TABLE IF NOT EXISTS search_list_heads (
             scope TEXT PRIMARY KEY, posts TEXT NOT NULL, unresolved INTEGER NOT NULL DEFAULT 0
         );
@@ -1218,6 +1222,8 @@ def summary_ko(result):
         "recovery_checked": "한 글의 이름 보류 이미지 확인을 마쳤습니다.",
         "recovery_failed": "저장명 복구 도중 중단했습니다.",
         "no_saved_reference": "이 검색과 브라우저에 수집 완료로 기록된 본문 이미지가 없습니다.",
+        "saved_references_deferred": "이 검색의 저장 글이 모두 파일명 대조 보류 중입니다.",
+        "saved_reference_limit": "저장 글 세 건에서 404·410 응답을 받아 이번 대조를 마쳤습니다.",
         "saved_file_missing": "이미지 폴더에서 비교할 저장 파일을 찾지 못했습니다.",
         "saved_file_ambiguous": "대상 폴더에 이미지 파일이 여러 개 있어 이름 비교를 보류했습니다.",
         "saved_file_unverified": "저장 파일을 읽거나 검증할 수 없어 이름 비교를 보류했습니다.",
@@ -1390,6 +1396,11 @@ def summary_ko(result):
         parts.append("전용 창에서 포커스를 확인하고 같은 글의 비교를 재개했습니다.")
     elif result.get("focus_resume") == "timed_out":
         parts.append("2분 동안 비교 재개 버튼과 전용 창의 포커스를 확인하지 못했습니다.")
+    if retry_at := result.get("reference_retry_after_utc"):
+        retry_kst = datetime.fromisoformat(retry_at).astimezone(SEOUL)
+        parts.append(f"가장 빠른 재확인 시각은 한국 시간 {retry_kst:%m월 %d일 %H:%M:%S}입니다.")
+    if missing := result.get("missing_reference_statuses"):
+        parts.append(f"원래 글 주소가 404·410을 반환해 파일명 대조를 보류한 글 {len(missing)}건.")
     if "saved_name_comparison" in result:
         labels = {
             "full_match": "우클릭 저장 창과 실제 파일의 이름이 확장자와 대소문자까지 일치합니다.",

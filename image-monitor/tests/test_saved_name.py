@@ -15,7 +15,39 @@ from image_monitor.native_ui import WindowsUI
 from image_monitor.recorded_save import collect_images, compare_saved_file
 
 
-def exercise_saved_name(tmp_path, monkeypatch, session, *, current_header=None):
+def add_saved_reference(db, scope, post_id, observed, *, order=1):
+    key = f"image-{post_id}-{order}"
+    url = f"https://gall.dcinside.com/board/view/?id=comic_new6&no={post_id}"
+    with db:
+        db.execute(
+            "INSERT OR IGNORE INTO inspected_posts VALUES (?,?,?,?,?)",
+            (scope, post_id, observed, "in_range", 2),
+        )
+        db.execute(
+            "INSERT INTO search_body_images VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                scope,
+                post_id,
+                key,
+                url,
+                order,
+                "https://fixture.test/image.png",
+                4,
+                3,
+                observed,
+                "chrome",
+                "header_name",
+                "image.png",
+            ),
+        )
+        db.execute(
+            "INSERT INTO image_collection_results VALUES (?,?,?,?,?)",
+            (scope, post_id, key, "chrome", "body_saved"),
+        )
+    return url
+
+
+def exercise_saved_name(tmp_path, monkeypatch, session, *, current_header=None, fallback=False):
     clock = Clock()
     profile = SearchProfile.parse(DEFAULTS)
     scope = profile.identity()
@@ -64,6 +96,16 @@ def exercise_saved_name(tmp_path, monkeypatch, session, *, current_header=None):
                 (scope, "17", key, "chrome", outcomes[key]),
             )
 
+        class ReferencePage(LocalPage):
+            def goto(self, url, **kwargs):
+                if url == post:
+                    return super().goto(url, **kwargs)
+                return self._page.goto(url, **kwargs)
+
+        if fallback:
+            unavailable = add_saved_reference(db, scope, "18", "2026-11-30", order=1)
+            add_saved_reference(db, scope, "18", "2026-11-30", order=2)
+
         @contextmanager
         def owned(*_):
             with session as (page, bind):
@@ -76,13 +118,20 @@ def exercise_saved_name(tmp_path, monkeypatch, session, *, current_header=None):
                             headers={"Content-Disposition": f'inline; filename="{current_header}"'},
                         ),
                     )
-                yield LocalPage(page, post, origin), bind
+                if fallback:
+                    page.route(unavailable, lambda route: route.fulfill(status=404, body="gone"))
+                yield ReferencePage(page, post, origin), bind
 
         monkeypatch.setattr(name_trial, "reference_browser", owned)
         result = name_trial.run_name_trial(
             db, profile, None, tmp_path, saved_file=True, now=clock.now, sleep=clock.sleep
         )
         assert result["status"] == "saved_name_checked", result
+        assert result["missing_reference_statuses"] == ([404] if fallback else [])
+        if fallback:
+            assert result["startup_wait_seconds"] == 60
+            assert db.execute("SELECT post FROM saved_reference_holds").fetchall() == [("18",)]
+            assert "보류한 글 1건" in summary_ko(result)
         assert result["detail_pages"] == hits.count("/post") == 1
         assert result["list_pages"] == result["saved_files"] == 0
         current = (
@@ -111,7 +160,11 @@ def test_compare_actual_collected_name_against_dialog(browser, tmp_path, monkeyp
         ui.read_image_name.return_value = "different.png"
         assert (
             exercise_saved_name(
-                tmp_path, monkeypatch, nullcontext((page, lambda: ui)), current_header=header
+                tmp_path,
+                monkeypatch,
+                nullcontext((page, lambda: ui)),
+                current_header=header,
+                fallback=header == "render-first.png",
             )
             == "different"
         )
@@ -144,3 +197,68 @@ def test_disk_comparison_requires_exact_bytes_and_one_image(tmp_path, suggested,
     assert compare_saved_file(tmp_path, data + b"x", suggested) == {"status": "saved_bytes_changed"}
     (tmp_path / "second.png").write_bytes(data)
     assert compare_saved_file(tmp_path, data, suggested) == {"status": "saved_file_ambiguous"}
+
+
+@pytest.mark.parametrize("scenario", ["missing", "redirect", "retry_after", "forbidden"])
+def test_missing_saved_references_are_bounded_and_resumable(
+    browser, tmp_path, monkeypatch, scenario
+):
+    clock = Clock()
+    profile = SearchProfile.parse(DEFAULTS)
+    path = tmp_path / "db"
+    with closing(open_profiles(path)) as db:
+        urls = [
+            add_saved_reference(db, profile.identity(), str(n), f"2026-11-{n}")
+            for n in range(17, 21)
+        ]
+    opened = []
+    launches = []
+    with serve_fixtures({}) as (origin, _), browser.new_context() as context:
+
+        def respond(route):
+            url = route.request.url
+            opened.append(url)
+            if scenario == "redirect" and url in urls:
+                route.fulfill(status=302, headers={"Location": origin + "/missing"}, body="")
+            elif scenario == "retry_after":
+                route.fulfill(status=404, headers={"Retry-After": "300"}, body="gone")
+            else:
+                route.fulfill(status=403 if scenario == "forbidden" else 410, body="gone")
+
+        context.route("https://**/*", respond)
+
+        @contextmanager
+        def owned(*_):
+            page = context.new_page()
+            launches.append(1)
+            try:
+                yield page, lambda: pytest.fail("Unavailable post must not open a dialog")
+            finally:
+                page.close()
+
+        monkeypatch.setattr(name_trial, "reference_browser", owned)
+
+        def run():
+            with closing(open_profiles(path)) as db:
+                return name_trial.run_name_trial(
+                    db, profile, None, tmp_path, saved_file=True, now=clock.now, sleep=clock.sleep
+                )
+
+        first = run()
+        assert first["detail_pages"] == first["saved_files"] == first["list_pages"] == 0
+        if scenario == "missing":
+            assert first["status"] == "saved_reference_limit"
+            assert first["missing_reference_statuses"] == [410] * 3
+            assert opened == urls[:0:-1] and launches == [1]
+            assert run()["missing_reference_statuses"] == [410]
+            assert run()["status"] == "saved_references_deferred"
+            assert opened == urls[::-1] and launches == [1, 1]
+            clock.sleep(86400)
+            assert run()["missing_reference_statuses"] == [410] * 3
+            assert opened[4:] == urls[:0:-1]
+        else:
+            assert first["status"] == ("server_wait" if scenario == "retry_after" else "http_error")
+            assert first["missing_reference_statuses"] == []
+            assert [url for url in opened if url in urls] == [urls[-1]]
+            with closing(open_profiles(path)) as db:
+                assert db.execute("SELECT count(*) FROM saved_reference_holds").fetchone() == (0,)

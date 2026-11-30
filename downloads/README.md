@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.68 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.68.zip?raw=1)
+[0.5.0-alpha.69 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.69.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 직전 시험과 같은 검색 조건에서 ‘최근 저장 파일명 대조’를 누르면 최근 수집한 이미지 한 장의 실제 파일명, 우클릭 제안명과 수집 당시·현재 응답명의 대조 결과가 TXT에 표시됩니다.
+ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 직전 시험과 같은 검색 조건에서 ‘최근 저장 파일명 대조’를 누르면 최근 수집한 이미지 한 장의 실제 파일명, 우클릭 제안명과 수집 당시·현재 응답명의 대조 결과가 TXT에 표시됩니다. 원래 글 주소가 404·410이면 그 글을 24시간 보류하고 다음 저장 글로 넘어갑니다. 한 번에 최대 세 글을 시도합니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

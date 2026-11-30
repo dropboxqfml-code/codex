@@ -107,7 +107,12 @@ def test_missing_post_does_not_end_monitor(tmp_path, browser, notice):
             report = monitor(db, profile, page, tmp_path, start, Panel(), now=clock.now)
             assert report["status"] == "cancelled", report
             assert opened == ["24", "23", "22", "21"]
+            change = report["queue_change"]
+            assert report["new_candidates"] == 4 and change["completed"] == 3
+            assert change["unavailable"] == int(notice)
+            assert change["retry_waiting"] == int(not notice)
             if notice:
+                assert change["oldest_wait_seconds"] is None
                 assert report["detail_pages"] == 3
                 assert report["missing_post_outcomes"] == {"unavailable": 1}
                 assert report["last_missing_post"]["http_status"] == 200

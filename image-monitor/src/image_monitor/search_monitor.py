@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 
 from image_monitor import PUBLIC_VERSION
-from image_monitor.configured_search import preview
+from image_monitor.configured_search import _pending_count, preview
 from image_monitor.paths import SEOUL
 
 PANEL = """<!doctype html><html lang="ko"><meta charset="utf-8">
@@ -95,6 +95,27 @@ def status_window(driver, executable, *, activity="monitor"):
             browser.close()
 
 
+def _queue_change(db, scope, initial, completed, unavailable, finished):
+    # The persistent queue includes candidates awaiting a retry and older sessions' work.
+    final, waiting, oldest = db.execute(
+        """SELECT COUNT(*), COUNT(CASE WHEN retry_after_utc > ? THEN 1 END),
+                  MIN(CAST(strftime('%s', first_seen) AS INTEGER))
+           FROM search_candidates WHERE scope=? AND unavailable=0""",
+        (finished.astimezone(UTC).isoformat(), scope),
+    ).fetchone()
+    return dict(
+        initial=initial,
+        final=final,
+        delta=final - initial,
+        completed=completed,
+        unavailable=unavailable,
+        retry_waiting=waiting,
+        oldest_wait_seconds=max(0, int(finished.timestamp()) - oldest)
+        if oldest is not None
+        else None,
+    )
+
+
 def monitor(
     db,
     profile,
@@ -113,6 +134,9 @@ def monitor(
         cycle_limit = 10
     if cycle_limit is not None and (type(cycle_limit) is not int or cycle_limit < 1):
         raise ValueError("감시 회차는 양의 정수여야 합니다.")
+    scope = profile.identity()
+    initial = _pending_count(db, scope)
+    completed = 0
     report = dict(
         version=PUBLIC_VERSION,
         browser=profile.browser,
@@ -184,6 +208,7 @@ def monitor(
                 "SELECT count(*) FROM session_posts WHERE rejected=0"
             ).fetchone()[0]
         for post in turn["post_results"]:
+            completed += post.get("queue_completed", 0)
             if post.get("session_skipped"):
                 report["session_skipped_posts"] += 1
             if post.get("session_date_decision") == "in_range":
@@ -254,4 +279,8 @@ def monitor(
                         "first_session_save" if reached_save else "cycle_limit"
                     )
             break
+    change = _queue_change(
+        db, scope, initial, completed, report["missing_post_outcomes"].get("unavailable", 0), now()
+    )
+    report.update(queue_change=change, pending_candidates=change["final"])
     return report

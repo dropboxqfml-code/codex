@@ -1,6 +1,7 @@
 import sqlite3
 from contextlib import closing
 from datetime import timedelta
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -186,9 +187,56 @@ def test_monitor_prioritizes_new_post_and_preserves_backlog(browser, tmp_path, e
         saved = visited - 1 if picture_test else visited
         assert report["saved_files"] == saved
         assert report["image_save_counts"] == {"body_saved": saved}
+        change = report["queue_change"]
+        assert change["initial"] == (2 if picture_test else 0)
+        assert change["final"] == remaining
+        assert change["delta"] == report["new_candidates"] - visited
+        assert change["completed"] == visited and change["unavailable"] == 0
+        assert change["retry_waiting"] == 0 and change["oldest_wait_seconds"] > 0
+        assert "최장 대기 시간" in summary_ko(report)
         assert report["pending_candidates"] == remaining
         assert db.execute("SELECT COUNT(*) FROM search_candidates").fetchone()[0] == remaining
         assert len(list((tmp_path / "saved-images").rglob("name.PNG"))) == saved
+
+
+def test_stopping_before_first_request_measures_whole_persisted_queue(tmp_path):
+    clock = Clock()
+    profile = SearchProfile.parse(DEFAULTS)
+    key = profile.identity()
+    now = clock.now()
+    old = (now - timedelta(days=2)).isoformat()
+    with closing(open_profiles(tmp_path / "db")) as db, db:
+        db.executemany(
+            "INSERT INTO search_candidates(scope,post,first_seen,uncertain) VALUES(?,?,?,0)",
+            [(key, str(n), now.isoformat()) for n in range(1000)]
+            + [(key, "1000", old), ("other", "1001", old), (key, "1002", old)],
+        )
+        db.execute("UPDATE search_candidates SET unavailable=1 WHERE post='1002'")
+        db.execute(
+            "UPDATE search_candidates SET retry_after_utc=? WHERE post='1000'",
+            ((now + timedelta(hours=1)).isoformat(),),
+        )
+    with closing(open_profiles(tmp_path / "db")) as db:
+        report = monitor(
+            db,
+            profile,
+            None,
+            tmp_path,
+            now,
+            SimpleNamespace(stopped=lambda: True),
+            now=clock.now,
+            session_only=True,
+        )
+    assert report["monitor_cycles"] == 0
+    assert report["queue_change"] == dict(
+        initial=1001,
+        final=1001,
+        delta=0,
+        completed=0,
+        unavailable=0,
+        retry_waiting=1,
+        oldest_wait_seconds=172800,
+    )
 
 
 def test_session_only_filters_list_and_body_and_preserves_queue(browser, tmp_path):
@@ -381,3 +429,62 @@ def test_until_session_save_finishes_cycle_with_a_real_new_file(browser, tmp_pat
         assert report["saved_files"] == report["session_post_saved_files"] == saved
         files = list(tmp_path.rglob("fresh.PNG"))
         assert len(files) == saved and all(path.read_bytes() == image for path in files)
+
+
+def test_monitor_processes_fresh_and_old_posts_with_over_1000_pending(browser, tmp_path):
+    from test_search_backlog import Panel, seed
+
+    clock = Clock()
+    profile = SearchProfile.parse(DEFAULTS)
+    started = clock.now() - timedelta(days=2)
+    stamp = "2026.11.29 09:00:00"
+    prefix = "https://gall.dcinside.com/board/view/?id=comic_new6&no="
+    opened = []
+
+    def serve(route):
+        url = route.request.url
+        if url == profile.url():
+            rows = "".join(
+                f'<tr class="ub-content"><td class="gall_num">{n}</td><td class="gall_tit">'
+                f'<a href="{prefix}{n}">글</a></td><td class="gall_writer">닉</td>'
+                f'<td class="gall_date" title="{stamp}">09:00</td></tr>'
+                for n in range(1010, 1004, -1)
+            )
+            body = f'<table class="gall_list">{rows}</table>'
+        elif url.startswith(prefix):
+            opened.append(int(url.removeprefix(prefix)))
+            body = (
+                f'<div class="gallview_head"><span class="gall_date" title="{stamp}">09:00</span>'
+                '<span class="gall_writer" data-nick="닉"></span>'
+                '<span class="title_subject">글</span></div><div class="write_div">본문</div>'
+            )
+        else:
+            route.abort()
+            return
+        route.fulfill(content_type="text/html; charset=utf-8", body=body)
+
+    with browser.new_context() as ctx, closing(open_profiles(tmp_path / "db")) as db:
+        seed(db, profile, started, range(1, 1002))
+        ctx.route("**/*", serve)
+        report = monitor(
+            db,
+            profile,
+            ctx.new_page(),
+            tmp_path,
+            clock.now(),
+            Panel(clock),
+            cycle_limit=1,
+            now=clock.now,
+        )
+        assert report["status"] == "monitor_completed", report
+        assert opened == [1010, 1, 2]
+        assert report["new_candidates"] == 6
+        assert report["queue_change"] == dict(
+            initial=1001,
+            final=1004,
+            delta=3,
+            completed=3,
+            unavailable=0,
+            retry_waiting=0,
+            oldest_wait_seconds=int((clock.now() - started).total_seconds()),
+        )

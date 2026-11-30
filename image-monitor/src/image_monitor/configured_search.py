@@ -1124,7 +1124,11 @@ def _inspect_candidate(
                 for stable, outcome in outcomes.items()
             ],
         )
-        db.execute("DELETE FROM search_candidates WHERE scope=? AND post=?", (key, post_id))
+        removed = db.execute(
+            "DELETE FROM search_candidates WHERE scope=? AND post=?", (key, post_id)
+        )
+    if session_started_at is not None:
+        result["queue_completed"] = removed.rowcount
     result.update(
         recorded_images=len(images),
         observed_image_responses=seen_responses,
@@ -1411,7 +1415,19 @@ def summary_ko(result):
             text += f" 기록된 구간 누적 {result['unresolved_windows']}회."
             if "remaining_gaps" in result:
                 text += f" 현재 미확인 구간 {result['remaining_gaps']}건."
-        if "pending_candidates" in result:
+        if change := result.get("queue_change"):
+            text += (
+                f" 전체 대기 글은 시작 {change['initial']}건 → 종료 {change['final']}건"
+                f" (증감 {change['delta']:+d}건). 신규 등록 {result['new_candidates']}건, "
+                f"본문 판정 완료 {change['completed']}건, "
+                f"열 수 없어 제외 {change['unavailable']}건."
+                f" 남은 글 중 재시도 시각 대기 {change['retry_waiting']}건."
+            )
+            if (seconds := change["oldest_wait_seconds"]) is not None:
+                hours, remainder = divmod(seconds, 3600)
+                minutes, seconds = divmod(remainder, 60)
+                text += f" 남은 글의 최장 대기 시간은 {hours}시간 {minutes}분 {seconds}초입니다."
+        elif "pending_candidates" in result:
             text += f" 전체 대기 후보 {result['pending_candidates']}건."
         if "session_pending_candidates" in result:
             text += f" 이 중 이번 실행의 새 글 후보 {result['session_pending_candidates']}건."

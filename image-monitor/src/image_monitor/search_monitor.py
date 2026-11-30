@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from image_monitor import PUBLIC_VERSION
 from image_monitor.configured_search import _pending_count, preview
 from image_monitor.paths import SEOUL
+from image_monitor.search_gap import recover_gap
 
 PANEL = """<!doctype html><html lang="ko"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';
@@ -116,6 +117,32 @@ def _queue_change(db, scope, initial, completed, unavailable, finished):
     )
 
 
+def _run_gap_turn(db, profile, page, panel, report, now):
+    gap = recover_gap(db, profile, page, panel, max_pages=2, now=now)
+    report["last_gap_turn"] = gap
+    report["gap_turns"] += 1
+    report["gap_pages"] += gap["list_pages"]
+    report["gap_new_candidates"] += gap["new_candidates"]
+    report["gaps_connected"] += int(gap["status"] == "gap_connected")
+    report["list_pages"] += gap["list_pages"]
+    report["new_candidates"] += gap["new_candidates"]
+    report["remaining_gaps"] = gap["remaining_gaps"]
+    report["pending_candidates"] = _pending_count(db, profile.identity())
+    if "next_request_kst" in gap:
+        report["next_request_kst"] = gap["next_request_kst"]
+    if gap["status"] in {
+        "no_open_gap",
+        "gap_continues",
+        "gap_seeking",
+        "gap_connected",
+        "gap_unconfirmed",
+        "gap_restart",
+    }:
+        return True
+    report["status"] = gap["status"]
+    return False
+
+
 def monitor(
     db,
     profile,
@@ -154,6 +181,10 @@ def monitor(
         image_save_counts={},
         head_checks={},
         missing_post_outcomes={},
+        gap_turns=0,
+        gap_pages=0,
+        gaps_connected=0,
+        gap_new_candidates=0,
         followup_pages=0,
         third_pages=0,
         third_new_candidates=0,
@@ -203,6 +234,7 @@ def monitor(
             batch=True,
             prefer_fresh=True,
             session_only=session_only,
+            reserve_gap_turn=not session_only and (report["monitor_cycles"] + 1) % 3 == 0,
             now=now,
             sleep=panel.wait,
             stop_requested=panel.stopped,
@@ -289,6 +321,10 @@ def monitor(
                 report[field] = turn[field]
         if turn["status"] != "page_checked":
             report["status"] = turn["status"]
+            break
+        if turn.get("gap_turn_reserved") and not _run_gap_turn(
+            db, profile, page, panel, report, now
+        ):
             break
         reached_save = until_session_save and report["session_post_saved_files"] > 0
         if reached_save or report["monitor_cycles"] == cycle_limit:

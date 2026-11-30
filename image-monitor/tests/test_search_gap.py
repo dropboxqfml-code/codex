@@ -15,6 +15,7 @@ from image_monitor.configured_search import (
     summary_ko,
 )
 from image_monitor.search_gap import recover_gap
+from image_monitor.search_monitor import monitor
 
 
 @pytest.mark.parametrize(
@@ -31,6 +32,11 @@ from image_monitor.search_gap import recover_gap
         "seek_stop",
         "long_seek",
         "bad_seek",
+        "monitor",
+        "monitor_continuous",
+        "monitor_rate_limit",
+        "monitor_stop",
+        "session_only",
     ],
 )
 def test_revisit_saved_gap(browser, tmp_path, scenario):
@@ -51,6 +57,16 @@ def test_revisit_saved_gap(browser, tmp_path, scenario):
             db.execute(
                 "INSERT INTO inspected_posts VALUES(?,?,?,?,?)",
                 (key, "40", clock.now().isoformat(), "in_range", 0),
+            )
+    scheduled = scenario.startswith("monitor") or scenario == "session_only"
+    if scheduled:
+        with closing(open_profiles(path)) as db, db:
+            db.execute(
+                "UPDATE search_list_heads SET posts=? WHERE scope=?", ('["90"]', profile.identity())
+            )
+            db.executemany(
+                "INSERT INTO search_candidates(scope,post,first_seen,uncertain) VALUES(?,?,?,0)",
+                [(profile.identity(), str(n), clock.now().isoformat()) for n in range(101, 121)],
             )
     pages = {1: [90, 80], 2: [72, 70, 69], 3: [69, 60, 61], 4: [50, 40, 30]}
     if scenario == "older_only":
@@ -77,7 +93,11 @@ def test_revisit_saved_gap(browser, tmp_path, scenario):
         if url.startswith(prefix):
             post = int(url.removeprefix(prefix))
             docs.append(post)
-            body = f'<img src="{picture}">' if post == 50 else ""
+            body = (
+                f'<img src="{picture}">'
+                if post == 50 or (scenario == "monitor_continuous" and post == 99)
+                else ""
+            )
             route.fulfill(
                 content_type="text/html; charset=utf-8",
                 body='<div class="gallview_head"><span class="gall_writer" data-nick="닉"></span>'
@@ -89,8 +109,12 @@ def test_revisit_saved_gap(browser, tmp_path, scenario):
         n = int(parse_qs(urlsplit(url).query)["page"][0])
         assert url == profile.url().replace("page=1", f"page={n}")
         hits.append(n)
+        if scenario == "monitor_continuous" and n == 2 and 99 not in pages[1]:
+            pages[1].insert(0, 99)
         if not failed and (
-            (n == 3 and scenario == "limited") or (moved and n == 4 and scenario == "seek_limited")
+            (scenario == "monitor_rate_limit" and n == 2)
+            or (n == 3 and scenario == "limited")
+            or (moved and n == 4 and scenario == "seek_limited")
         ):
             failed = True
             route.fulfill(status=429, headers={"Retry-After": "600"}, body="wait")
@@ -121,6 +145,82 @@ def test_revisit_saved_gap(browser, tmp_path, scenario):
                 assert result["saved_files"] == result["detail_pages"] == 0
                 assert summary_ko(result)
                 return result
+
+        if scheduled:
+
+            def watch(*, only=False, cycles=3):
+                with closing(open_profiles(path)) as db:
+                    return monitor(
+                        db,
+                        profile,
+                        page,
+                        tmp_path,
+                        clock.now(),
+                        panel,
+                        cycle_limit=cycles,
+                        session_only=only,
+                        now=clock.now,
+                    )
+
+            if scenario == "monitor_continuous":
+                result = watch(cycles=10)
+                assert result["status"] == "monitor_completed"
+                assert result["first_list_requests"] == 10 and result["gap_turns"] == 3
+                assert result["gap_pages"] == 6 and result["list_pages"] == 16
+                assert result["gaps_connected"] == 1 and result["remaining_gaps"] == 0
+                assert result["gap_new_candidates"] == 4
+                assert result["max_first_list_interval_seconds"] == 240
+                assert docs[7] == 99 and docs.count(99) == 1
+                assert result["session_post_saved_files"] >= 1
+                assert hits == [1, 1, 1, 1, 2, 1, 1, 1, 2, 3, 1, 1, 1, 3, 4, 1]
+                return
+
+            if scenario == "monitor_stop":
+
+                def stop_after_gap_first(seconds):
+                    if len(hits) == 4:
+                        panel.stop = True
+                    else:
+                        clock.sleep(seconds)
+
+                panel.wait = stop_after_gap_first
+
+            result = watch(only=scenario == "session_only")
+            assert result["first_list_requests"] == 3
+            if scenario == "session_only":
+                assert result["gap_turns"] == 0 and hits == [1, 1, 1]
+                return
+            assert result["gap_turns"] == 1 and len(docs) == 7
+            assert result["followup_pages"] == 0 and result["remaining_gaps"] == 1
+            assert "미확인 구간 1회 재확인" in summary_ko(result)
+            if scenario in {"monitor_rate_limit", "monitor_stop"}:
+                assert result["gap_pages"] == 1 and result["list_pages"] == 4
+                if scenario == "monitor_stop":
+                    assert result["status"] == "cancelled" and hits == [1, 1, 1, 1]
+                    panel = Panel(clock)
+                else:
+                    assert result["status"] == "server_wait" and hits == [1, 1, 1, 1, 2]
+                    assert watch()["status"] == "waiting" and len(hits) == 5
+                    clock.sleep(600)
+                resumed = watch()
+                assert resumed["last_gap_turn"]["resume_page"] == 1
+                assert resumed["status"] == "monitor_completed"
+                return
+            assert hits == [1, 1, 1, 1, 2] and result["list_pages"] == 5
+            assert result["gap_pages"] == 2 and result["gap_new_candidates"] == 1
+            assert result["new_candidates"] == 3 and result["queue_change"]["delta"] == -4
+            assert result["max_first_list_interval_seconds"] == 240
+            pages[1].insert(0, 99)
+            resumed = watch()
+            assert docs[7] == 99 and hits[-5:] == [1, 1, 1, 2, 3]
+            assert resumed["last_gap_turn"]["resume_page"] == 2
+            assert resumed["gap_new_candidates"] == 2
+            last = watch()
+            assert hits[-5:] == [1, 1, 1, 3, 4]
+            assert last["gaps_connected"] == 1 and last["remaining_gaps"] == 0
+            assert last["gap_new_candidates"] == 1 and last["status"] == "monitor_completed"
+            assert watch()["gap_turns"] == 0
+            return
 
         if scenario == "stop":
 

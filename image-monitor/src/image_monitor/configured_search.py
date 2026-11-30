@@ -617,6 +617,7 @@ def preview(
     batch=False,
     prefer_fresh=False,
     session_only=False,
+    reserve_gap_turn=False,
     stop_requested=None,
 ):
     """Read the current search under its lease, then collect a bounded set of queued posts."""
@@ -699,6 +700,9 @@ def preview(
         ):
             return result
     limit = 3 if batch else 1
+    if reserve_gap_turn and result.get("head_check") == "overlap" and result["remaining_gaps"]:
+        limit = 1
+        result["gap_turn_reserved"] = True
     eligible_at = now().astimezone(UTC).isoformat()
     if session_only:
         rows = db.execute(
@@ -1443,6 +1447,12 @@ def summary_ko(result):
             text += (
                 f" 셋째 쪽 확인 {result['third_pages']}회, "
                 f"그 쪽에서 새로 등록한 글 {result['third_new_candidates']}건."
+            )
+        if result.get("gap_turns"):
+            text += (
+                f" 감시 중 미확인 구간 {result['gap_turns']}회 재확인, "
+                f"목록 {result['gap_pages']}쪽, 신규 후보 {result['gap_new_candidates']}건, "
+                f"연결한 구간 {result['gaps_connected']}건."
             )
         if result.get("unresolved_windows"):
             text += f" 기록된 구간 누적 {result['unresolved_windows']}회."

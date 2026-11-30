@@ -20,7 +20,7 @@ def gap_post_range(previous, current):
     return min(endpoints), max(endpoints)
 
 
-def recover_gap(db, profile, page, panel, *, now=lambda: datetime.now(UTC)):
+def recover_gap(db, profile, page, panel, *, max_pages=None, now=lambda: datetime.now(UTC)):
     scope = profile.identity()
     remaining = db.execute("SELECT count(*) " + OPEN_GAPS, (scope,)).fetchone()[0]
     result = dict(
@@ -98,11 +98,15 @@ def recover_gap(db, profile, page, panel, *, now=lambda: datetime.now(UTC)):
     if saved_url:
         result["resume_page"] = number
     budget = RESUMED_PAGE_BUDGET if started and checkpoint else PAGE_BUDGET
+    if max_pages is not None:
+        budget = min(budget, max_pages)
     result["page_budget"] = budget
     for _ in range(budget):
         target = validate_list_url(url, search_type=profile.search)
         number = target["page"]
-        panel.update(f"검색 목록 {number}쪽 확인 중 · 이번 신규 후보 {result['new_candidates']}건")
+        panel.update(
+            f"미확인 구간 · 검색 목록 {number}쪽 확인 중 · 신규 후보 {result['new_candidates']}건"
+        )
         listing = _read_list(db, profile, page, url, result, now, panel.wait, panel.stopped)
         if listing is None:
             return result

@@ -50,6 +50,13 @@ Windows에서 사용자가 고른 갤러리와 검색 조건에 맞는 **새 게
 
 본문 순번은 메타데이터와 하위 폴더에 둔다. 같은 글에서 두 이미지가 모두 ‘사진.jpg’를 제안해도 각 파일의 이름과 내용을 보존한다. 초기안의 ‘002/사진.jpg’는 이를 설명하는 예시다. 현재 설정 기반 수집은 모든 이미지를 글 안의 순번별 폴더에 배치하므로 ‘image-1/사진.jpg’와 ‘image-2/사진.jpg’로 공존할 수 있다. 기존 ‘001.webp’ 형식으로 저장한 자료는 원래 경로와 열람 기록을 보존하는 것이 호환 기준이다. [현재 저장 경로와 파일 대조](../src/image_monitor/recorded_save.py)
 
+### 우클릭과 백그라운드 저장 비교 시험
+
+1. **우클릭 저장본을 만든다.** alpha.39는 저장 창에서 읽은 이름을 기록하고 최종 파일에는 본문 순번을 붙였다. 목표는 사용자가 제안명을 수정하지 않고 저장했을 때 디스크에 생기는 이름을 보존하는 것이다. 저장 창에서 확장자가 숨겨졌다면 저장 후 디스크에서 실제 확장자까지 확인한다. [alpha.39 저장 창](https://github.com/dropboxqfml-code/codex/blob/347640cd00b06085578dadcdb01cf188241598bc/image-monitor/src/image_monitor/native_ui.py#L743-L755) · [당시 최종 파일명 처리](https://github.com/dropboxqfml-code/codex/blob/347640cd00b06085578dadcdb01cf188241598bc/image-monitor/src/image_monitor/artifact_files.py#L275-L290)
+2. **같은 본문 이미지를 두 방법으로 대조한다.** 같은 브라우저에서 서로 다른 빈 폴더 두 곳을 사용한다. 한 곳에는 실제 우클릭 저장본을, 다른 곳에는 백그라운드 저장본을 두고 디스크의 전체 파일명(대소문자·확장자 포함)과 SHA-256을 비교한다. 한글 파일명, 저장 창에서 확장자가 숨겨진 경우, 한 글에 여러 이미지가 있는 경우를 포함한다. 이름과 내용이 모두 일치한 유형부터 백그라운드 저장을 적용한다.
+
+초기에 후보로 검토한 Playwright의 `Download.suggested_filename`은 다운로드 작업에 대해 브라우저가 제안한 이름이다. 그 값이나 이미지 URL의 끝부분만으로 우클릭 제안명 일치를 확정할 수 없다. 현재 설정 기반 수집은 표시된 본문 이미지의 응답 바이트와 파일명 근거를 이용한다. [Playwright 다운로드 API](https://playwright.dev/python/docs/api/class-download#download-suggested-filename) · [현재 수집 경로](../src/image_monitor/recorded_save.py)
+
 **검증 범위.** alpha.69의 사용자 Windows Chrome 시험에서 이미지 한 장의 디스크 파일명과 우클릭 제안명이 완전히 일치했고, 디스크 파일과 현재 본문 응답의 해시도 일치했다. 수집 당시와 현재의 응답 파일명 역시 디스크 이름과 일치했다. 브라우저와 이미지 유형별 시험을 이어가며, Edge의 실사이트 파일명·저장·재시작 인수는 별도로 확인한다. alpha.70의 삭제 안내 후 다음 글로 진행하는 경로는 로컬 Chromium에서 확인했고 사용자 PC의 해당 버전 시험은 대기 중이다. [Windows 시험 및 재현 기록](validation.md)
 
 ## 5. 구현 순서와 완료 기준

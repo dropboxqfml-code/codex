@@ -1,5 +1,6 @@
 import sqlite3
 from contextlib import closing
+from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -188,3 +189,103 @@ def test_monitor_prioritizes_new_post_and_preserves_backlog(browser, tmp_path, e
         assert report["pending_candidates"] == remaining
         assert db.execute("SELECT COUNT(*) FROM search_candidates").fetchone()[0] == remaining
         assert len(list((tmp_path / "saved-images").rglob("name.PNG"))) == saved
+
+
+def test_session_only_filters_list_and_body_and_preserves_queue(browser, tmp_path):
+    from test_search_backlog import Panel, seed
+
+    clock = Clock()
+    clock.sleep(0.5)
+    profile = SearchProfile.parse(DEFAULTS)
+    url = "https://gall.dcinside.com/board/view/?id=comic_new6&no="
+    picture = "https://images.example/new.png"
+    image = fixture_assets("session")["/render-first.png"][1]
+    old = "2026.11.28 20:00:00"
+    boundary = "2026.11.29 09:00:00"
+    new = "2026.11.29 09:00:10"
+    future = "2026.12.01 09:00:00"
+    lists = []
+    hits = []
+    rows = [
+        [(11, old), (10, boundary)],
+        [(19, new), (18, new), (17, new), (16, new), (15, new), (14, future), (11, old)],
+        [(19, new), (11, old)],
+    ]
+
+    def serve(route):
+        if route.request.url == profile.url():
+            entries = rows[min(len(lists), len(rows) - 1)]
+            lists.append(clock.now())
+            content = "".join(
+                f'<tr class="ub-content"><td class="gall_num">{n}</td><td class="gall_tit">'
+                f'<a href="{url}{n}">글</a></td><td class="gall_writer">닉</td>'
+                f'<td class="gall_date" title="{stamp}">09:00</td></tr>'
+                for n, stamp in entries
+            )
+            route.fulfill(
+                content_type="text/html; charset=utf-8",
+                body=f'<table class="gall_list">{content}</table>',
+            )
+        elif route.request.url == picture:
+            route.fulfill(
+                content_type="image/png",
+                body=image,
+                headers={"Content-Disposition": 'inline; filename="body.PNG"'},
+            )
+        else:
+            n = int(route.request.url.removeprefix(url))
+            hits.append(n)
+            stamp = {19: old, 18: boundary}.get(n, new)
+            route.fulfill(
+                content_type="text/html; charset=utf-8",
+                body=f'<div class="gallview_head"><span class="gall_writer" data-nick="닉"></span>'
+                f'<span class="gall_date" title="{stamp}"></span>'
+                '<span class="title_subject">글</span>'
+                f'</div><div class="write_div"><img src="{picture}"></div>',
+            )
+
+    with closing(open_profiles(tmp_path / "db")) as db, browser.new_context() as ctx:
+        seed(db, profile, clock.now() - timedelta(days=2), [7, 16])
+        with db:
+            db.execute(
+                "UPDATE search_candidates SET retry_after_utc=? WHERE post='16'",
+                ((clock.now() + timedelta(days=1)).isoformat(),),
+            )
+        ctx.route("**/*", serve)
+        page = ctx.new_page()
+
+        def run(limit):
+            return monitor(
+                db,
+                profile,
+                page,
+                tmp_path,
+                clock.now(),
+                Panel(clock),
+                now=clock.now,
+                session_only=True,
+                cycle_limit=limit,
+            )
+
+        report = run(3)
+        assert len(lists) == 3 and hits == [19, 18, 17, 15]
+        assert report["session_skipped_posts"] == 2
+        assert report["session_pending_candidates"] == 1
+        assert report["status"] == "monitor_completed"
+        assert report["session_post_saved_files"] == report["saved_files"] == 2
+        assert set(db.execute("SELECT post FROM search_candidates")) == {
+            ("7",),
+            ("10",),
+            ("11",),
+            ("14",),
+            ("16",),
+            ("18",),
+            ("19",),
+        }
+        assert {row[0] for row in db.execute("SELECT post FROM inspected_posts")} == {"15", "17"}
+        files = list(tmp_path.rglob("body.PNG"))
+        assert len(files) == 2 and all(path.read_bytes() == image for path in files)
+        assert "이번 실행의 새 글 후보 1건" in summary_ko(report)
+        # A second monitor run on the same connection gets its own start time.
+        again = run(1)
+        assert again["session_pending_candidates"] == again["detail_pages"] == 0

@@ -331,14 +331,24 @@ def _pending_count(db, key):
     ).fetchone()[0]
 
 
-def _queue_rows(db, key, rows, bounds, first_seen, result, prefer_fresh=False):
+def _queue_rows(db, key, rows, bounds, first_seen, result, prefer_fresh=False, session_start=None):
     fresh = []
+    list_end = (
+        datetime.fromisoformat(first_seen) + timedelta(microseconds=1) if session_start else None
+    )
     result["picture_marker_rows"] = 0
     with db:
         for row in rows:
             post_id = row["post_id"]
-            decision = classify(_published(row["published_at_raw"])[0], bounds)
+            stamp = _published(row["published_at_raw"])[0]
+            decision = classify(stamp, bounds)
             result[decision] += 1
+            session_match = (
+                session_start is not None
+                and classify(stamp, (session_start, list_end)) == "in_range"
+            )
+            if session_start is not None and (not session_match or decision != "in_range"):
+                db.execute("DELETE FROM session_posts WHERE post=? AND rejected=0", (post_id,))
             if decision == "outside":
                 continue
             inserted = db.execute(
@@ -348,6 +358,13 @@ def _queue_rows(db, key, rows, bounds, first_seen, result, prefer_fresh=False):
                 (key, post_id, first_seen, decision == "unknown", key, post_id),
             )
             result["new_candidates"] += inserted.rowcount
+            if session_match and decision == "in_range":
+                db.execute(
+                    """INSERT OR IGNORE INTO session_posts(post)
+                       SELECT post FROM search_candidates
+                       WHERE scope=? AND post=? AND unavailable=0""",
+                    (key, post_id),
+                )
             if row.get("picture_marker") is True:
                 result["picture_marker_rows"] += 1
                 db.execute(
@@ -360,7 +377,19 @@ def _queue_rows(db, key, rows, bounds, first_seen, result, prefer_fresh=False):
     return fresh
 
 
-def _check_head(db, profile, page, listing, present, bounds, result, now, sleep, stop_requested):
+def _check_head(
+    db,
+    profile,
+    page,
+    listing,
+    present,
+    bounds,
+    result,
+    now,
+    sleep,
+    stop_requested,
+    session_start=None,
+):
     key = profile.identity()
     row = db.execute(
         "SELECT posts,unresolved FROM search_list_heads WHERE scope=?", (key,)
@@ -401,7 +430,15 @@ def _check_head(db, profile, page, listing, present, bounds, result, now, sleep,
                 result["status"] = "list_requires_review"
                 return False
             counts = dict(new_candidates=0, in_range=0, outside=0, unknown=0)
-            _queue_rows(db, key, listing["rows"], bounds, now().isoformat(), counts)
+            _queue_rows(
+                db,
+                key,
+                listing["rows"],
+                bounds,
+                now().isoformat(),
+                counts,
+                session_start=session_start,
+            )
             result[f"{position}_page"] = counts
             result["picture_marker_rows"] += counts["picture_marker_rows"]
             result["new_candidates"] += counts["new_candidates"]
@@ -445,6 +482,7 @@ def preview(
     collect_root=None,
     batch=False,
     prefer_fresh=False,
+    session_only=False,
     stop_requested=None,
 ):
     """Read the current search under its lease, then collect a bounded set of queued posts."""
@@ -498,17 +536,40 @@ def preview(
     checked = "page_checked" if listing["rows_complete"] else "partial_page"
     result["new_candidates"] = 0
     present = {row["post_id"] for row in listing["rows"]}
-    fresh = _queue_rows(db, key, listing["rows"], bounds, now().isoformat(), result, prefer_fresh)
+    session_start = accepted_at if session_only else None
+    fresh = _queue_rows(
+        db, key, listing["rows"], bounds, now().isoformat(), result, prefer_fresh, session_start
+    )
     result["pending_candidates"] = _pending_count(db, key)
     if prefer_fresh and present and listing["rows_complete"]:
         if not _check_head(
-            db, profile, page, listing, present, bounds, result, now, sleep, stop_requested
+            db,
+            profile,
+            page,
+            listing,
+            present,
+            bounds,
+            result,
+            now,
+            sleep,
+            stop_requested,
+            session_start,
         ):
             return result
     limit = 3 if batch else 1
     eligible_at = now().astimezone(UTC).isoformat()
-    candidates = _queued_candidates(db, key, eligible_at, limit)
-    if prefer_fresh:
+    if session_only:
+        rows = db.execute(
+            """SELECT c.post FROM session_posts s JOIN search_candidates c ON c.post=s.post
+               WHERE c.scope=? AND s.rejected=0 AND c.unavailable=0 AND c.retry_after_utc<=?
+               ORDER BY c.attempts, c.picture_marker DESC, length(c.post) DESC, c.post DESC
+               LIMIT ?""",
+            (key, eligible_at, limit),
+        )
+        candidates = {post: "session" for (post,) in rows}
+    else:
+        candidates = _queued_candidates(db, key, eligible_at, limit)
+    if prefer_fresh and not session_only:
         priority = {}
         newest = max(fresh, key=int) if fresh else ""
         if newest:
@@ -542,6 +603,7 @@ def preview(
         present=present,
         prefer_fresh=prefer_fresh,
         session_started_at=accepted_at if prefer_fresh else None,
+        session_only=session_only,
     )
 
 
@@ -676,6 +738,7 @@ def _collect_candidates(
     present=None,
     prefer_fresh=False,
     session_started_at=None,
+    session_only=False,
     panel=None,
 ):
     result["status"] = checked
@@ -710,14 +773,18 @@ def _collect_candidates(
                 now,
                 sleep,
                 session_started_at,
+                session_only,
             )
         except Exception as error:
             if not batch:
                 raise
             record_failure(turn, error)
         if turn["status"] == "page_checked":
-            if turn.get("missing_post_outcome") != "deferred":
+            if turn.get("missing_post_outcome") != "deferred" and not turn.get("session_skipped"):
                 result["pending_candidates"] -= 1
+                if session_only:
+                    with db:
+                        db.execute("DELETE FROM session_posts WHERE post=?", (post_id,))
             turn["status"] = checked
         if not batch:
             return result | turn
@@ -767,7 +834,17 @@ def _defer_post(db, key, post_id, observed):
 
 
 def _inspect_candidate(
-    db, profile, page, post_id, bounds, result, collect_root, now, sleep, session_started_at
+    db,
+    profile,
+    page,
+    post_id,
+    bounds,
+    result,
+    collect_root,
+    now,
+    sleep,
+    session_started_at,
+    session_only,
 ):
     key = profile.identity()
     path = LIST_PATHS[profile.kind].replace("/lists/", "/view/")
@@ -815,6 +892,20 @@ def _inspect_candidate(
             )
             stamp = _published(published)[0]
             decision = classify(stamp, bounds)
+            if session_only:
+                session_date = classify(
+                    stamp, (session_started_at, now() + timedelta(microseconds=1))
+                )
+                result["session_date_decision"] = session_date
+                if session_date != "in_range" or decision != "in_range":
+                    with db:
+                        db.execute("UPDATE session_posts SET rejected=1 WHERE post=?", (post_id,))
+                    result.update(
+                        status="page_checked",
+                        post_date_decision=decision,
+                        session_skipped=True,
+                    )
+                    return result
             if decision == "in_range":
                 post = inspect_post(
                     page, expected_url=expected, observed_at=now(), include_dccon=False
@@ -824,7 +915,7 @@ def _inspect_candidate(
                 counts = post["image_counts"]
             if validate_post_url(page.url)["canonical_url"] != expected:
                 raise ValueError("Post identity changed")
-            if session_started_at is not None and decision == "in_range":
+            if session_started_at is not None and decision == "in_range" and not session_only:
                 result["session_date_decision"] = classify(stamp, (session_started_at, None))
             if read is not None and decision == "in_range" and not counts["pending"]:
                 outcomes = collect_images(
@@ -978,6 +1069,8 @@ def run_setup(work_root: Path):
                 if cycles in backlog_actions or cycles in {
                     "monitor",
                     "monitor_twice",
+                    "monitor_session",
+                    "monitor_session_twice",
                     "recover_gap",
                 }:
                     from image_monitor.search_monitor import monitor, status_window
@@ -1006,7 +1099,10 @@ def run_setup(work_root: Path):
                             work_root,
                             accepted_at,
                             panel,
-                            cycle_limit=2 if cycles == "monitor_twice" else None,
+                            cycle_limit=2
+                            if cycles in {"monitor_twice", "monitor_session_twice"}
+                            else None,
+                            session_only=cycles in {"monitor_session", "monitor_session_twice"},
                         )
                 if cycles in {"collect_post", "collect_batch"}:
                     return preview(
@@ -1126,6 +1222,10 @@ def summary_ko(result):
             f"{reason} 목록 {result['list_pages']}회, 본문 {result['detail_pages']}건, "
             f"새로 저장 {result['saved_files']}장."
         )
+        if result.get("session_only"):
+            text += (
+                f" 본문 시각이 조건을 충족하지 않아 건너뛴 글 {result['session_skipped_posts']}건."
+            )
         if "session_post_saved_files" in result:
             saved = result["session_post_saved_files"]
             text += f" 이 중 이번 감시 시작 이후 작성이 확인된 글에서 {saved}장을 저장했습니다."
@@ -1141,7 +1241,7 @@ def summary_ko(result):
             text += f" 이미지 확인을 마치지 못해 1시간 재시도로 넘긴 글 {count}건(누적 시도 기준)."
         if reasons := result.get("excluded_image_reasons"):
             text += " " + _excluded_summary(reasons)
-        if "picture_priority_attempts" in result:
+        if "picture_priority_attempts" in result and not result.get("session_only"):
             text += (
                 f" 사진 표시로 우선 선택한 글 {result['picture_priority_attempts']}건 중 "
                 f"본문 이미지를 확인한 글 {result['picture_priority_with_images']}건, "
@@ -1162,7 +1262,9 @@ def summary_ko(result):
             if "remaining_gaps" in result:
                 text += f" 현재 미확인 구간 {result['remaining_gaps']}건."
         if "pending_candidates" in result:
-            text += f" 남은 후보 {result['pending_candidates']}건."
+            text += f" 전체 대기 후보 {result['pending_candidates']}건."
+        if "session_pending_candidates" in result:
+            text += f" 이 중 이번 실행의 새 글 후보 {result['session_pending_candidates']}건."
         if result.get("next_request_kst") and result["status"] in {"waiting", "server_wait"}:
             text += f" 다음 요청 가능 시각 {result['next_request_kst']} (한국 시간)."
         return text

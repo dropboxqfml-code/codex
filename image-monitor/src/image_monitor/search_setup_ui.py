@@ -14,7 +14,8 @@ FORM = """<!doctype html><html lang="ko"><meta charset="utf-8">
 font:16px/1.5 'Malgun Gothic',system-ui,sans-serif} main {max-width:640px;margin:5vh auto;
 background:white;padding:28px 36px;border:1px solid #d6dce3;border-radius:12px}
 h1 {font-size:26px;margin:0 0 6px} p {margin:0 0 20px} label {display:block;font-weight:600}
-input,select,button {font:inherit;padding:8px 10px} input,select {width:100%;margin:4px 0 12px;
+input,select,button {font:inherit;padding:8px 10px}
+input:not([type=checkbox]),select {width:100%;margin:4px 0 12px;
 border:1px solid #8994a2;border-radius:4px;background:white;color:inherit}
 .row {display:grid;grid-template-columns:1fr 1.7fr;gap:12px} [hidden]{display:none}
 button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer}
@@ -44,7 +45,9 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <div style="margin-top:16px"><label>감시 종료<select id="monitor-end">
 <option value="monitor">직접 중지</option>
 <option value="monitor_twice">두 회차 후 자동 종료</option>
-</select></label><button value="monitor">연속 감시 시작</button></div>
+</select></label>
+<label><input type="checkbox" id="session-only"> 이번 실행 후 작성된 글만 수집</label>
+<button value="monitor">연속 감시 시작</button></div>
 <div style="margin-top:16px"><label>대기 글 수집 범위<select id="backlog-scope">
 <option value="collect_backlog">전체 대기 글</option>
 <option value="collect_gap_backlog">최근 연결한 구간</option>
@@ -59,8 +62,11 @@ function dates(){for(const [key,id,show] of [['start','from',f.mode.value!=='new
 f.mode.onchange=dates;f.start.onchange=dates;
 form.onsubmit=e=>{e.preventDefault();window.submission=Object.fromEntries(new FormData(form));
  window.submission.cycles=e.submitter?.value || '1';
- if(window.submission.cycles==='monitor')
-  window.submission.cycles=document.querySelector('#monitor-end').value;
+ if(window.submission.cycles==='monitor'){
+  const twice=document.querySelector('#monitor-end').value==='monitor_twice';
+  const session=document.querySelector('#session-only').checked;
+  window.submission.cycles=(session?'monitor_session':'monitor')+(twice?'_twice':'');
+ }
  if(window.submission.cycles==='collect_backlog')
   window.submission.cycles=document.querySelector('#backlog-scope').value;
  window.submission.start ||= '';window.submission.end ||= '';
@@ -118,6 +124,8 @@ def choose_profile(driver, executables, settings):
                     "collect_gap_retries",
                     "monitor",
                     "monitor_twice",
+                    "monitor_session",
+                    "monitor_session_twice",
                 }:
                     return SearchProfile.parse(fields), datetime.now(UTC), cycles
                 if cycles not in ("1", "2"):

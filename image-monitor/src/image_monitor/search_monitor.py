@@ -94,7 +94,16 @@ def status_window(driver, executable, *, activity="monitor"):
 
 
 def monitor(
-    db, profile, page, root, accepted_at, panel, *, cycle_limit=None, now=lambda: datetime.now(UTC)
+    db,
+    profile,
+    page,
+    root,
+    accepted_at,
+    panel,
+    *,
+    cycle_limit=None,
+    session_only=False,
+    now=lambda: datetime.now(UTC),
 ):
     if cycle_limit is not None and (type(cycle_limit) is not int or cycle_limit < 1):
         raise ValueError("감시 회차는 양의 정수여야 합니다.")
@@ -121,6 +130,13 @@ def monitor(
         picture_priority_with_images=0,
         picture_priority_saved_files=0,
     )
+    if session_only:
+        # One connection owns the current monitor. A new run starts a new date window.
+        with db:
+            db.execute("""CREATE TEMP TABLE IF NOT EXISTS session_posts (
+                          post TEXT PRIMARY KEY, rejected INTEGER NOT NULL DEFAULT 0)""")
+            db.execute("DELETE FROM session_posts")
+        report.update(session_only=True, session_skipped_posts=0)
     if cycle_limit is not None:
         report["cycle_limit"] = cycle_limit
     while not panel.stopped():
@@ -145,11 +161,18 @@ def monitor(
             collect_root=root,
             batch=True,
             prefer_fresh=True,
+            session_only=session_only,
             now=now,
             sleep=panel.wait,
             stop_requested=panel.stopped,
         )
+        if session_only:
+            report["session_pending_candidates"] = db.execute(
+                "SELECT count(*) FROM session_posts WHERE rejected=0"
+            ).fetchone()[0]
         for post in turn["post_results"]:
+            if post.get("session_skipped"):
+                report["session_skipped_posts"] += 1
             if post.get("session_date_decision") == "in_range":
                 report["session_post_saved_files"] += post["saved_files"]
             if post["status"] == "images_pending" and "post_retry_after_kst" in post:

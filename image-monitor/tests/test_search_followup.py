@@ -145,7 +145,9 @@ def test_followup_from_saved_head(browser, tmp_path, scenario):
                 assert set(json.loads(gaps[0][1])) == set(later)
 
 
-@pytest.mark.parametrize("end", ["overlap", "gap", "wrong_scope", "retry", "stop", "collect"])
+@pytest.mark.parametrize(
+    "end", ["overlap", "gap", "wrong_scope", "retry", "stop", "collect", "session_collect"]
+)
 def test_monitor_reaches_third_page_only_through_verified_link(browser, tmp_path, end):
     from image_monitor.configured_search import summary_ko
     from image_monitor.search_monitor import monitor
@@ -154,6 +156,7 @@ def test_monitor_reaches_third_page_only_through_verified_link(browser, tmp_path
     clock = Clock()
     pages = [profile.url().replace("page=1", f"page={n}") for n in range(1, 5)]
     stamp = "2026.11.29 09:00:10"
+    collecting = end in {"collect", "session_collect"}
     seen = []
     interrupted = end in {"stop", "retry"}
 
@@ -164,7 +167,7 @@ def test_monitor_reaches_third_page_only_through_verified_link(browser, tmp_path
 
     def serve(route):
         url = route.request.url
-        if end == "collect" and url == picture:
+        if collecting and url == picture:
             from test_windows_post_pipeline import fixture_assets
 
             route.fulfill(
@@ -173,7 +176,7 @@ def test_monitor_reaches_third_page_only_through_verified_link(browser, tmp_path
                 headers={"Content-Disposition": 'inline; filename="third.PNG"'},
             )
             return
-        if end == "collect" and url.startswith(post_base):
+        if collecting and url.startswith(post_base):
             post = url.removeprefix(post_base)
             visited.append(post)
             image = f'<img src="{picture}">' if post == "35" else ""
@@ -220,7 +223,7 @@ def test_monitor_reaches_third_page_only_through_verified_link(browser, tmp_path
 
         def wait(self, seconds):
             last = seen[-1] if seen else None
-            if (last == pages[2] and (end != "collect" or len(visited) == 3)) or (
+            if (last == pages[2] and (not collecting or len(visited) == 3)) or (
                 last == pages[1] and (end == "wrong_scope" or (end == "stop" and interrupted))
             ):
                 self.stop = True
@@ -242,7 +245,16 @@ def test_monitor_reaches_third_page_only_through_verified_link(browser, tmp_path
 
         def run():
             with closing(open_profiles(path)) as db:
-                return monitor(db, profile, page, tmp_path, clock.now(), Panel(), now=clock.now)
+                return monitor(
+                    db,
+                    profile,
+                    page,
+                    tmp_path,
+                    clock.now(),
+                    Panel(),
+                    now=clock.now,
+                    session_only=end == "session_collect",
+                )
 
         if interrupted:
             first = run()
@@ -273,3 +285,6 @@ def test_monitor_reaches_third_page_only_through_verified_link(browser, tmp_path
             assert report["picture_priority_saved_files"] == report["saved_files"] == 1
             files = list((tmp_path / "saved-images").rglob("third.PNG"))
             assert len(files) == 1 and "post-35" in files[0].parts
+        if end == "session_collect":
+            assert visited == ["35", "39", "38"]
+            assert report["session_post_saved_files"] == report["saved_files"] == 1

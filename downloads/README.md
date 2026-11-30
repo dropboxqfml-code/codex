@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.65 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.65.zip?raw=1)
+[0.5.0-alpha.66 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.66.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 기존 검색 조건에서 ‘감시 종료’를 ‘두 회차 후 자동 종료’로 바꾸고 ‘이번 실행 후 작성된 글만 수집’을 체크한 뒤 ‘연속 감시 시작’을 누르세요. 결과 TXT에서 이번 감시를 시작한 뒤 작성된 글의 이미지 저장 수를 확인할 수 있습니다.
+ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 기존 검색 조건에서 ‘감시 종료’를 ‘두 회차 후 자동 종료’로 바꾸고 ‘이번 실행 후 작성된 글만 수집’을 체크한 뒤 ‘연속 감시 시작’을 누르세요. 결과 TXT에서 이번 감시의 기준점과 날짜 조건으로 후보 등록을 건너뛴 목록 행 수를 확인할 수 있습니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

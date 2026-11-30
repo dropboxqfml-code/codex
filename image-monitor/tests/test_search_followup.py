@@ -273,7 +273,10 @@ def test_monitor_reaches_third_page_only_through_verified_link(browser, tmp_path
         assert seen == pages[: 3 if third else 2]
         assert report["followup_pages"] == 1 and report["third_pages"] == int(third)
         assert report["third_new_candidates"] == (2 if end == "gap" else int(third))
-        assert report["pending_candidates"] == 4 + report["third_new_candidates"] - len(visited)
+        registered_before_third = 3 if end == "session_collect" else 4
+        assert report["pending_candidates"] == (
+            registered_before_third + report["third_new_candidates"] - len(visited)
+        )
         assert report["unresolved_windows"] == int(end in {"gap", "wrong_scope"})
         status = {"gap": "no_overlap_in_three_pages", "wrong_scope": "no_overlap_in_two_pages"}
         assert report["head_checks"] == {status.get(end, "overlap_on_third"): 1}
@@ -288,3 +291,91 @@ def test_monitor_reaches_third_page_only_through_verified_link(browser, tmp_path
         if end == "session_collect":
             assert visited == ["35", "39", "38"]
             assert report["session_post_saved_files"] == report["saved_files"] == 1
+
+
+@pytest.mark.parametrize("separated", [False, True])
+def test_session_baseline_preserves_history_and_recovers_real_gaps(browser, tmp_path, separated):
+    from datetime import timedelta
+
+    from test_search_backlog import Panel, seed
+
+    from image_monitor.search_monitor import monitor
+
+    clock = Clock()
+    start = clock.now()
+    profile = SearchProfile.parse(DEFAULTS)
+    scope = profile.identity()
+    first = profile.url()
+    second = first.replace("page=1", "page=2")
+    pages = []
+    opened = []
+    old = "2026.11.28 23:00:00"
+    new = "2026.11.29 09:00:20"
+
+    def serve(route):
+        url = route.request.url
+        if url not in (first, second):
+            opened.append(url)
+            route.fulfill(status=404, body="deleted")
+            return
+        pages.append(url)
+        if len(pages) == 1:
+            ids = ["30", "29"]
+        elif url == first:
+            ids = ["33", "32" if separated else "30"]
+        else:
+            ids = ["32", "31"]
+        rows = "".join(
+            f'<tr class="ub-content"><td class="gall_num">{n}</td><td class="gall_tit">'
+            f'<a href="/board/view/?id=comic_new6&no={n}">글</a></td>'
+            '<td class="gall_writer">닉</td>'
+            f'<td class="gall_date" title="{new if n == "33" else old}">09:00</td></tr>'
+            for n in ids
+        )
+        paging = (
+            f'<div class="bottom_paging_box"><a href="{second}">2</a></div>' if url == first else ""
+        )
+        route.fulfill(
+            content_type="text/html; charset=utf-8",
+            body=f'<table class="gall_list">{rows}</table>{paging}',
+        )
+
+    with browser.new_context() as ctx, closing(open_profiles(tmp_path / "db")) as db:
+        seed(db, profile, start - timedelta(days=2), [7])
+        with db:
+            db.execute("INSERT INTO search_list_heads VALUES(?,?,1)", (scope, '["12"]'))
+            db.execute(
+                "INSERT INTO search_unresolved_windows VALUES(?,?,?,?,?)",
+                (scope, start.isoformat(), '["1"]', '["12"]', "no_verified_link"),
+            )
+        ctx.route("**/*", serve)
+        out = monitor(
+            db,
+            profile,
+            ctx.new_page(),
+            tmp_path,
+            start,
+            Panel(clock),
+            cycle_limit=2,
+            session_only=True,
+            now=clock.now,
+        )
+        assert out["status"] == "monitor_completed"
+        assert pages == ([first, first, second] if separated else [first, first])
+        assert len(opened) == 1 and opened[0].endswith("no=33")
+        outcome = "no_overlap_in_two_pages" if separated else "overlap"
+        assert out["head_checks"] == {"session_baseline": 1, outcome: 1}
+        assert out["new_candidates"] == 1 and out["pending_candidates"] == 1
+        assert out["session_filtered_rows"] == (5 if separated else 3)
+        assert set(db.execute("SELECT post FROM search_candidates WHERE unavailable=0")) == {("7",)}
+        assert db.execute("SELECT posts,unresolved FROM search_list_heads").fetchone() == (
+            '["12"]',
+            1 + separated,
+        )
+        recorded = db.execute(
+            "SELECT previous_head,current_head FROM search_unresolved_windows ORDER BY rowid"
+        ).fetchall()
+        assert recorded[0] == ('["1"]', '["12"]')
+        assert len(recorded) == out["remaining_gaps"] == 1 + separated
+        if separated:
+            assert list(map(json.loads, recorded[1])) == [["29", "30"], ["32", "33"]]

@@ -269,15 +269,14 @@ def test_session_only_filters_list_and_body_and_preserves_queue(browser, tmp_pat
 
         report = run(3)
         assert len(lists) == 3 and hits == [19, 18, 17, 15]
+        assert report["session_filtered_rows"] == 5
+        assert report["new_candidates"] == 4
         assert report["session_skipped_posts"] == 2
         assert report["session_pending_candidates"] == 1
         assert report["status"] == "monitor_completed"
         assert report["session_post_saved_files"] == report["saved_files"] == 2
         assert set(db.execute("SELECT post FROM search_candidates")) == {
             ("7",),
-            ("10",),
-            ("11",),
-            ("14",),
             ("16",),
             ("18",),
             ("19",),

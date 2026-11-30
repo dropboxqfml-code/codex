@@ -337,18 +337,22 @@ def _queue_rows(db, key, rows, bounds, first_seen, result, prefer_fresh=False, s
         datetime.fromisoformat(first_seen) + timedelta(microseconds=1) if session_start else None
     )
     result["picture_marker_rows"] = 0
+    if session_start is not None:
+        result.update(session_filtered_rows=0, session_before_start_rows=0)
     with db:
         for row in rows:
             post_id = row["post_id"]
             stamp = _published(row["published_at_raw"])[0]
             decision = classify(stamp, bounds)
             result[decision] += 1
-            session_match = (
-                session_start is not None
-                and classify(stamp, (session_start, list_end)) == "in_range"
-            )
-            if session_start is not None and (not session_match or decision != "in_range"):
+            if session_start is not None and (
+                decision != "in_range" or classify(stamp, (session_start, list_end)) != "in_range"
+            ):
+                result["session_filtered_rows"] += 1
+                if classify(stamp, (session_start, None)) == "outside":
+                    result["session_before_start_rows"] += 1
                 db.execute("DELETE FROM session_posts WHERE post=? AND rejected=0", (post_id,))
+                continue
             if decision == "outside":
                 continue
             inserted = db.execute(
@@ -358,7 +362,7 @@ def _queue_rows(db, key, rows, bounds, first_seen, result, prefer_fresh=False, s
                 (key, post_id, first_seen, decision == "unknown", key, post_id),
             )
             result["new_candidates"] += inserted.rowcount
-            if session_match and decision == "in_range":
+            if session_start is not None:
                 db.execute(
                     """INSERT OR IGNORE INTO session_posts(post)
                        SELECT post FROM search_candidates
@@ -394,7 +398,16 @@ def _check_head(
     row = db.execute(
         "SELECT posts,unresolved FROM search_list_heads WHERE scope=?", (key,)
     ).fetchone()
-    old = set(json.loads(row[0])) if row else set()
+    previous = row[0] if row else "[]"
+    baseline_before_start = False
+    if session_start is not None:
+        local = db.execute("SELECT posts FROM session_list_head").fetchone()
+        if local:
+            previous = local[0]
+        elif result["session_before_start_rows"] == len(listing["rows"]):
+            baseline_before_start = True
+            previous = "[]"
+    old = set(json.loads(previous))
     unresolved = row[1] if row else 0
     connected = db.execute(
         "SELECT count(*) FROM search_gap_progress WHERE scope=? AND connected=1", (key,)
@@ -402,8 +415,11 @@ def _check_head(
     result["unresolved_windows"] = unresolved
     result["remaining_gaps"] = unresolved - connected
     status = "overlap" if old else "baseline"
+    if baseline_before_start:
+        status = "session_baseline"
     upgrade = (
         not old
+        and not baseline_before_start
         and result["in_range"] > 0
         and db.execute("SELECT 1 FROM inspected_posts WHERE scope=? LIMIT 1", (key,)).fetchone()
         is not None
@@ -440,6 +456,8 @@ def _check_head(
                 session_start=session_start,
             )
             result[f"{position}_page"] = counts
+            if session_start is not None:
+                result["session_filtered_rows"] += counts["session_filtered_rows"]
             result["picture_marker_rows"] += counts["picture_marker_rows"]
             result["new_candidates"] += counts["new_candidates"]
             result["pending_candidates"] = _pending_count(db, key)
@@ -456,15 +474,37 @@ def _check_head(
     current_head = json.dumps(sorted(present))
     with db:
         if status in {"no_verified_link", "no_overlap_in_two_pages", "no_overlap_in_three_pages"}:
-            db.execute(
-                "INSERT INTO search_unresolved_windows VALUES (?,?,?,?,?)",
-                (key, now().isoformat(), row[0], current_head, status),
+            # The regular monitor can later encounter the same pair of heads.
+            added = db.execute(
+                """INSERT INTO search_unresolved_windows
+                   SELECT ?,?,?,?,? WHERE NOT EXISTS (
+                       SELECT 1 FROM search_unresolved_windows
+                       WHERE scope=? AND previous_head=? AND current_head=?)""",
+                (
+                    key,
+                    now().isoformat(),
+                    previous,
+                    current_head,
+                    status,
+                    key,
+                    previous,
+                    current_head,
+                ),
             )
-            unresolved += 1
-        db.execute(
-            "INSERT OR REPLACE INTO search_list_heads(scope,posts,unresolved) VALUES (?,?,?)",
-            (key, current_head, unresolved),
-        )
+            unresolved += added.rowcount
+        if session_start is not None:
+            db.execute("INSERT OR REPLACE INTO session_list_head VALUES(1,?)", (current_head,))
+            if unresolved != (row[1] if row else 0):
+                db.execute(
+                    """INSERT INTO search_list_heads VALUES (?,'[]',?)
+                       ON CONFLICT(scope) DO UPDATE SET unresolved=excluded.unresolved""",
+                    (key, unresolved),
+                )
+        else:
+            db.execute(
+                "INSERT OR REPLACE INTO search_list_heads(scope,posts,unresolved) VALUES (?,?,?)",
+                (key, current_head, unresolved),
+            )
     result.update(
         head_check=status, unresolved_windows=unresolved, remaining_gaps=unresolved - connected
     )
@@ -1222,13 +1262,21 @@ def summary_ko(result):
             f"{reason} 목록 {result['list_pages']}회, 본문 {result['detail_pages']}건, "
             f"새로 저장 {result['saved_files']}장."
         )
+        if "session_post_saved_files" in result:
+            saved = result["session_post_saved_files"]
+            text += f" 이 중 이번 감시 시작 이후 작성이 확인된 글에서 {saved}장을 저장했습니다."
         if result.get("session_only"):
             text += (
                 f" 본문 시각이 조건을 충족하지 않아 건너뛴 글 {result['session_skipped_posts']}건."
             )
-        if "session_post_saved_files" in result:
-            saved = result["session_post_saved_files"]
-            text += f" 이 중 이번 감시 시작 이후 작성이 확인된 글에서 {saved}장을 저장했습니다."
+        if "session_filtered_rows" in result:
+            text += (
+                f" 날짜 조건으로 후보 등록을 건너뛴 목록 행 {result['session_filtered_rows']}건."
+            )
+            if result.get("head_checks", {}).get("session_baseline"):
+                text += (
+                    " 첫 쪽의 글이 모두 감시 시작 전이어서 그 쪽을 이번 감시의 기준으로 삼았습니다."
+                )
         if unresolved := result["image_save_counts"].get("name_unresolved", 0):
             text += f" 파일명을 확정하지 못해 보류한 이미지 {unresolved}장."
         if result.get("missing_post_outcomes"):

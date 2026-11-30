@@ -136,7 +136,10 @@ def monitor(
             db.execute("""CREATE TEMP TABLE IF NOT EXISTS session_posts (
                           post TEXT PRIMARY KEY, rejected INTEGER NOT NULL DEFAULT 0)""")
             db.execute("DELETE FROM session_posts")
-        report.update(session_only=True, session_skipped_posts=0)
+            db.execute("""CREATE TEMP TABLE IF NOT EXISTS session_list_head (
+                          id INTEGER PRIMARY KEY CHECK(id=1), posts TEXT NOT NULL)""")
+            db.execute("DELETE FROM session_list_head")
+        report.update(session_only=True, session_skipped_posts=0, session_filtered_rows=0)
     if cycle_limit is not None:
         report["cycle_limit"] = cycle_limit
     while not panel.stopped():
@@ -167,6 +170,7 @@ def monitor(
             stop_requested=panel.stopped,
         )
         if session_only:
+            report["session_filtered_rows"] += turn.get("session_filtered_rows", 0)
             report["session_pending_candidates"] = db.execute(
                 "SELECT count(*) FROM session_posts WHERE rejected=0"
             ).fetchone()[0]

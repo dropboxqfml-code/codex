@@ -186,6 +186,7 @@ def main() -> int:
             if result["status"]
             in {
                 "page_checked",
+                "monitor_completed",
                 "cancelled",
                 "waiting",
                 "server_wait",

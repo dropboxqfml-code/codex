@@ -25,7 +25,7 @@ def test_panel_accepts_stop_during_wait_and_on_close(browser):
 
 
 @pytest.mark.parametrize(
-    "end", ["stop_before_post", "stop_before_list", "server_wait", "picture_priority"]
+    "end", ["stop_before_post", "stop_before_list", "server_wait", "picture_priority", "bounded"]
 )
 def test_monitor_prioritizes_new_post_and_preserves_backlog(browser, tmp_path, end):
     clock = Clock()
@@ -77,6 +77,11 @@ def test_monitor_prioritizes_new_post_and_preserves_backlog(browser, tmp_path, e
                     headers={"Retry-After": "600"},
                 )
                 return
+            body_stamp = stamp
+            if end == "bounded":
+                body_stamp = {"21": "2026.11.28 23:59:59", "22": "2026.11.29 09:00:00"}.get(
+                    n, stamp
+                )
             picture = f'<img src="https://images.example/{n}">'
             if picture_test and n == "21":
                 picture = f"<div data-ad>{picture}</div>"
@@ -84,7 +89,7 @@ def test_monitor_prioritizes_new_post_and_preserves_backlog(browser, tmp_path, e
                 content_type="text/html; charset=utf-8",
                 body=f"""
                  <div class="gallview_head"><span class="gall_writer" data-nick="닉"></span>
-                 <span class="gall_date" title="{stamp}">09:00</span>
+                 <span class="gall_date" title="{body_stamp}">09:00</span>
                  <span class="title_subject">그림</span></div>
                  <div class="write_div">{picture}</div>""",
             )
@@ -116,7 +121,23 @@ def test_monitor_prioritizes_new_post_and_preserves_backlog(browser, tmp_path, e
 
     with browser.new_context() as ctx, closing(open_profiles(tmp_path / "db")) as db:
         ctx.route("**/*", serve)
-        report = monitor(db, profile, ctx.new_page(), tmp_path, clock.now(), Panel(), now=clock.now)
+        if end == "bounded":
+            with db:
+                db.execute(
+                    "INSERT INTO search_profiles VALUES (?,?)",
+                    (profile.identity(), "2026-11-28T00:00:00+00:00"),
+                )
+            clock.sleep(0.5)
+        report = monitor(
+            db,
+            profile,
+            ctx.new_page(),
+            tmp_path,
+            clock.now(),
+            Panel(),
+            cycle_limit=2 if end in {"bounded", "server_wait", "stop_before_post"} else None,
+            now=clock.now,
+        )
         assert len(lists) == report["list_pages"] == 2
         assert (lists[1] - lists[0]).total_seconds() == 240
         if picture_test:
@@ -144,7 +165,16 @@ def test_monitor_prioritizes_new_post_and_preserves_backlog(browser, tmp_path, e
             assert "다음 요청 가능 시각" in summary_ko(report)
             visited = 3
         else:
-            assert report["status"] == "cancelled"
+            if end == "bounded":
+                assert report["status"] == "monitor_completed"
+                assert report["monitor_cycles"] == report["cycle_limit"] == 2
+                assert report["session_post_saved_files"] == 4
+                assert [
+                    p["session_date_decision"] for p in report["last_cycle"]["post_results"]
+                ] == ["in_range", "unknown", "outside"]
+                assert "4장을 저장했습니다" in summary_ko(report)
+            else:
+                assert report["status"] == "cancelled"
             visited = 4 if end == "stop_before_post" else 6
             assert len(posts) == visited
             if end == "stop_before_list":

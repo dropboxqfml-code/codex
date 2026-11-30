@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.63 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.63.zip?raw=1)
+[0.5.0-alpha.64 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.64.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 기존 검색 조건에서 ‘대기 글 수집 범위’를 ‘최근 연결한 구간의 재시도 글’로 바꾸고 ‘저장된 대기 글만 최대 10건 수집’을 누르세요. 이미지 확인을 마치지 못한 글은 한 시간 뒤 재시도할 수 있도록 남기고 다음 글의 수집을 이어갑니다.
+ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 기존 검색 조건에서 ‘감시 종료’를 ‘두 회차 후 자동 종료’로 바꾸고 ‘연속 감시 시작’을 누르세요. 결과 TXT에서 이번 감시를 시작한 뒤 작성된 글의 이미지 저장 수를 확인할 수 있습니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

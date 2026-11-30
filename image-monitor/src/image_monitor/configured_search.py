@@ -541,6 +541,7 @@ def preview(
         checked=checked,
         present=present,
         prefer_fresh=prefer_fresh,
+        session_started_at=accepted_at if prefer_fresh else None,
     )
 
 
@@ -674,6 +675,7 @@ def _collect_candidates(
     checked="page_checked",
     present=None,
     prefer_fresh=False,
+    session_started_at=None,
     panel=None,
 ):
     result["status"] = checked
@@ -698,7 +700,16 @@ def _collect_candidates(
             break
         try:
             turn = _inspect_candidate(
-                db, profile, page, post_id, bounds, turn, collect_root, now, sleep
+                db,
+                profile,
+                page,
+                post_id,
+                bounds,
+                turn,
+                collect_root,
+                now,
+                sleep,
+                session_started_at,
             )
         except Exception as error:
             if not batch:
@@ -755,7 +766,9 @@ def _defer_post(db, key, post_id, observed):
     return retry.astimezone(SEOUL).isoformat()
 
 
-def _inspect_candidate(db, profile, page, post_id, bounds, result, collect_root, now, sleep):
+def _inspect_candidate(
+    db, profile, page, post_id, bounds, result, collect_root, now, sleep, session_started_at
+):
     key = profile.identity()
     path = LIST_PATHS[profile.kind].replace("/lists/", "/view/")
     expected = f"https://{HOST}{path}?id={profile.gallery}&no={post_id}"
@@ -811,6 +824,8 @@ def _inspect_candidate(db, profile, page, post_id, bounds, result, collect_root,
                 counts = post["image_counts"]
             if validate_post_url(page.url)["canonical_url"] != expected:
                 raise ValueError("Post identity changed")
+            if session_started_at is not None and decision == "in_range":
+                result["session_date_decision"] = classify(stamp, (session_started_at, None))
             if read is not None and decision == "in_range" and not counts["pending"]:
                 outcomes = collect_images(
                     profile, post_id, post["images"], read, collect_root, result
@@ -960,7 +975,11 @@ def run_setup(work_root: Path):
             try:
                 page = browser.new_page(accept_downloads=False)
                 backlog_actions = {"collect_backlog", "collect_gap_backlog", "collect_gap_retries"}
-                if cycles in backlog_actions or cycles in {"monitor", "recover_gap"}:
+                if cycles in backlog_actions or cycles in {
+                    "monitor",
+                    "monitor_twice",
+                    "recover_gap",
+                }:
                     from image_monitor.search_monitor import monitor, status_window
 
                     with status_window(
@@ -980,7 +999,15 @@ def run_setup(work_root: Path):
                                 connected_only=cycles == "collect_gap_backlog",
                                 retry_only=cycles == "collect_gap_retries",
                             )
-                        return monitor(db, profile, page, work_root, accepted_at, panel)
+                        return monitor(
+                            db,
+                            profile,
+                            page,
+                            work_root,
+                            accepted_at,
+                            panel,
+                            cycle_limit=2 if cycles == "monitor_twice" else None,
+                        )
                 if cycles in {"collect_post", "collect_batch"}:
                     return preview(
                         db,
@@ -1024,6 +1051,7 @@ def _excluded_summary(reasons):
 def summary_ko(result):
     messages = {
         "page_checked": "첫 페이지 시험을 마쳤습니다.",
+        "monitor_completed": "설정한 감시 회차를 마쳤습니다.",
         "no_connected_gap": "이 검색에서 양쪽 기준 글을 확인한 구간이 아직 없습니다.",
         "queue_empty": "이 검색에 본문 확인을 기다리는 글이 없습니다.",
         "queue_deferred": "남은 대기 글은 모두 재시도 대기 중입니다.",
@@ -1098,6 +1126,9 @@ def summary_ko(result):
             f"{reason} 목록 {result['list_pages']}회, 본문 {result['detail_pages']}건, "
             f"새로 저장 {result['saved_files']}장."
         )
+        if "session_post_saved_files" in result:
+            saved = result["session_post_saved_files"]
+            text += f" 이 중 이번 감시 시작 이후 작성이 확인된 글에서 {saved}장을 저장했습니다."
         if unresolved := result["image_save_counts"].get("name_unresolved", 0):
             text += f" 파일명을 확정하지 못해 보류한 이미지 {unresolved}장."
         if result.get("missing_post_outcomes"):

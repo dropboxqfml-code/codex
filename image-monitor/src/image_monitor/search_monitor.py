@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 from image_monitor import PUBLIC_VERSION
 from image_monitor.configured_search import preview
+from image_monitor.paths import SEOUL
 
 PANEL = """<!doctype html><html lang="ko"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';
@@ -92,12 +93,18 @@ def status_window(driver, executable, *, activity="monitor"):
             browser.close()
 
 
-def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime.now(UTC)):
+def monitor(
+    db, profile, page, root, accepted_at, panel, *, cycle_limit=None, now=lambda: datetime.now(UTC)
+):
+    if cycle_limit is not None and (type(cycle_limit) is not int or cycle_limit < 1):
+        raise ValueError("감시 회차는 양의 정수여야 합니다.")
     report = dict(
         version=PUBLIC_VERSION,
         browser=profile.browser,
         status="cancelled",
         monitor_cycles=0,
+        session_started_kst=accepted_at.astimezone(SEOUL).isoformat(),
+        session_post_saved_files=0,
         list_pages=0,
         detail_pages=0,
         saved_files=0,
@@ -114,14 +121,19 @@ def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime
         picture_priority_with_images=0,
         picture_priority_saved_files=0,
     )
+    if cycle_limit is not None:
+        report["cycle_limit"] = cycle_limit
     while not panel.stopped():
         pending = (
             f" · 남은 대기 글 {report['pending_candidates']}건"
             if "pending_candidates" in report
             else ""
         )
+        cycle = str(report["monitor_cycles"] + 1)
+        if cycle_limit is not None:
+            cycle += f"/{cycle_limit}"
         panel.update(
-            f"{report['monitor_cycles'] + 1}회차 진행 중 · 이전까지 목록 "
+            f"{cycle}회차 진행 중 · 이전까지 목록 "
             f"{report['list_pages']}회, 본문 {report['detail_pages']}건, "
             f"새로 저장 {report['saved_files']}장{pending}"
         )
@@ -138,6 +150,8 @@ def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime
             stop_requested=panel.stopped,
         )
         for post in turn["post_results"]:
+            if post.get("session_date_decision") == "in_range":
+                report["session_post_saved_files"] += post["saved_files"]
             if post["status"] == "images_pending" and "post_retry_after_kst" in post:
                 report["last_image_deferral"] = {
                     field: post[field]
@@ -193,5 +207,9 @@ def monitor(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime
                 report[field] = turn[field]
         if turn["status"] != "page_checked":
             report["status"] = turn["status"]
+            break
+        if report["monitor_cycles"] == cycle_limit:
+            if not panel.stopped():
+                report["status"] = "monitor_completed"
             break
     return report

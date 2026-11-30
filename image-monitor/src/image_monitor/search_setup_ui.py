@@ -40,8 +40,11 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <button value="collect_post">다음 글 이미지 수집</button>
 <button value="collect_batch">대기 글 최대 3건 수집</button>
 <button value="recover_gap">미확인 구간 재확인</button>
-<button value="monitor">연속 감시 시작</button>
 <button value="recover_names">보류 이미지 저장명 복구</button>
+<div style="margin-top:16px"><label>감시 종료<select id="monitor-end">
+<option value="monitor">직접 중지</option>
+<option value="monitor_twice">두 회차 후 자동 종료</option>
+</select></label><button value="monitor">연속 감시 시작</button></div>
 <div style="margin-top:16px"><label>대기 글 수집 범위<select id="backlog-scope">
 <option value="collect_backlog">전체 대기 글</option>
 <option value="collect_gap_backlog">최근 연결한 구간</option>
@@ -56,6 +59,8 @@ function dates(){for(const [key,id,show] of [['start','from',f.mode.value!=='new
 f.mode.onchange=dates;f.start.onchange=dates;
 form.onsubmit=e=>{e.preventDefault();window.submission=Object.fromEntries(new FormData(form));
  window.submission.cycles=e.submitter?.value || '1';
+ if(window.submission.cycles==='monitor')
+  window.submission.cycles=document.querySelector('#monitor-end').value;
  if(window.submission.cycles==='collect_backlog')
   window.submission.cycles=document.querySelector('#backlog-scope').value;
  window.submission.start ||= '';window.submission.end ||= '';
@@ -112,6 +117,7 @@ def choose_profile(driver, executables, settings):
                     "collect_gap_backlog",
                     "collect_gap_retries",
                     "monitor",
+                    "monitor_twice",
                 }:
                     return SearchProfile.parse(fields), datetime.now(UTC), cycles
                 if cycles not in ("1", "2"):

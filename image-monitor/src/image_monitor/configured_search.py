@@ -117,6 +117,9 @@ def open_profiles(path):
         CREATE TABLE IF NOT EXISTS search_profiles (
             scope TEXT PRIMARY KEY, started TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS gallery_names (
+            kind TEXT NOT NULL, gallery TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(kind,gallery)
+        );
         CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS search_candidates (
             scope TEXT NOT NULL, post TEXT NOT NULL, first_seen TEXT NOT NULL,
@@ -393,6 +396,7 @@ def _read_list(db, profile, page, url, result, now, sleep, stop_requested):
             expected_url=url,
             search_type=profile.search,
             full_dates=True,
+            capture_gallery_name=True,
             observed_at=now(),
         )
     except Exception as error:
@@ -650,6 +654,14 @@ def preview(
     )
     if listing["status"] not in {"observed", "empty"} or listing["counts"]["list_containers"] != 1:
         return result | {"status": "list_requires_review"}
+    name = listing.get("gallery_name")
+    result["gallery_name_observed"] = bool(name)
+    if name:
+        with db:
+            db.execute(
+                "INSERT OR REPLACE INTO gallery_names VALUES (?,?,?)",
+                (profile.kind, profile.gallery, name),
+            )
     checked = "page_checked" if listing["rows_complete"] else "partial_page"
     result["new_candidates"] = 0
     present = {row["post_id"] for row in listing["rows"]}

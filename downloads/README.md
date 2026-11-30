@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.72 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.72.zip?raw=1)
+[0.5.0-alpha.73 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.73.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. ‘최근 사용한 갤러리’를 선택하면 현재 키워드를 유지하면서 갤러리 종류와 ID가 설정됩니다.
+ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. ‘최근 사용한 갤러리’를 선택하면 현재 키워드를 유지하면서 갤러리 종류와 ID가 설정됩니다. 첫 페이지 시험에서 이름을 확인하면 다음 설정 화면에도 그 이름이 표시됩니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

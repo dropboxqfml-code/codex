@@ -111,6 +111,14 @@ form.onsubmit=e=>{e.preventDefault();window.submission=selectedFields();
 </script></html>"""
 
 
+def gallery_label(db, kind, gallery):
+    row = db.execute(
+        "SELECT name FROM gallery_names WHERE kind=? AND gallery=?", (kind, gallery)
+    ).fetchone()
+    category = {"normal": "일반", "minor": "마이너", "mini": "미니"}[kind]
+    return f"{row[0]} ({category} · {gallery})" if row else f"{category} 갤러리 {gallery}"
+
+
 def selection_summary(fields, session_only, db, image_root):
     """Describe the same search and output directory that the submitted action will use."""
     if not fields.get("keyword", "").strip():
@@ -134,9 +142,9 @@ def selection_summary(fields, session_only, db, image_root):
         period = f"{profile.start}부터 계속 (한국 시간)"
     if session_only:
         period += " · 연속 감시에서는 이번 실행 후 작성된 글만 수집"
-    kind = {"normal": "일반", "minor": "마이너", "mini": "미니"}[profile.kind]
+    gallery = gallery_label(db, profile.kind, profile.gallery)
     return (
-        f"{profile.browser.title()} · {kind} 갤러리 {profile.gallery} · "
+        f"{profile.browser.title()} · {gallery} · "
         f"{SEARCH_TYPES[profile.search]} ‘{profile.keyword}’ · {period} · "
         f"이미지 저장 위치 {image_root}"
     )
@@ -162,9 +170,8 @@ def choose_profile(driver, executables, settings, db, image_root):
             for(const [value,label] of Object.entries(items))
               form.elements[key].add(new Option(label,value));
           for(const [key,value] of Object.entries(fields)) form.elements[key].value=value;
-          for(const [kind,id] of galleries){
-            const label=Array.from(f.kind.options).find(option=>option.value===kind).text;
-            const option=new Option(label+' · '+id,id);
+          for(const [kind,id,label] of galleries){
+            const option=new Option(label,id);
             option.dataset.kind=kind;
             recent.add(option);
           }
@@ -173,7 +180,9 @@ def choose_profile(driver, executables, settings, db, image_root):
           return previewSelection();
         }""",
             {
-                "galleries": recent_galleries(db),
+                "galleries": [
+                    (kind, gid, gallery_label(db, kind, gid)) for kind, gid in recent_galleries(db)
+                ],
                 "fields": settings | {"browser": preferred},
                 "choices": {
                     "browser": {name: name.title() for name in executables},

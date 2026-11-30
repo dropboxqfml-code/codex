@@ -10,7 +10,7 @@ import unicodedata
 from datetime import datetime
 from urllib.parse import urljoin
 
-from image_monitor.dcinside import DCSnapshotError, validate_post_url
+from image_monitor.dcinside import HOST, DCSnapshotError, validate_post_url
 from image_monitor.list_inspection_failure import list_snapshot_error
 from image_monitor.list_links import (
     LIST_PATHS as LIST_PATHS,
@@ -980,7 +980,15 @@ LIST_DOM_JS = r"""(options) => {
   .filter(node=>node.closest('tr')===row&&node.closest('table')===root);
  const unique=(row,selector)=>{const nodes=rowOwned(row,selector);
   return {count:nodes.length,node:nodes.length===1?nodes[0]:null};};
- return {document_url:document.URL,list_count:qualified.length,
+ let galleryName=null;
+ if(options.galleryHome){
+  const links=document.querySelectorAll('header .page_head h2 > a[href]');
+  if(links.length===1 && links[0].href===options.galleryHome && visible(links[0])){
+   galleryName=text(links[0],81);
+  }
+ }
+ return {...(galleryName?{gallery_name:galleryName}:{}),
+  document_url:document.URL,list_count:qualified.length,
   list_container_count:containers.length,row_total:allRows.length,
   empty_marker_count:emptyNodes.length,pagination_total:pageLinks.length,diagnostics,
   rows:allRows.slice(0,options.maxRows).map(row=>{
@@ -1021,6 +1029,7 @@ def inspect_list(
     _capture_date_rows=None,
     search_type=SEARCH_TYPE,
     full_dates=False,
+    capture_gallery_name=False,
 ) -> dict:
     """Observe the already-open DOM once; never navigate, click, or read response bytes."""
     target = validate_list_url(expected_url, search_type=search_type)
@@ -1052,6 +1061,11 @@ def inspect_list(
                 "selectors": SELECTORS,
                 "maxRows": MAX_ROWS,
                 "fullDates": full_dates,
+                "galleryHome": (
+                    f"https://{HOST}{LIST_PATHS[target['gallery_type']]}?id={target['gallery_id']}"
+                    if capture_gallery_name
+                    else None
+                ),
                 "maxLinks": MAX_LINKS_PER_ROW,
                 "maxPagination": MAX_PAGINATION,
                 "maxListCandidates": MAX_LIST_CANDIDATES,
@@ -1072,13 +1086,22 @@ def inspect_list(
             "dom_read", "dom_budget_exceeded", "List DOM observation exceeded inspection budget"
         )
     try:
-        return parse_list_snapshot(
+        name = raw.pop("gallery_name", None) if isinstance(raw, dict) else None
+        snapshot = parse_list_snapshot(
             raw,
             expected_url=expected_url,
             observed_at=observed_at,
             _capture_date_rows=_capture_date_rows,
             search_type=search_type,
         )
+        if (
+            capture_gallery_name
+            and isinstance(name, str)
+            and 1 <= len(name) <= 80
+            and name.isprintable()
+        ):
+            snapshot["gallery_name"] = name
+        return snapshot
     except DCSnapshotError:
         raise
     except Exception as error:

@@ -118,8 +118,10 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
             expect(summary).to_contain_text("Edge · 일반 갤러리 comic_new6")
             expect(summary).to_contain_text(str(tmp_path / "saved-images"))
             if button == "첫 페이지 시험":
-                page.get_by_label("최근 사용한 갤러리").select_option(label="미니 갤러리 · fixture")
-                expect(summary).to_contain_text("미니 갤러리 fixture")
+                page.get_by_label("최근 사용한 갤러리").select_option(
+                    label="최근 시험 갤러리 (미니 · fixture)"
+                )
+                expect(summary).to_contain_text("최근 시험 갤러리 (미니 · fixture)")
                 assert page.get_by_label("갤러리 종류").input_value() == "mini"
                 assert page.locator("[name=keyword]").input_value() == DEFAULTS["keyword"]
                 page.get_by_label("갤러리 종류").select_option("normal")
@@ -169,6 +171,8 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
     driver = SimpleNamespace(chromium=SimpleNamespace(launch=lambda **_: owned))
     with closing(open_profiles(tmp_path / "db")) as db:
         if button == "첫 페이지 시험":
+            with db:
+                db.execute("INSERT INTO gallery_names VALUES ('mini','fixture','최근 시험 갤러리')")
             remember_gallery(
                 db, SearchProfile.parse(DEFAULTS | {"kind": "mini", "gallery": "fixture"})
             )
@@ -262,7 +266,9 @@ def test_selected_search_first_page_body_exclusions_and_reopen(browser, tmp_path
     post = "https://gall.dcinside.com/board/view/?id=fixture&no=22"
     picture = "https://images.example/photo.png"
     stamp = "2026.11.29 09:00:00"
-    rows = f"""<table class="gall_list"><tr class="ub-content"><td class="gall_num">22</td>
+    rows = f"""<header><div class="page_head"><h2>
+      <a href="/board/lists/?id=fixture">시험 갤러리</a></h2></div></header>
+      <table class="gall_list"><tr class="ub-content"><td class="gall_num">22</td>
       <td class="gall_tit"><a href="{post}">그림</a></td><td class="gall_writer">작성자</td>
       <td class="gall_date" title="{stamp}">09:00</td></tr></table>"""
     body = f"""<div class="gallview_head"><span class="gall_writer" data-nick="작성자"></span>
@@ -339,6 +345,10 @@ def test_selected_search_first_page_body_exclusions_and_reopen(browser, tmp_path
                 "SELECT post_url,body_order,display_url,width,height,header_name "
                 "FROM search_body_images"
             ).fetchall() == [(post, 1, picture, 4, 3, "그림.png")]
+            assert out["gallery_name_observed"]
+            assert reopened.execute("SELECT * FROM gallery_names").fetchall() == [
+                ("normal", "fixture", "시험 갤러리")
+            ]
             assert last_settings(reopened)["keyword"] == "그림"
             second = preview(reopened, profile, page, now=clock.now, sleep=clock.sleep)
             assert second["startup_wait_seconds"] == 60 and second["status"] == "page_checked"
@@ -552,3 +562,36 @@ def test_search_setup_exit_code_matches_report(result, expected, tmp_path, monke
     assert main() == expected
     report = json.loads(capsys.readouterr().out)
     assert report == result | {"summary_ko": configured_search.summary_ko(result)}
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        '<a href="/board/lists/?id=other">다른 갤러리</a>',
+        '<a href="/mini/board/lists/?id=comic_new6">다른 종류</a>',
+        '<a href="/board/lists/?id=comic_new6" hidden>숨김</a>',
+        '<a href="/board/lists/?id=comic_new6">첫째</a>'
+        '<a href="/board/lists/?id=comic_new6">둘째</a>',
+    ],
+)
+def test_gallery_name_requires_one_visible_heading_for_the_selected_gallery(
+    tmp_path, browser, header
+):
+    clock = Clock()
+    profile = SearchProfile.parse(DEFAULTS)
+    with browser.new_context() as context, closing(open_profiles(tmp_path / "db")) as db:
+        page = context.new_page()
+        context.route(
+            profile.url(),
+            lambda route: route.fulfill(
+                content_type="text/html; charset=utf-8",
+                body=f'<header><div class="page_head"><h2>{header}</h2></div></header>'
+                '<table class="gall_list"><tbody><tr>'
+                '<td class="no_data">없음</td></tr></tbody></table>',
+            ),
+        )
+        with db:
+            db.execute("INSERT INTO gallery_names VALUES ('normal','comic_new6','기존 이름')")
+        result = preview(db, profile, page, now=clock.now, sleep=clock.sleep)
+        assert result["list_pages"] == 1 and not result["gallery_name_observed"]
+        assert db.execute("SELECT name FROM gallery_names").fetchone() == ("기존 이름",)

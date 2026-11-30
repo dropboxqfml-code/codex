@@ -45,6 +45,7 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <div style="margin-top:16px"><label>감시 종료<select id="monitor-end">
 <option value="monitor">직접 중지</option>
 <option value="monitor_twice">두 회차 후 자동 종료</option>
+<option value="monitor_until_save">새 글 이미지를 저장한 회차 후 종료 (최대 10회)</option>
 </select></label>
 <label><input type="checkbox" id="session-only"> 이번 실행 후 작성된 글만 수집</label>
 <button value="monitor">연속 감시 시작</button></div>
@@ -60,12 +61,22 @@ function dates(){for(const [key,id,show] of [['start','from',f.mode.value!=='new
  document.getElementById(id).hidden=!show; f[key].disabled=!show;f[key].required=show;
 }f.end.min=f.start.value;}
 f.mode.onchange=dates;f.start.onchange=dates;
+const monitorEnd=document.querySelector('#monitor-end');
+const sessionOnly=document.querySelector('#session-only');
+let previousSessionOnly=false;
+monitorEnd.onchange=()=>{
+ if(monitorEnd.value==='monitor_until_save'){
+  previousSessionOnly=sessionOnly.checked;sessionOnly.checked=true;sessionOnly.disabled=true;
+ }else if(sessionOnly.disabled){
+  sessionOnly.disabled=false;sessionOnly.checked=previousSessionOnly;
+ }
+};
 form.onsubmit=e=>{e.preventDefault();window.submission=Object.fromEntries(new FormData(form));
  window.submission.cycles=e.submitter?.value || '1';
  if(window.submission.cycles==='monitor'){
-  const twice=document.querySelector('#monitor-end').value==='monitor_twice';
-  const session=document.querySelector('#session-only').checked;
-  window.submission.cycles=(session?'monitor_session':'monitor')+(twice?'_twice':'');
+  if(monitorEnd.value==='monitor_until_save')window.submission.cycles=monitorEnd.value;
+  else window.submission.cycles=(sessionOnly.checked?'monitor_session':'monitor')+
+    (monitorEnd.value==='monitor_twice'?'_twice':'');
  }
  if(window.submission.cycles==='collect_backlog')
   window.submission.cycles=document.querySelector('#backlog-scope').value;
@@ -126,6 +137,7 @@ def choose_profile(driver, executables, settings):
                     "monitor_twice",
                     "monitor_session",
                     "monitor_session_twice",
+                    "monitor_until_save",
                 }:
                     return SearchProfile.parse(fields), datetime.now(UTC), cycles
                 if cycles not in ("1", "2"):

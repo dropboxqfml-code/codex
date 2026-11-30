@@ -1111,6 +1111,7 @@ def run_setup(work_root: Path):
                     "monitor_twice",
                     "monitor_session",
                     "monitor_session_twice",
+                    "monitor_until_save",
                     "recover_gap",
                 }:
                     from image_monitor.search_monitor import monitor, status_window
@@ -1143,6 +1144,7 @@ def run_setup(work_root: Path):
                             if cycles in {"monitor_twice", "monitor_session_twice"}
                             else None,
                             session_only=cycles in {"monitor_session", "monitor_session_twice"},
+                            until_session_save=cycles == "monitor_until_save",
                         )
                 if cycles in {"collect_post", "collect_batch"}:
                     return preview(
@@ -1258,6 +1260,10 @@ def summary_ko(result):
             if result["status"] == "cancelled"
             else messages[result["status"]]
         )
+        if result.get("monitor_end_reason") == "first_session_save":
+            reason = f"새 글 이미지를 저장한 {result['monitor_cycles']}회차를 마치고 종료했습니다."
+        elif result.get("monitor_end_reason") == "cycle_limit":
+            reason = f"새 글 이미지 저장 없이 {result['monitor_cycles']}회차를 마쳤습니다."
         text = (
             f"{reason} 목록 {result['list_pages']}회, 본문 {result['detail_pages']}건, "
             f"새로 저장 {result['saved_files']}장."

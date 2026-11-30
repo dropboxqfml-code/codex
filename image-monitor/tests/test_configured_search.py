@@ -92,6 +92,7 @@ class Clock:
         ("연속 감시 시작", "monitor_twice"),
         ("연속 감시 시작", "monitor_session"),
         ("연속 감시 시작", "monitor_session_twice"),
+        ("연속 감시 시작", "monitor_until_save"),
         ("미확인 구간 재확인", "recover_gap"),
         ("최근 저장 파일명 대조", "check_saved_name"),
         ("저장된 대기 글만 최대 10건 수집", "collect_backlog"),
@@ -121,6 +122,15 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, button, count):
                 page.get_by_label("이번 실행 후 작성된 글만 수집").check()
             if count in {"monitor_twice", "monitor_session_twice", 2}:
                 page.get_by_label("감시 종료").select_option("monitor_twice")
+            if count in {"monitor_until_save", "monitor", "monitor_session", 2}:
+                end = page.get_by_label("감시 종료")
+                only = page.get_by_label("이번 실행 후 작성된 글만 수집")
+                before = only.is_checked()
+                end.select_option("monitor_until_save")
+                assert only.is_disabled() and only.is_checked()
+                if count in {"monitor", "monitor_session"}:
+                    end.select_option("monitor")
+                    assert only.is_enabled() and only.is_checked() == before
             if count in {"collect_gap_backlog", "collect_gap_retries", "monitor"}:
                 value = "collect_gap_retries" if count == "monitor" else count
                 page.get_by_label("대기 글 수집 범위").select_option(value)

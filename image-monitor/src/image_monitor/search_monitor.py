@@ -103,8 +103,12 @@ def monitor(
     *,
     cycle_limit=None,
     session_only=False,
+    until_session_save=False,
     now=lambda: datetime.now(UTC),
 ):
+    if until_session_save:
+        session_only = True
+        cycle_limit = 10
     if cycle_limit is not None and (type(cycle_limit) is not int or cycle_limit < 1):
         raise ValueError("감시 회차는 양의 정수여야 합니다.")
     report = dict(
@@ -140,14 +144,17 @@ def monitor(
                           id INTEGER PRIMARY KEY CHECK(id=1), posts TEXT NOT NULL)""")
             db.execute("DELETE FROM session_list_head")
         report.update(session_only=True, session_skipped_posts=0, session_filtered_rows=0)
+    if until_session_save:
+        report["until_session_save"] = True
     if cycle_limit is not None:
         report["cycle_limit"] = cycle_limit
     while not panel.stopped():
-        pending = (
-            f" · 남은 대기 글 {report['pending_candidates']}건"
-            if "pending_candidates" in report
-            else ""
-        )
+        if session_only:
+            count = report.get("session_pending_candidates", 0)
+            pending = f" · 이번 실행의 남은 새 글 후보 {count}건"
+        else:
+            count = report.get("pending_candidates")
+            pending = f" · 남은 대기 글 {count}건" if count is not None else ""
         cycle = str(report["monitor_cycles"] + 1)
         if cycle_limit is not None:
             cycle += f"/{cycle_limit}"
@@ -235,8 +242,13 @@ def monitor(
         if turn["status"] != "page_checked":
             report["status"] = turn["status"]
             break
-        if report["monitor_cycles"] == cycle_limit:
+        reached_save = until_session_save and report["session_post_saved_files"] > 0
+        if reached_save or report["monitor_cycles"] == cycle_limit:
             if not panel.stopped():
                 report["status"] = "monitor_completed"
+                if until_session_save:
+                    report["monitor_end_reason"] = (
+                        "first_session_save" if reached_save else "cycle_limit"
+                    )
             break
     return report

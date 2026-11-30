@@ -288,3 +288,96 @@ def test_session_only_filters_list_and_body_and_preserves_queue(browser, tmp_pat
         # A second monitor run on the same connection gets its own start time.
         again = run(1)
         assert again["session_pending_candidates"] == again["detail_pages"] == 0
+
+
+@pytest.mark.parametrize("end", ["saved", "last_cycle", "limit", "server_wait", "cancelled"])
+def test_until_session_save_finishes_cycle_with_a_real_new_file(browser, tmp_path, end):
+    from test_search_backlog import Panel, seed
+
+    clock = Clock()
+    start = clock.now()
+    panel = Panel(clock)
+    profile = SearchProfile.parse(DEFAULTS)
+    prefix = "https://gall.dcinside.com/board/view/?id=comic_new6&no="
+    picture = "https://images.example/new.png"
+    image = fixture_assets("until-save")["/render-first.png"][1]
+    lists = []
+    opened = []
+    stamped = "2026.11.29 09:00:05"
+    save_cycle = 10 if end == "last_cycle" else 4
+
+    def serve(route):
+        url = route.request.url
+        if url == profile.url():
+            lists.append(clock.now())
+            assert len(lists) <= 10
+            rows = [(10, "2026.11.28 20:00:00")]
+            if len(lists) >= 3:
+                rows.insert(0, (11, stamped))
+            if len(lists) >= save_cycle and end != "limit":
+                rows = [(13, stamped), (12, stamped), *rows]
+            content = "".join(
+                f'<tr class="ub-content"><td class="gall_num">{n}</td><td class="gall_tit">'
+                f'<a href="{prefix}{n}">글</a></td><td class="gall_writer">닉</td>'
+                f'<td class="gall_date" title="{stamp}">09:00</td></tr>'
+                for n, stamp in rows
+            )
+            route.fulfill(
+                content_type="text/html; charset=utf-8",
+                body=f'<table class="gall_list">{content}</table>',
+            )
+        elif url == picture:
+            route.fulfill(
+                content_type="image/png",
+                body=image,
+                headers={"Content-Disposition": 'inline; filename="fresh.PNG"'},
+            )
+        else:
+            n = int(url.removeprefix(prefix))
+            opened.append(n)
+            if n == 12 and end == "server_wait":
+                route.fulfill(status=429, headers={"Retry-After": "600"}, body="wait")
+                return
+            if n == 13 and end == "cancelled":
+                panel.stop = True
+            photo = f'<img src="{picture}">'
+            if n == 11:
+                photo = f'<div class="ad_wrap">{photo}</div>'
+            route.fulfill(
+                content_type="text/html; charset=utf-8",
+                body=f'<div class="gallview_head"><span class="gall_writer" data-nick="닉"></span>'
+                f'<span class="gall_date" title="{stamped}"></span>'
+                f'<span class="title_subject">글</span></div><div class="write_div">{photo}</div>',
+            )
+
+    with closing(open_profiles(tmp_path / "db")) as db, browser.new_context() as ctx:
+        seed(db, profile, start - timedelta(days=1), [7])
+        ctx.route("**/*", serve)
+        report = monitor(
+            db,
+            profile,
+            ctx.new_page(),
+            tmp_path,
+            start,
+            panel,
+            until_session_save=True,
+            now=clock.now,
+        )
+        assert report["until_session_save"] and report["session_only"]
+        assert report["cycle_limit"] == 10
+        assert report["monitor_cycles"] == len(lists) == (10 if end == "limit" else save_cycle)
+        assert report["excluded_image_reasons"] == {"irrelevant_body_content": 1}
+        if end in {"server_wait", "cancelled"}:
+            assert report["status"] == end and "monitor_end_reason" not in report
+        else:
+            assert report["status"] == "monitor_completed"
+            assert report["monitor_end_reason"] == (
+                "cycle_limit" if end == "limit" else "first_session_save"
+            )
+            assert f"{len(lists)}회차" in summary_ko(report)
+        expected = {"limit": [11], "cancelled": [11, 13]}.get(end, [11, 13, 12])
+        assert opened == expected
+        saved = 0 if end == "limit" else (1 if end in {"server_wait", "cancelled"} else 2)
+        assert report["saved_files"] == report["session_post_saved_files"] == saved
+        files = list(tmp_path.rglob("fresh.PNG"))
+        assert len(files) == saved and all(path.read_bytes() == image for path in files)

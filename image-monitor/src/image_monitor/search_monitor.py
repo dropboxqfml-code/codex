@@ -29,6 +29,7 @@ class StatusPanel:
             "collect_gap_retries": "최근 연결한 구간의 대기 글 재시도",
             "collect_gap_backlog": "최근 연결한 구간의 대기 글 수집",
             "recover_gap": "미확인 구간 재확인",
+            "check_saved_name": "저장 파일명 대조",
         }
         if label := labels.get(activity):
             page.evaluate(
@@ -36,7 +37,8 @@ class StatusPanel:
                 document.title = 'Image Monitor · ' + label;
                 document.querySelector('h1').textContent = label;
                 document.querySelector('#stop').textContent =
-                    label === '미확인 구간 재확인' ? '탐색 중지' : '수집 중지';
+                    label === '미확인 구간 재확인' ? '탐색 중지' :
+                    label === '저장 파일명 대조' ? '대조 중지' : '수집 중지';
                 document.querySelector('#progress + p').textContent =
                     '요청 사이에는 약 1분 기다립니다. 중지하면 처리한 기록을 보존합니다.';
             }""",
@@ -199,6 +201,7 @@ def monitor(
                     for field in (
                         "http_status",
                         "missing_response_target",
+                        "post_notice",
                         "missing_post_outcome",
                         "post_retry_after_kst",
                     )

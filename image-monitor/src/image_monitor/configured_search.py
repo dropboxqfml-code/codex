@@ -237,6 +237,34 @@ def set_due(db, result, value):
         )
 
 
+def _has_deleted_notice(page, response_url, expected):
+    try:
+        if validate_post_url(response_url)["canonical_url"] != expected:
+            return False
+    except ValueError:
+        return False
+    return page.evaluate(
+        r"""url => {
+            if (location.href !== url || !document.body ||
+                document.querySelector('.gallview_head, .write_div, .gall_list')) return false;
+            const patterns = [
+                /^삭제된 (게시물|게시글|글)입니다$/,
+                /^(게시물|게시글|글)이 삭제되었습니다$/,
+                /^(삭제되었거나 )?존재하지 않는 (게시물|게시글|글)입니다$/,
+            ];
+            const nodes = [document.body, ...document.querySelectorAll(
+                'main [role="alert"], .box_infotxt, .error_txt, .exception_box p')];
+            return nodes.some(node => {
+                if (!node.checkVisibility({visibilityProperty: true, opacityProperty: true}))
+                    return false;
+                const text = node.innerText.replace(/\s+/g, ' ').trim().replace(/[.!]$/, '');
+                return patterns.some(pattern => pattern.test(text));
+            });
+        }""",
+        response_url,
+    )
+
+
 def visit(
     db,
     result,
@@ -296,6 +324,15 @@ def visit(
                     "same_post" if final == url else "different_post"
                 )
         return False
+    if identify_missing:
+        try:
+            deleted = _has_deleted_notice(page, response.url, url)
+        except Exception as error:
+            record_failure(result, error)
+            return False
+        if deleted:
+            result.update(status="deleted_post_notice", missing_response_target="same_post")
+            return False
     return True
 
 
@@ -909,6 +946,8 @@ def _inspect_candidate(
     with observe_image_responses(page) as responses, collector as read:
         if not visit(db, result, page, expected, now=now, sleep=sleep, identify_missing=True):
             target = result.get("missing_response_target")
+            if result["status"] == "deleted_post_notice":
+                result["post_notice"] = "deleted"
             if target == "same_post":
                 with db:
                     db.execute(
@@ -1223,7 +1262,7 @@ def summary_ko(result):
         "recovery_failed": "저장명 복구 도중 중단했습니다.",
         "no_saved_reference": "이 검색과 브라우저에 수집 완료로 기록된 본문 이미지가 없습니다.",
         "saved_references_deferred": "이 검색의 저장 글이 모두 파일명 대조 보류 중입니다.",
-        "saved_reference_limit": "저장 글 세 건에서 404·410 응답을 받아 이번 대조를 마쳤습니다.",
+        "saved_reference_limit": "열 수 없는 저장 글 세 건을 확인해 이번 대조를 마쳤습니다.",
         "saved_file_missing": "이미지 폴더에서 비교할 저장 파일을 찾지 못했습니다.",
         "saved_file_ambiguous": "대상 폴더에 이미지 파일이 여러 개 있어 이름 비교를 보류했습니다.",
         "saved_file_unverified": "저장 파일을 읽거나 검증할 수 없어 이름 비교를 보류했습니다.",
@@ -1294,7 +1333,7 @@ def summary_ko(result):
         if result.get("missing_post_outcomes"):
             counts = result["missing_post_outcomes"]
             text += (
-                f" 본문 404·410 응답으로 대기에서 제외 {counts.get('unavailable', 0)}건, "
+                f" 본문 404·410 또는 삭제 안내로 대기에서 제외 {counts.get('unavailable', 0)}건, "
                 f"대상 불명으로 1시간 보류 {counts.get('deferred', 0)}건."
             )
         if count := result.get("image_deferred_posts"):
@@ -1331,6 +1370,8 @@ def summary_ko(result):
     if "cycles" in result:
         return " ".join(f"{i}차: {summary_ko(turn)}" for i, turn in enumerate(result["cycles"], 1))
     parts = [messages[result["status"]]]
+    if result["status"] == "cancelled" and "reference_attempt" in result:
+        parts = ["사용자 요청으로 저장 파일명 대조를 중지했습니다."]
     if "image_save_counts" in result and result["status"] == "page_checked":
         parts = ["다음 글 이미지 수집을 마쳤습니다."]
     if "queue_limit" in result:
@@ -1401,6 +1442,8 @@ def summary_ko(result):
         parts.append(f"가장 빠른 재확인 시각은 한국 시간 {retry_kst:%m월 %d일 %H:%M:%S}입니다.")
     if missing := result.get("missing_reference_statuses"):
         parts.append(f"원래 글 주소가 404·410을 반환해 파일명 대조를 보류한 글 {len(missing)}건.")
+    if count := result.get("deleted_reference_notices"):
+        parts.append(f"삭제 안내를 확인해 파일명 대조를 보류한 글 {count}건.")
     if "saved_name_comparison" in result:
         labels = {
             "full_match": "우클릭 저장 창과 실제 파일의 이름이 확장자와 대소문자까지 일치합니다.",

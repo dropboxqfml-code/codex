@@ -359,6 +359,7 @@ def test_queue_survives_restart_changed_front_page_and_gone_post(tmp_path, monke
         )
 
     monkeypatch.setattr(search, "inspect_list", listing)
+    monkeypatch.setattr(search, "_has_deleted_notice", lambda *args: False)
     monkeypatch.setattr(
         search,
         "inspect_post",

@@ -119,7 +119,17 @@ def exercise_saved_name(tmp_path, monkeypatch, session, *, current_header=None, 
                         ),
                     )
                 if fallback:
-                    page.route(unavailable, lambda route: route.fulfill(status=404, body="gone"))
+
+                    def missing(route):
+                        if fallback == "notice":
+                            route.fulfill(
+                                content_type="text/html; charset=utf-8",
+                                body="<main>삭제된 게시물입니다.</main>",
+                            )
+                        else:
+                            route.fulfill(status=404, body="gone")
+
+                    page.route(unavailable, missing)
                 yield ReferencePage(page, post, origin), bind
 
         monkeypatch.setattr(name_trial, "reference_browser", owned)
@@ -127,7 +137,8 @@ def exercise_saved_name(tmp_path, monkeypatch, session, *, current_header=None, 
             db, profile, None, tmp_path, saved_file=True, now=clock.now, sleep=clock.sleep
         )
         assert result["status"] == "saved_name_checked", result
-        assert result["missing_reference_statuses"] == ([404] if fallback else [])
+        assert result["missing_reference_statuses"] == ([404] if fallback == "404" else [])
+        assert result["deleted_reference_notices"] == int(fallback == "notice")
         if fallback:
             assert result["startup_wait_seconds"] == 60
             assert db.execute("SELECT post FROM saved_reference_holds").fetchall() == [("18",)]
@@ -164,7 +175,9 @@ def test_compare_actual_collected_name_against_dialog(browser, tmp_path, monkeyp
                 monkeypatch,
                 nullcontext((page, lambda: ui)),
                 current_header=header,
-                fallback=header == "render-first.png",
+                fallback={None: False, "render-first.PNG": "notice", "render-first.png": "404"}[
+                    header
+                ],
             )
             == "different"
         )
@@ -199,9 +212,9 @@ def test_disk_comparison_requires_exact_bytes_and_one_image(tmp_path, suggested,
     assert compare_saved_file(tmp_path, data, suggested) == {"status": "saved_file_ambiguous"}
 
 
-@pytest.mark.parametrize("scenario", ["missing", "redirect", "retry_after", "forbidden"])
+@pytest.mark.parametrize("scenario", ["missing", "cancel", "redirect", "retry_after", "forbidden"])
 def test_missing_saved_references_are_bounded_and_resumable(
-    browser, tmp_path, monkeypatch, scenario
+    browser, tmp_path, monkeypatch, scenario, capsys
 ):
     clock = Clock()
     profile = SearchProfile.parse(DEFAULTS)
@@ -238,15 +251,29 @@ def test_missing_saved_references_are_bounded_and_resumable(
 
         monkeypatch.setattr(name_trial, "reference_browser", owned)
 
+        def wait(seconds):
+            if scenario == "cancel":
+                tab = context.pages[-1]
+                assert "1건을 건너뛰었습니다" in tab.locator("#progress").inner_text()
+                assert "2/3번째 글을 60초 뒤" in tab.locator("#progress").inner_text()
+                tab.get_by_role("button", name="대조 중지").click()
+            clock.sleep(seconds)
+
         def run():
             with closing(open_profiles(path)) as db:
                 return name_trial.run_name_trial(
-                    db, profile, None, tmp_path, saved_file=True, now=clock.now, sleep=clock.sleep
+                    db, profile, None, tmp_path, saved_file=True, now=clock.now, sleep=wait
                 )
 
         first = run()
         assert first["detail_pages"] == first["saved_files"] == first["list_pages"] == 0
-        if scenario == "missing":
+        if scenario == "cancel":
+            assert first["status"] == "cancelled" and opened == [urls[-1]]
+            assert first["missing_reference_statuses"] == [410]
+            progress = capsys.readouterr().err
+            assert "HTTP 410 확인" in progress and "2/3번째 글 요청까지 60초" in progress
+            assert not any(url in progress for url in urls)
+        elif scenario == "missing":
             assert first["status"] == "saved_reference_limit"
             assert first["missing_reference_statuses"] == [410] * 3
             assert opened == urls[:0:-1] and launches == [1]

@@ -1,6 +1,8 @@
 """Compare independent filename candidates with the owned browser's real Save As dialog."""
 
 import json
+import math
+import sys
 import time
 import uuid
 from contextlib import ExitStack, contextmanager, nullcontext
@@ -177,6 +179,8 @@ def _measure(page, ui, target, responses, result, now, expected_order=None):
 
 def _wait_for_name_focus(page, ui, bound_url, title, result):
     result.update(stage="waiting_for_focus", focus_resume="waiting")
+    if "reference_attempt" in result:
+        _progress("전용 브라우저에서 ‘파일명 비교 계속’을 기다립니다.")
     deadline = time.monotonic() + 120
     try:
         wait_for_foreground_click(
@@ -248,6 +252,39 @@ def _matches_profile(url, profile, post_id):
     ) == (profile.kind, profile.gallery, post_id, url)
 
 
+def _progress(message):
+    print(f"[저장 파일명 대조] {message}", file=sys.stderr, flush=True)
+
+
+def _wait_for_reference(page, seconds, result, now, sleep):
+    from image_monitor.search_monitor import StatusPanel
+
+    end = now() + timedelta(seconds=seconds)
+    attempt = result["reference_attempt"]
+    _progress(f"{attempt}/3번째 글 요청까지 {math.ceil(seconds)}초 대기")
+    if seconds < 1:
+        sleep(seconds)
+        return
+    tab = page.context.new_page()
+    try:
+        panel = StatusPanel(tab, activity="check_saved_name")
+        tab.bring_to_front()
+        skipped = len(result["missing_reference_statuses"]) + result["deleted_reference_notices"]
+        lead = f"열 수 없는 글 {skipped}건을 건너뛰었습니다. " if skipped else ""
+        while True:
+            if panel.stopped():
+                result["status"] = "cancelled"
+                return
+            remaining = (end - now()).total_seconds()
+            if remaining <= 0:
+                return
+            panel.update(f"{lead}{attempt}/3번째 글을 {math.ceil(remaining)}초 뒤 자동으로 엽니다.")
+            sleep(min(1, remaining))
+    finally:
+        if not tab.is_closed():
+            tab.close()
+
+
 def _inspect_reference(
     db, profile, session, target, order, recorded_header, work_root, result, now, sleep, saved_file
 ):
@@ -269,13 +306,18 @@ def _inspect_reference(
             page,
             url,
             now=now,
-            sleep=sleep,
+            sleep=(lambda seconds: _wait_for_reference(page, seconds, result, now, sleep))
+            if saved_file
+            else sleep,
+            stop_requested=(lambda: result["status"] == "cancelled") if saved_file else None,
             wait_for_slot=True,
             identify_missing=saved_file,
         ):
             return None
         result["detail_pages"] = 1
         try:
+            if saved_file:
+                _progress("본문 응답을 받았습니다. 우클릭 제안명을 확인합니다.")
             result["stage"] = "window_binding"
             ui = bind()
             measurement = measure_name(
@@ -336,11 +378,12 @@ def run_name_trial(
     missing = []
     result = base.copy()
     if saved_file:
-        base["missing_reference_statuses"] = missing
+        base.update(missing_reference_statuses=missing, deleted_reference_notices=0)
+        _progress("대조할 저장 글을 찾습니다.")
     try:
         with ExitStack() as stack:
             session = None
-            for _ in range(3 if saved_file else 1):
+            for attempt in range(1, 4 if saved_file else 2):
                 result = base.copy()
                 row = _reference_row(db, scope, profile.browser, saved_file, now)
                 if row is None:
@@ -357,6 +400,9 @@ def run_name_trial(
                     saved_file and (type(order) is not int or order < 1)
                 ):
                     return result | {"status": "reference_changed"}
+                if saved_file:
+                    result["reference_attempt"] = attempt
+                    _progress(f"{attempt}/3번째 저장 글을 확인합니다.")
                 if session is None:
                     result["stage"] = "browser_launch"
                     session = stack.enter_context(
@@ -377,10 +423,16 @@ def run_name_trial(
                 )
                 if (
                     saved_file
-                    and result["status"] == "http_error"
+                    and result["status"] in {"http_error", "deleted_post_notice"}
                     and result.get("missing_response_target") == "same_post"
                 ):
-                    missing.append(result["http_status"])
+                    if result["status"] == "deleted_post_notice":
+                        base["deleted_reference_notices"] += 1
+                        result["deleted_reference_notices"] = base["deleted_reference_notices"]
+                        reason = "삭제 안내"
+                    else:
+                        missing.append(result["http_status"])
+                        reason = f"HTTP {result['http_status']}"
                     with db:
                         db.execute(
                             "INSERT OR REPLACE INTO saved_reference_holds VALUES (?,?,?,?)",
@@ -391,6 +443,7 @@ def run_name_trial(
                                 (now().astimezone(UTC) + timedelta(days=1)).isoformat(),
                             ),
                         )
+                    _progress(f"{reason} 확인. 이 글의 대조를 24시간 보류했습니다.")
                     continue
                 if measured is None:
                     return result

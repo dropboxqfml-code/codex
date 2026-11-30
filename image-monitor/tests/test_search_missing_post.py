@@ -42,7 +42,8 @@ def test_classifies_terminal_document_only_for_missing_post(
         assert result.get("missing_response_target", result["status"]) == expected
 
 
-def test_redirected_missing_post_does_not_end_monitor_or_discard_candidate(tmp_path, browser):
+@pytest.mark.parametrize("notice", [False, True])
+def test_missing_post_does_not_end_monitor(tmp_path, browser, notice):
     clock = Clock()
     start = clock.now()
     profile = SearchProfile.parse(DEFAULTS | {"gallery": "fixture"})
@@ -79,6 +80,12 @@ def test_redirected_missing_post_does_not_end_monitor_or_discard_candidate(tmp_p
                 n = url.removeprefix(prefix)
                 opened.append(n)
                 if n == "22" and opened.count(n) == 1:
+                    if notice:
+                        route.fulfill(
+                            content_type="text/html; charset=utf-8",
+                            body="<main><p role='alert'>삭제된 게시물입니다.</p></main>",
+                        )
+                        return
                     route.fulfill(
                         status=302, headers={"Location": origin + "/unidentified"}, body=""
                     )
@@ -88,7 +95,8 @@ def test_redirected_missing_post_does_not_end_monitor_or_discard_candidate(tmp_p
                         body=f"""
                     <div class="gallview_head"><span class="gall_writer" data-nick="닉"></span>
                     <span class="gall_date" title="{stamp}">09:00</span>
-                    <span class="title_subject">글</span></div><div class="write_div">본문</div>""",
+                    <span class="title_subject">글</span></div>
+                    <div class="write_div">삭제된 게시물입니다.</div>""",
                     )
             else:
                 route.abort()
@@ -98,7 +106,15 @@ def test_redirected_missing_post_does_not_end_monitor_or_discard_candidate(tmp_p
         with closing(open_profiles(tmp_path / "db")) as db:
             report = monitor(db, profile, page, tmp_path, start, Panel(), now=clock.now)
             assert report["status"] == "cancelled", report
-            assert opened == ["24", "23", "22", "21"] and hits.count("/unidentified") == 1
+            assert opened == ["24", "23", "22", "21"]
+            if notice:
+                assert report["detail_pages"] == 3
+                assert report["missing_post_outcomes"] == {"unavailable": 1}
+                assert report["last_missing_post"]["http_status"] == 200
+                assert report["last_missing_post"]["post_notice"] == "deleted"
+                assert report["pending_candidates"] == 0
+                return
+            assert hits.count("/unidentified") == 1
             assert report["list_pages"] == 2 and report["detail_pages"] == 3
             assert report["pending_candidates"] == 1
             assert report["missing_post_outcomes"] == {"deferred": 1}

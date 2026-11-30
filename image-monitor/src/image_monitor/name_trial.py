@@ -236,7 +236,8 @@ def run_name_trial(
 
         row = db.execute(
             """SELECT i.post,i.post_url,i.stable_key,i.display_url,i.width,i.height,
-                      p.published,i.body_order
+                      p.published,i.body_order,
+                      CASE WHEN i.response_status='header_name' THEN i.header_name END
                FROM search_body_images i JOIN inspected_posts p USING(scope,post)
                JOIN image_collection_results c USING(scope,post,stable_key,browser)
                WHERE i.scope=? AND i.browser=? AND p.decision='in_range'
@@ -246,7 +247,8 @@ def run_name_trial(
         ).fetchone()
     else:
         row = db.execute(
-            """SELECT i.post,i.post_url,i.stable_key,i.display_url,i.width,i.height,p.published,NULL
+            """SELECT i.post,i.post_url,i.stable_key,i.display_url,i.width,i.height,
+                      p.published,NULL,NULL
                FROM search_body_images i JOIN inspected_posts p USING(scope,post)
                LEFT JOIN image_collection_results c USING(scope,post,stable_key,browser)
                WHERE i.scope=? AND i.browser=? AND p.decision='in_range'
@@ -260,7 +262,7 @@ def run_name_trial(
         ).fetchone()
     if row is None:
         return result | {"status": "no_saved_reference" if saved_file else "no_recorded_image"}
-    *target, order = row
+    *target, order, recorded_header = row
     post_id, url, key, source, _, _, _ = target
     identity = validate_post_url(url)
     if (
@@ -298,7 +300,16 @@ def run_name_trial(
                             return result
                         result["stage"] = "saved_file_comparison"
                         folder = work_root / "saved-images" / image_folder(profile, post_id, order)
-                        result.update(compare_saved_file(folder, payload[0], suggested))
+                        data, current_header = payload
+                        result.update(
+                            compare_saved_file(
+                                folder,
+                                data,
+                                suggested,
+                                recorded_header=recorded_header,
+                                current_header=current_header,
+                            )
+                        )
                 finally:
                     set_due(db, result, now() + INTERVAL)
             result["stage"] = "browser_close"

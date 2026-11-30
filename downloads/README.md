@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.67 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.67.zip?raw=1)
+[0.5.0-alpha.68 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.68.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. ‘감시 종료’에서 ‘새 글 이미지를 저장한 회차 후 종료 (최대 10회)’를 선택하고 ‘연속 감시 시작’을 누르세요. 첫 신규 저장 회차를 마치거나 열 회차에 도달하면 결과 TXT가 열립니다.
+ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 직전 시험과 같은 검색 조건에서 ‘최근 저장 파일명 대조’를 누르면 최근 수집한 이미지 한 장의 실제 파일명, 우클릭 제안명과 수집 당시·현재 응답명의 대조 결과가 TXT에 표시됩니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

@@ -153,7 +153,13 @@ def image_folder(profile, post_id, order):
     return Path(f"{profile.kind}-{profile.gallery}") / f"post-{post_id}" / f"image-{order}"
 
 
-def compare_saved_file(folder, data, suggested):
+def _compare_response_names(left, right):
+    if not left or not right:
+        return "unavailable"
+    return "match" if left == right else "different"
+
+
+def compare_saved_file(folder, data, suggested, *, recorded_header=None, current_header=None):
     """Compare the native field with the on-disk name only for byte-identical images."""
     try:
         entries = (
@@ -179,7 +185,15 @@ def compare_saved_file(folder, data, suggested):
         comparison = "stem_match"
     else:
         comparison = "different"
-    return {"status": "saved_name_checked", "saved_name_comparison": comparison}
+    return {
+        "status": "saved_name_checked",
+        "saved_name_comparison": comparison,
+        "response_name_comparisons": {
+            "recorded_to_disk": _compare_response_names(recorded_header, path.name),
+            "current_to_disk": _compare_response_names(current_header, path.name),
+            "recorded_to_current": _compare_response_names(recorded_header, current_header),
+        },
+    }
 
 
 def collect_images(profile, post_id, images, read, root, result):

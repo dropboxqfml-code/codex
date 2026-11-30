@@ -15,7 +15,7 @@ from image_monitor.native_ui import WindowsUI
 from image_monitor.recorded_save import collect_images, compare_saved_file
 
 
-def exercise_saved_name(tmp_path, monkeypatch, session):
+def exercise_saved_name(tmp_path, monkeypatch, session, *, current_header=None):
     clock = Clock()
     profile = SearchProfile.parse(DEFAULTS)
     scope = profile.identity()
@@ -67,6 +67,15 @@ def exercise_saved_name(tmp_path, monkeypatch, session):
         @contextmanager
         def owned(*_):
             with session as (page, bind):
+                if current_header:
+                    page.route(
+                        source,
+                        lambda route: route.fulfill(
+                            content_type="image/png",
+                            body=data,
+                            headers={"Content-Disposition": f'inline; filename="{current_header}"'},
+                        ),
+                    )
                 yield LocalPage(page, post, origin), bind
 
         monkeypatch.setattr(name_trial, "reference_browser", owned)
@@ -76,21 +85,34 @@ def exercise_saved_name(tmp_path, monkeypatch, session):
         assert result["status"] == "saved_name_checked", result
         assert result["detail_pages"] == hits.count("/post") == 1
         assert result["list_pages"] == result["saved_files"] == 0
-        assert leaf not in json.dumps(result) and summary_ko(result)
+        current = (
+            "unavailable"
+            if current_header is None
+            else ("match" if current_header == leaf else "different")
+        )
+        assert result["response_name_comparisons"] == {
+            "recorded_to_disk": "match",
+            "current_to_disk": current,
+            "recorded_to_current": current,
+        }
+        assert leaf not in json.dumps(result) and "수집 당시" in summary_ko(result)
         assert db.execute("SELECT count(*) FROM image_name_checks").fetchone()[0] == 0
         files = [p for p in (tmp_path / "saved-images").rglob("*") if p.is_file()]
         assert len(files) == 1 and files[0].name == leaf and files[0].read_bytes() == data
         return result["saved_name_comparison"]
 
 
-def test_compare_actual_collected_name_against_dialog(browser, tmp_path, monkeypatch):
+@pytest.mark.parametrize("header", [None, "render-first.png", "render-first.PNG"])
+def test_compare_actual_collected_name_against_dialog(browser, tmp_path, monkeypatch, header):
     with browser.new_context() as ctx:
         page = ctx.new_page()
         page.add_init_script("document.addEventListener('contextmenu', e=>e.preventDefault())")
         ui = MagicMock(spec=WindowsUI)
         ui.read_image_name.return_value = "different.png"
         assert (
-            exercise_saved_name(tmp_path, monkeypatch, nullcontext((page, lambda: ui)))
+            exercise_saved_name(
+                tmp_path, monkeypatch, nullcontext((page, lambda: ui)), current_header=header
+            )
             == "different"
         )
         ui.read_image_name.assert_called_once()
@@ -110,7 +132,15 @@ def test_disk_comparison_requires_exact_bytes_and_one_image(tmp_path, suggested,
     path = tmp_path / "사진.v2.PNG"
     assert compare_saved_file(tmp_path, data, suggested)["status"] == "saved_file_missing"
     path.write_bytes(data)
-    assert compare_saved_file(tmp_path, data, suggested)["saved_name_comparison"] == expected
+    result = compare_saved_file(
+        tmp_path, data, suggested, recorded_header=None, current_header=path.name
+    )
+    assert result["saved_name_comparison"] == expected
+    assert result["response_name_comparisons"] == {
+        "recorded_to_disk": "unavailable",
+        "current_to_disk": "match",
+        "recorded_to_current": "unavailable",
+    }
     assert compare_saved_file(tmp_path, data + b"x", suggested) == {"status": "saved_bytes_changed"}
     (tmp_path / "second.png").write_bytes(data)
     assert compare_saved_file(tmp_path, data, suggested) == {"status": "saved_file_ambiguous"}

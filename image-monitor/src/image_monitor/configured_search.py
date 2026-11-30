@@ -1397,6 +1397,13 @@ def summary_ko(result):
             "different": "우클릭 저장 창의 이름과 실제 파일명이 다릅니다.",
         }
         parts.append(labels[result["saved_name_comparison"]])
+    if pairs := result.get("response_name_comparisons"):
+        labels = {"match": "일치", "different": "다름", "unavailable": "비교 자료 없음"}
+        recorded = labels[pairs["recorded_to_disk"]]
+        current = labels[pairs["current_to_disk"]]
+        history = labels[pairs["recorded_to_current"]]
+        parts.append(f"디스크 파일명 대조 결과는 수집 당시 {recorded}, 현재 {current}입니다.")
+        parts.append(f"수집 당시와 현재 응답명 비교 결과는 {history}입니다.")
     if "comparison" in result:
         labels = {
             "full_match": "확장자를 포함한 이름이 일치합니다.",

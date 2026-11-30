@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from image_monitor.configured_search import MODES, SearchProfile
+from image_monitor.configured_search import MODES, SearchProfile, recent_galleries
 from image_monitor.list_links import SEARCH_TYPES
 from image_monitor.paths import SEOUL
 
@@ -26,6 +26,8 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 </style><main><h1>검색 설정</h1>
 <p>연속 감시는 검색 첫 쪽을 확인하고 한 주기에 최대 세 글의 본문 이미지를 수집합니다.</p>
 <form><label>브라우저<select name="browser"></select></label>
+<label id="recent-row" hidden>최근 사용한 갤러리<select id="recent">
+<option value="">목록에서 선택</option></select></label>
 <div class="row"><label>갤러리 종류<select name="kind"><option value="normal">일반 갤러리</option>
 <option value="minor">마이너 갤러리</option>
 <option value="mini">미니 갤러리</option></select></label>
@@ -64,6 +66,13 @@ function dates(){for(const [key,id,show] of [['start','from',f.mode.value!=='new
  document.getElementById(id).hidden=!show; f[key].disabled=!show;f[key].required=show;
 }f.end.min=f.start.value;}
 f.mode.onchange=dates;f.start.onchange=dates;
+const recent=document.querySelector('#recent');
+recent.onchange=()=>{
+ const option=recent.selectedOptions[0];
+ if(option.value){f.kind.value=option.dataset.kind;f.gallery.value=option.value;}
+};
+f.kind.addEventListener('change',()=>recent.selectedIndex=0);
+f.gallery.addEventListener('input',()=>recent.selectedIndex=0);
 const monitorEnd=document.querySelector('#monitor-end');
 const sessionOnly=document.querySelector('#session-only');
 let previousSessionOnly=false;
@@ -148,15 +157,23 @@ def choose_profile(driver, executables, settings, db, image_root):
         )
         page.set_content(FORM)
         page.evaluate(
-            """({fields,choices})=>{
+            """({fields,choices,galleries})=>{
           for(const [key,items] of Object.entries(choices))
             for(const [value,label] of Object.entries(items))
               form.elements[key].add(new Option(label,value));
           for(const [key,value] of Object.entries(fields)) form.elements[key].value=value;
+          for(const [kind,id] of galleries){
+            const label=Array.from(f.kind.options).find(option=>option.value===kind).text;
+            const option=new Option(label+' · '+id,id);
+            option.dataset.kind=kind;
+            recent.add(option);
+          }
+          document.querySelector('#recent-row').hidden=!galleries.length;
           dates();
           return previewSelection();
         }""",
             {
+                "galleries": recent_galleries(db),
                 "fields": settings | {"browser": preferred},
                 "choices": {
                     "browser": {name: name.title() for name in executables},

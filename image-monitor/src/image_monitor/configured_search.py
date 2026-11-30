@@ -209,6 +209,42 @@ def last_settings(db):
     return asdict(SearchProfile.parse(json.loads(row[0]))) if row else dict(DEFAULTS)
 
 
+RECENT_GALLERY_LIMIT = 8
+
+
+def recent_galleries(db):
+    row = db.execute("SELECT value FROM preferences WHERE key='recent_galleries'").fetchone()
+    if row:
+        return [tuple(item) for item in json.loads(row[0])]
+
+    # Older profiles retain their first start time; only the last selection has usage order.
+    galleries = []
+    if db.execute("SELECT 1 FROM preferences WHERE key='last'").fetchone():
+        last = last_settings(db)
+        galleries.append((last["kind"], last["gallery"]))
+    for (scope,) in db.execute(
+        "SELECT scope FROM search_profiles ORDER BY started DESC, rowid DESC"
+    ):
+        fields = json.loads(scope)
+        gallery = tuple(fields[:2])
+        if gallery not in galleries:
+            galleries.append(gallery)
+            if len(galleries) == RECENT_GALLERY_LIMIT:
+                break
+    return galleries
+
+
+def remember_gallery(db, profile):
+    selected = (profile.kind, profile.gallery)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        history = [selected] + [g for g in recent_galleries(db) if g != selected]
+        db.execute(
+            "INSERT OR REPLACE INTO preferences VALUES ('recent_galleries', ?)",
+            (json.dumps(history[:RECENT_GALLERY_LIMIT]),),
+        )
+
+
 def classify(stamp, bounds):
     if not stamp:
         return "unknown"
@@ -1135,6 +1171,7 @@ def run_setup(work_root: Path):
             return {"status": "cancelled", "version": PUBLIC_VERSION}
         profile, accepted_at, cycles = selected
         with watch_run_lock(path, MONITOR_SCOPE):
+            remember_gallery(db, profile)
             if cycles == "recover_names":
                 from image_monitor.name_recovery import recover_names
 

@@ -15,6 +15,8 @@ from image_monitor.configured_search import (
     last_settings,
     open_profiles,
     preview,
+    recent_galleries,
+    remember_gallery,
     search_trial,
 )
 from image_monitor.dcinside import DCSnapshotError
@@ -116,6 +118,12 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
             expect(summary).to_contain_text("Edge · 일반 갤러리 comic_new6")
             expect(summary).to_contain_text(str(tmp_path / "saved-images"))
             if button == "첫 페이지 시험":
+                page.get_by_label("최근 사용한 갤러리").select_option(label="미니 갤러리 · fixture")
+                expect(summary).to_contain_text("미니 갤러리 fixture")
+                assert page.get_by_label("갤러리 종류").input_value() == "mini"
+                assert page.locator("[name=keyword]").input_value() == DEFAULTS["keyword"]
+                page.get_by_label("갤러리 종류").select_option("normal")
+                assert page.get_by_label("최근 사용한 갤러리").input_value() == ""
                 page.locator("[name=keyword]").fill("")
                 expect(summary).to_have_text("키워드를 입력하세요.")
                 page.locator("[name=gallery]").fill(
@@ -160,6 +168,10 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
     owned = SimpleNamespace(new_page=make_page, is_connected=lambda: True, close=context.close)
     driver = SimpleNamespace(chromium=SimpleNamespace(launch=lambda **_: owned))
     with closing(open_profiles(tmp_path / "db")) as db:
+        if button == "첫 페이지 시험":
+            remember_gallery(
+                db, SearchProfile.parse(DEFAULTS | {"kind": "mini", "gallery": "fixture"})
+            )
         profile, accepted, cycles = choose_profile(
             driver, {"edge": "fixture"}, DEFAULTS, db, tmp_path / "saved-images"
         )
@@ -171,6 +183,42 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
         "2026-11-25",
         "2026-11-29",
     )
+
+
+def test_recent_galleries_seed_old_db_and_reopen_after_repeated_use(tmp_path):
+    path = tmp_path / "db"
+
+    def profile(kind, gallery, keyword="ai"):
+        return SearchProfile.parse(DEFAULTS | dict(kind=kind, gallery=gallery, keyword=keyword))
+
+    with closing(open_profiles(path)) as db:
+        assert recent_galleries(db) == []
+        with db:
+            for day, item in enumerate(
+                [
+                    profile("normal", "first"),
+                    profile("mini", "same"),
+                    profile("minor", "same"),
+                    profile("mini", "same", "abc"),
+                ],
+                start=1,
+            ):
+                db.execute(
+                    "INSERT INTO search_profiles VALUES (?,?)",
+                    (item.identity(), f"2026-11-0{day}T00:00:00+00:00"),
+                )
+            db.execute(
+                "INSERT INTO preferences VALUES ('last', ?)",
+                (json.dumps(DEFAULTS | {"gallery": "first"}),),
+            )
+        assert recent_galleries(db) == [("normal", "first"), ("mini", "same"), ("minor", "same")]
+        remember_gallery(db, profile("minor", "same", "찾기"))
+    with closing(open_profiles(path)) as db:
+        assert recent_galleries(db) == [("minor", "same"), ("normal", "first"), ("mini", "same")]
+        for n in range(9):
+            remember_gallery(db, profile("normal", f"g{n}"))
+        assert recent_galleries(db) == [("normal", f"g{n}") for n in range(8, 0, -1)]
+        assert db.execute("SELECT count(*) FROM search_profiles").fetchone() == (4,)
 
 
 def test_selection_summary_uses_persisted_start_and_keeps_preview_read_only(tmp_path):

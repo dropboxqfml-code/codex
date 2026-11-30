@@ -21,7 +21,7 @@ from image_monitor.dcinside import DCSnapshotError
 from image_monitor.list_links import SEARCH_TYPES, validate_list_url
 from image_monitor.native_body import _IMAGE_JS
 from image_monitor.paths import SEOUL
-from image_monitor.search_setup_ui import choose_profile
+from image_monitor.search_setup_ui import choose_profile, selection_summary
 
 
 @pytest.mark.parametrize("search", list(SEARCH_TYPES))
@@ -101,7 +101,7 @@ class Clock:
         ("보류 이미지 저장명 복구", "recover_names"),
     ],
 )
-def test_configured_form_in_a_real_browser(browser, monkeypatch, button, count):
+def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, button, count):
     # Run the complete chooser, including the submitted form and validation loop, headlessly.
     context = browser.new_context()
 
@@ -110,6 +110,20 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, button, count):
         original = page.wait_for_selector
 
         def submit(expr, **kwargs):
+            from playwright.sync_api import expect
+
+            summary = page.get_by_label("시작 전 확인")
+            expect(summary).to_contain_text("Edge · 일반 갤러리 comic_new6")
+            expect(summary).to_contain_text(str(tmp_path / "saved-images"))
+            if button == "첫 페이지 시험":
+                page.locator("[name=keyword]").fill("")
+                expect(summary).to_have_text("키워드를 입력하세요.")
+                page.locator("[name=gallery]").fill(
+                    "https://gall.dcinside.com/mgallery/board/lists/?id=preview"
+                )
+                page.locator("[name=keyword]").fill("이름")
+                expect(summary).to_contain_text("마이너 갤러리 preview")
+                page.locator("[name=gallery]").fill(DEFAULTS["gallery"])
             assert page.locator("select[name=search] option").all_text_contents() == list(
                 SEARCH_TYPES.values()
             )
@@ -134,6 +148,9 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, button, count):
             if count in {"collect_gap_backlog", "collect_gap_retries", "monitor"}:
                 value = "collect_gap_retries" if count == "monitor" else count
                 page.get_by_label("대기 글 수집 범위").select_option(value)
+            expect(summary).to_contain_text("글쓴이 ‘테스트’ · 2026-11-25 ~ 2026-11-29")
+            if page.get_by_label("이번 실행 후 작성된 글만 수집").is_checked():
+                expect(summary).to_contain_text("이번 실행 후 작성된 글만 수집")
             page.get_by_role("button", name=button).click()
             return original(expr, **(kwargs | {"timeout": 5000}))
 
@@ -142,7 +159,10 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, button, count):
 
     owned = SimpleNamespace(new_page=make_page, is_connected=lambda: True, close=context.close)
     driver = SimpleNamespace(chromium=SimpleNamespace(launch=lambda **_: owned))
-    profile, accepted, cycles = choose_profile(driver, {"edge": "fixture"}, DEFAULTS)
+    with closing(open_profiles(tmp_path / "db")) as db:
+        profile, accepted, cycles = choose_profile(
+            driver, {"edge": "fixture"}, DEFAULTS, db, tmp_path / "saved-images"
+        )
     assert cycles == count
     assert accepted.utcoffset() == timedelta(0)
     assert (profile.browser, profile.search, profile.start, profile.end) == (
@@ -151,6 +171,30 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, button, count):
         "2026-11-25",
         "2026-11-29",
     )
+
+
+def test_selection_summary_uses_persisted_start_and_keeps_preview_read_only(tmp_path):
+    with closing(open_profiles(tmp_path / "db")) as db:
+        folder = tmp_path / "saved-images"
+
+        def describe(**changes):
+            return selection_summary(DEFAULTS | changes, False, db, folder)
+
+        assert "시작 시각 기준" in describe()
+        assert db.execute("SELECT count(*) FROM search_profiles").fetchone() == (0,)
+        profile = SearchProfile.parse(DEFAULTS)
+        with db:
+            db.execute(
+                "INSERT INTO search_profiles VALUES (?,?)",
+                (profile.identity(), "2026-11-30T16:02:03+00:00"),
+            )
+        assert "2026-12-01 01:02:03부터 재개" in describe()
+        assert "시작 시각 기준" in describe(keyword="다른 검색어")
+        assert "2026-11-25부터 계속" in describe(mode="since", start="2026-11-25")
+        assert "날짜" in describe(mode="period", start="2026-12-01", end="2026-11-25")
+        assert str(folder) not in describe(gallery="https://example.invalid/?id=wrong")
+        assert db.execute("SELECT count(*) FROM search_profiles").fetchone() == (1,)
+        assert not folder.exists()
 
 
 def test_selected_search_first_page_body_exclusions_and_reopen(browser, tmp_path):

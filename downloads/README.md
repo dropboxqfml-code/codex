@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.70 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.70.zip?raw=1)
+[0.5.0-alpha.71 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.71.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 직전 시험과 같은 검색 조건에서 ‘최근 저장 파일명 대조’를 누르면 최근 수집한 이미지 한 장의 실제 파일명, 우클릭 제안명과 수집 당시·현재 응답명의 대조 결과가 TXT에 표시됩니다. 원래 주소에서 404·410 또는 삭제 안내를 확인하면 그 글을 24시간 보류합니다. 다음 요청까지 남은 시간을 대기 탭에 표시하고 다음 저장 글을 자동으로 엽니다. 한 번에 최대 세 글을 시도합니다.
+ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 설정을 바꾸면 ‘시작 전 확인’에 갤러리 종류·ID, 검색 조건, 적용 기간과 이미지 저장 폴더가 표시됩니다. 같은 검색을 재개하면 이전 시작 시각을 한국 시간으로 확인할 수 있습니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

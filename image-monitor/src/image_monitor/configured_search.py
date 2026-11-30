@@ -1128,7 +1128,9 @@ def run_setup(work_root: Path):
                 continue
         if not executables:
             raise ValueError("Chrome 또는 Edge를 설치한 뒤 다시 실행하세요.")
-        selected = choose_profile(driver, executables, last_settings(db))
+        selected = choose_profile(
+            driver, executables, last_settings(db), db, work_root / "saved-images"
+        )
         if selected is None:
             return {"status": "cancelled", "version": PUBLIC_VERSION}
         profile, accepted_at, cycles = selected

@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 from image_monitor.configured_search import MODES, SearchProfile
 from image_monitor.list_links import SEARCH_TYPES
+from image_monitor.paths import SEOUL
 
 FORM = """<!doctype html><html lang="ko"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';
@@ -19,6 +20,7 @@ input:not([type=checkbox]),select {width:100%;margin:4px 0 12px;
 border:1px solid #8994a2;border-radius:4px;background:white;color:inherit}
 .row {display:grid;grid-template-columns:1fr 1.7fr;gap:12px} [hidden]{display:none}
 button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer}
+#selection {display:block;overflow-wrap:anywhere;margin:6px 0 16px}
 #error {color:#9a2730} #error:empty {display:none}
 @media(max-width:560px){main{margin:0;padding:20px}.row{display:block}}
 </style><main><h1>검색 설정</h1>
@@ -33,6 +35,7 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <label>조사 방식<select name="mode"></select></label>
 <div class="row"><label id="from">시작일 (한국 시간)<input type="date" name="start"></label>
 <label id="until">종료일 (포함)<input type="date" name="end"></label></div>
+<label for="selection">시작 전 확인</label><output id="selection"></output>
 <p id="error" role="alert"></p><button value="1">첫 페이지 시험</button>
 <button value="2">두 주기 시험</button>
 <button value="check_saved_name">최근 저장 파일명 대조</button>
@@ -71,7 +74,22 @@ monitorEnd.onchange=()=>{
   sessionOnly.disabled=false;sessionOnly.checked=previousSessionOnly;
  }
 };
-form.onsubmit=e=>{e.preventDefault();window.submission=Object.fromEntries(new FormData(form));
+function selectedFields(){
+ const fields=Object.fromEntries(new FormData(form));
+ fields.start ||= '';fields.end ||= '';
+ return fields;
+}
+let revision=0;
+async function previewSelection(){
+ const current=++revision;
+ const output=document.querySelector('#selection');
+ output.textContent='';
+ const summary=await window.describeSelection(selectedFields(),sessionOnly.checked);
+ if(current===revision) output.textContent=summary;
+}
+form.addEventListener('input',previewSelection);
+form.addEventListener('change',previewSelection);
+form.onsubmit=e=>{e.preventDefault();window.submission=selectedFields();
  window.submission.cycles=e.submitter?.value || '1';
  if(window.submission.cycles==='monitor'){
   if(monitorEnd.value==='monitor_until_save')window.submission.cycles=monitorEnd.value;
@@ -80,12 +98,42 @@ form.onsubmit=e=>{e.preventDefault();window.submission=Object.fromEntries(new Fo
  }
  if(window.submission.cycles==='collect_backlog')
   window.submission.cycles=document.querySelector('#backlog-scope').value;
- window.submission.start ||= '';window.submission.end ||= '';
  for(const b of form.querySelectorAll('button'))b.disabled=true;};
 </script></html>"""
 
 
-def choose_profile(driver, executables, settings):
+def selection_summary(fields, session_only, db, image_root):
+    """Describe the same search and output directory that the submitted action will use."""
+    if not fields.get("keyword", "").strip():
+        return "키워드를 입력하세요."
+    try:
+        profile = SearchProfile.parse(fields)
+    except ValueError as error:
+        return str(error)
+    if profile.mode == "new":
+        row = db.execute(
+            "SELECT started FROM search_profiles WHERE scope=?", (profile.identity(),)
+        ).fetchone()
+        if row:
+            started = datetime.fromisoformat(row[0]).astimezone(SEOUL)
+            period = f"기존 감시 {started:%Y-%m-%d %H:%M:%S}부터 재개 (한국 시간)"
+        else:
+            period = "지금부터 새 글만 (시작 시각 기준)"
+    elif profile.mode == "period":
+        period = f"{profile.start} ~ {profile.end} (종료일 포함, 한국 시간)"
+    else:
+        period = f"{profile.start}부터 계속 (한국 시간)"
+    if session_only:
+        period += " · 연속 감시에서는 이번 실행 후 작성된 글만 수집"
+    kind = {"normal": "일반", "minor": "마이너", "mini": "미니"}[profile.kind]
+    return (
+        f"{profile.browser.title()} · {kind} 갤러리 {profile.gallery} · "
+        f"{SEARCH_TYPES[profile.search]} ‘{profile.keyword}’ · {period} · "
+        f"이미지 저장 위치 {image_root}"
+    )
+
+
+def choose_profile(driver, executables, settings, db, image_root):
     from playwright.sync_api import Error
 
     preferred = (
@@ -94,6 +142,10 @@ def choose_profile(driver, executables, settings):
     browser = driver.chromium.launch(executable_path=str(executables[preferred]), headless=False)
     try:
         page = browser.new_page(viewport={"width": 880, "height": 720})
+        page.expose_function(
+            "describeSelection",
+            lambda fields, only: selection_summary(fields, only, db, image_root),
+        )
         page.set_content(FORM)
         page.evaluate(
             """({fields,choices})=>{
@@ -102,6 +154,7 @@ def choose_profile(driver, executables, settings):
               form.elements[key].add(new Option(label,value));
           for(const [key,value] of Object.entries(fields)) form.elements[key].value=value;
           dates();
+          return previewSelection();
         }""",
             {
                 "fields": settings | {"browser": preferred},

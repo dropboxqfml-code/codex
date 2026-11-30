@@ -192,6 +192,8 @@ def open_profiles(path):
         db.execute("""CREATE INDEX IF NOT EXISTS pending_picture_turn
                    ON search_candidates(scope,first_seen,uncertain)
                    WHERE unavailable=0 AND attempts=0 AND picture_marker=1""")
+        db.execute("""CREATE INDEX IF NOT EXISTS candidate_age_turn ON search_candidates
+                   (scope, julianday(first_seen), attempts, uncertain) WHERE unavailable=0""")
         first_inventory = db.execute(
             "INSERT OR IGNORE INTO preferences VALUES ('image_inventory_version','1')"
         )
@@ -711,6 +713,17 @@ def preview(
         ).fetchone()
         if marked and len(priority) < limit:
             priority[marked[0]] = "picture"
+        if len(priority) < limit:
+            oldest = db.execute(
+                """SELECT post FROM search_candidates WHERE scope=? AND unavailable=0
+                   AND retry_after_utc<=? AND julianday(first_seen) IS NOT NULL
+                   ORDER BY julianday(first_seen), attempts, uncertain, rowid LIMIT ?""",
+                (key, eligible_at, len(priority) + 1),
+            ).fetchall()
+            for (post_id,) in oldest:
+                if post_id not in priority:
+                    priority[post_id] = "oldest"
+                    break
         for post_id in candidates:
             if len(priority) >= limit:
                 break
@@ -981,10 +994,13 @@ def _inspect_candidate(
     if validate_post_url(expected)["post_id"] != post_id:
         raise ValueError("Invalid stored candidate")
     with db:
-        db.execute(
-            "UPDATE search_candidates SET attempts=attempts+1 WHERE scope=? AND post=?",
+        row = db.execute(
+            """UPDATE search_candidates SET attempts=attempts+1 WHERE scope=? AND post=?
+               RETURNING CAST(strftime('%s', first_seen) AS INTEGER)""",
             (key, post_id),
-        )
+        ).fetchone()
+    if result.get("selection_reason") == "oldest" and row and row[0] is not None:
+        result["queue_wait_seconds"] = max(0, int(now().timestamp()) - row[0])
     collector = nullcontext()
     outcomes = {}
     if collect_root is not None:
@@ -1395,6 +1411,13 @@ def summary_ko(result):
             text += f" 이미지 확인을 마치지 못해 1시간 재시도로 넘긴 글 {count}건(누적 시도 기준)."
         if reasons := result.get("excluded_image_reasons"):
             text += " " + _excluded_summary(reasons)
+        if count := result.get("oldest_priority_attempts"):
+            seconds = result["oldest_priority_max_wait_seconds"]
+            hours, remainder = divmod(seconds, 3600)
+            text += (
+                f" 오래 기다린 순서로 {count}건 시도했고, 이 중 가장 긴 발견 후 대기는 "
+                f"{hours}시간 {remainder // 60}분 {remainder % 60}초였습니다."
+            )
         if "picture_priority_attempts" in result and not result.get("session_only"):
             text += (
                 f" 사진 표시로 우선 선택한 글 {result['picture_priority_attempts']}건 중 "

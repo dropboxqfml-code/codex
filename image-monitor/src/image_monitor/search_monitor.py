@@ -160,6 +160,8 @@ def monitor(
         picture_priority_with_images=0,
         picture_priority_saved_files=0,
     )
+    if not session_only:
+        report.update(oldest_priority_attempts=0, oldest_priority_max_wait_seconds=None)
     if session_only:
         # One connection owns the current monitor. A new run starts a new date window.
         with db:
@@ -232,6 +234,11 @@ def monitor(
                     )
                     if field in post
                 }
+            if (seconds := post.get("queue_wait_seconds")) is not None:
+                report["oldest_priority_attempts"] += 1
+                report["oldest_priority_max_wait_seconds"] = max(
+                    report["oldest_priority_max_wait_seconds"] or 0, seconds
+                )
             if post.get("selection_reason") == "picture":
                 report["picture_priority_attempts"] += 1
                 report["picture_priority_with_images"] += int(post.get("body_images", 0) > 0)

@@ -154,7 +154,7 @@ def test_monitor_prioritizes_new_post_and_preserves_backlog(browser, tmp_path, e
             assert [t["selection_reason"] for t in report["last_cycle"]["post_results"]] == [
                 "new",
                 "picture",
-                "queue",
+                "oldest",
             ]
             assert report["last_cycle"]["post_results"][1]["candidate_on_current_page"] is False
         else:
@@ -465,6 +465,17 @@ def test_monitor_processes_fresh_and_old_posts_with_over_1000_pending(browser, t
 
     with browser.new_context() as ctx, closing(open_profiles(tmp_path / "db")) as db:
         seed(db, profile, started, range(1, 1002))
+        # Of two older, previously attempted candidates, only one is eligible now.
+        older = started - timedelta(days=1)
+        with db:
+            db.execute(
+                "UPDATE search_candidates SET first_seen=?, attempts=2 WHERE post IN ('5','6')",
+                (older.isoformat(),),
+            )
+            db.execute(
+                "UPDATE search_candidates SET retry_after_utc=? WHERE post='5'",
+                ((clock.now() + timedelta(hours=1)).isoformat(),),
+            )
         ctx.route("**/*", serve)
         report = monitor(
             db,
@@ -477,7 +488,10 @@ def test_monitor_processes_fresh_and_old_posts_with_over_1000_pending(browser, t
             now=clock.now,
         )
         assert report["status"] == "monitor_completed", report
-        assert opened == [1010, 1, 2]
+        assert opened == [1010, 6, 1]
+        assert report["oldest_priority_attempts"] == 1
+        assert report["oldest_priority_max_wait_seconds"] == 3 * 86400 + 120
+        assert "오래 기다린 순서로 1건" in summary_ko(report)
         assert report["new_candidates"] == 6
         assert report["queue_change"] == dict(
             initial=1001,
@@ -485,6 +499,6 @@ def test_monitor_processes_fresh_and_old_posts_with_over_1000_pending(browser, t
             delta=3,
             completed=3,
             unavailable=0,
-            retry_waiting=0,
-            oldest_wait_seconds=int((clock.now() - started).total_seconds()),
+            retry_waiting=1,
+            oldest_wait_seconds=int((clock.now() - older).total_seconds()),
         )

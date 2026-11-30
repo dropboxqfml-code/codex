@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.74 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.74.zip?raw=1)
+[0.5.0-alpha.75 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.75.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 연속 감시를 마치면 TXT에서 시작·종료 대기 글 수, 신규 등록과 처리·제외 건수, 남은 글의 최장 대기 시간을 확인할 수 있습니다.
+ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 일반 연속 감시는 매 회차 새 글·사진 표시 후보를 고른 뒤 요청 가능한 글 중 가장 오래 기다린 글에 한 자리를 배정합니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

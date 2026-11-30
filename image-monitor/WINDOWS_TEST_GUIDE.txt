@@ -1,8 +1,8 @@
-﻿연속 감시 대기 글 증감 (0.5.0-alpha.74)
+﻿오래 기다린 글의 처리 차례 (0.5.0-alpha.75)
 
-1. 이전 시험에 사용한 Windows PC에서 ZIP을 새 폴더에 풀고 image-monitor 폴더의 START_IMAGE_MONITOR.cmd를 실행하세요.
-2. 이전과 같은 Chrome, 만화 갤러리, 제목+내용, 키워드 ai, ‘지금부터 새 글만’을 확인하세요. 이전 대기 글도 처리하도록 ‘이번 실행 후 작성된 글만 수집’은 체크 해제 상태로 두세요.
-3. 감시 종료를 ‘두 회차 후 자동 종료’로 바꾸고 ‘연속 감시 시작’을 누르세요. 조건에 맞는 이미지가 있으면 실제로 저장합니다. 요청 간격은 최소 60초입니다.
-4. 종료 후 열린 결과 TXT 한 개를 보내 주세요. 먼저 중지하거나 서버 대기로 끝난 경우에도 해당 TXT면 됩니다.
+1. 이전 시험에 사용한 Windows PC에서 ZIP을 새 폴더에 풀고 image-monitor 폴더 안의 START_IMAGE_MONITOR.cmd를 실행하세요.
+2. 이전과 같은 Chrome, 만화 갤러리, 제목+내용, ai, ‘지금부터 새 글만’을 선택하세요. ‘이번 실행 후 작성된 글만 수집’은 해제하세요.
+3. ‘두 회차 후 자동 종료’를 선택하고 ‘연속 감시 시작’을 누르세요. 조건에 맞는 본문 이미지는 실제로 저장합니다.
+4. 종료 후 자동으로 열린 결과 TXT 한 개를 보내 주세요. 중지나 서버 대기로 일찍 끝난 경우에도 해당 결과면 됩니다.
 
-queue_change의 initial은 시작 대기, final은 종료 대기, delta는 증감입니다. initial에 new_candidates를 더하고 completed(본문 판정 완료), unavailable(열 수 없어 제외)을 빼면 final입니다. retry_waiting은 종료 당시 재시도 시각을 기다리는 글 수이며 final에 포함됩니다. oldest_wait_seconds는 남은 글 중 최초 발견 후 가장 오래 지난 시간(초)입니다.
+oldest_priority_attempts는 가장 오래 기다린 순서로 시도한 횟수입니다. oldest_priority_max_wait_seconds는 그 차례에 처리하려고 한 글의 최초 발견부터 시도까지의 최장 시간(초)입니다. queue_change.oldest_wait_seconds는 종료 후에도 대기에 남은 글 중 최장 시간입니다.

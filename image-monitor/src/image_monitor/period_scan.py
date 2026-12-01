@@ -115,28 +115,46 @@ def _advance_lookup_day(db, profile, day, reason):
     return {}
 
 
+def _post_times(listing):
+    times = {}
+    for row in listing["rows"]:
+        published, _ = _published(row["published_at_raw"])
+        if published is None:
+            return {}
+        times[row["post_id"]] = published
+    return times
+
+
 def advance_unlisted_day(db, profile, day, head):
     """Corroborate a no-result date reply with fully dated rows on one gallery page."""
     if not _single_page_posts(head):
         return {}
-    days = set()
-    for row in head["rows"]:
-        published, _ = _published(row["published_at_raw"])
-        if published is None:
-            return {}
-        days.add(published[:10])  # _published returns a validated Seoul timestamp.
+    days = {stamp[:10] for stamp in _post_times(head).values()}
+    if not days:
+        return {}
     if day in days or not min(days) < day < max(days):
         return {}
     with db:
         return _advance_lookup_day(db, profile, day, "unlisted_day")
 
 
-def _date_window_end(listing, lookup_head=None):
+def _matches_through_day(listing, head, day):
+    # A dated search can omit newer posts. Require the entire visible slice, including
+    # a post on the requested day, with the same publication times in both snapshots.
+    landed = _post_times(listing)
+    expected = {post: stamp for post, stamp in _post_times(head).items() if stamp[:10] <= day}
+    return landed == expected and any(stamp[:10] == day for stamp in landed.values())
+
+
+def _date_window_end(listing, lookup_head=None, lookup_day=None):
     if _numbered_window_ended(listing):
         return "numbered"
     if lookup_head is not None and (posts := _single_page_posts(listing)):
-        if posts == _single_page_posts(lookup_head):
+        latest = _single_page_posts(lookup_head)
+        if posts == latest:
             return "single_page"
+        if lookup_day and posts < latest and _matches_through_day(listing, lookup_head, lookup_day):
+            return "dated_subset"
     navigation = listing["period_navigation"]
     if (
         navigation["source"] != "gallery_empty"
@@ -319,7 +337,9 @@ def scan_date_pages(
             # A stale window may still queue rows but cannot advance another active date.
             with db:
                 db.execute("DELETE FROM period_scan_progress WHERE scope=?", (progress_key,))
-                if lookup_day and (end_reason := _date_window_end(listing, lookup_head)):
+                if lookup_day and (
+                    end_reason := _date_window_end(listing, lookup_head, lookup_day)
+                ):
                     result.update(_advance_lookup_day(db, profile, lookup_day, end_reason))
             result["status"] = "period_unconfirmed"
             break

@@ -1685,6 +1685,8 @@ def summary_ko(result):
                     text += "조회한 검색 구간에 일반 글이 없습니다. "
                 elif progress.get("date_window_end") == "unlisted_day":
                     text += "검색 위치가 없고 최신 한 쪽의 일반 글에도 조사일이 없습니다. "
+                elif progress.get("date_window_end") == "dated_subset":
+                    text += "조사일까지 작성된 글의 번호와 작성 시각이 두 목록에서 일치합니다. "
                 elif progress.get("date_window_end") == "single_page":
                     text += "최신 목록과 날짜 조회 목록 모두 1쪽만 표시되고 글번호가 일치합니다. "
                 else:

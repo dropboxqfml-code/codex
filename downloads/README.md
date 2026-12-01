@@ -1,5 +1,15 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.116 Windows 조사일까지의 한 쪽 검색 목록 대조 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.116.zip?raw=1)
+
+새 폴더에 압축을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 최신 목록과 날짜 조회 목록에서 조사일까지의 일반 글이 일치할 때 전날로 이어가는지 확인합니다. 정상 완료 표시는 155건 통과, 종료 코드 0, `RESULT: PERIOD_DATED_SUBSET_WALK`입니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)
+
+alpha.116 배포 ZIP의 Linux Chromium 시험은 337.31초에 155건 모두 통과했다. 목록·대기열·배포·시험 실행기 관련 추가 회귀 시험은 280건이 통과했고 Windows CMD 전용 3건은 Linux에서 건너뛰었다.
+
+Maru의 ‘갤러리’ 검색을 다시 조회해 최신 한 쪽에서 일반 글 12건을 확인했다. 날짜 조회 위치는 7월 17일 `-453`(11건), 16일 `-452`(10건)이었다. 두 날짜 모두 해당 날짜까지의 글번호와 작성 시각이 최신 목록과 전부 일치했다. 이 HTML과 응답을 7월 16~17일 범위로 재생했을 때 alpha.115는 17일을 세 번 조회했고, alpha.116은 17일 → 16일 → 17일을 조회했다. 본문은 재시도 대기에 두고 목록 이동만 비교했다.
+
+alpha.115 사용자 Windows 시험은 265.82초에 142건 모두 통과했다. 건너뜀과 선택 해제는 0건, 종료 코드는 0이었다.
+
 [0.5.0-alpha.115 Windows 조사일 유지 시 대기 글 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.115.zip?raw=1)
 
 새 폴더에 압축을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 여러 쪽인 검색에서 날짜 조회 위치가 비어도 기존 대기 글을 처리하고, 위치를 다시 받으면 저장한 쪽에서 이어가는지 확인합니다. 정상 완료 표시는 142건 통과, 종료 코드 0, `RESULT: PERIOD_HELD_DATE_BACKLOG`입니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)

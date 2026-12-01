@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.115**이다. alpha.114 사용자 Windows 시험은 135건 모두 통과했다. alpha.115는 날짜 조회 위치가 비어 같은 날짜에 머물 때도 해당 검색의 날짜 조회로 확보한 대기 본문을 처리한다. [alpha.115 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.115.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.116**이다. alpha.115 사용자 Windows 시험은 142건 모두 통과했다. alpha.116은 한 쪽짜리 날짜 조회 목록에서 최신 목록의 조사일까지의 글번호와 작성 시각을 모두 대조해 다음 조사일을 정한다. [alpha.116 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.116.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.115 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.116 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -43,6 +43,7 @@
 | alpha.113 | 최신 목록과 날짜 조회 목록에 같은 일반 글이 있고 둘 다 한 쪽이면 다음 조사일을 기록한다. |
 | alpha.114 | 날짜 조회의 빈 위치와 최신 한 쪽의 작성일을 대조해 다음 조사일을 기록한다. 미완료 쪽이 있으면 조사일을 유지한다. |
 | alpha.115 | 날짜 조회가 빈 위치를 반환해 조사일을 유지할 때, 이전 날짜 조회에서 확보한 대기 본문을 최대 10건 처리한다. |
+| alpha.116 | 최신 목록 한 쪽에 조사일 이후의 글만 더 있으면, 조사일까지의 일반 글번호와 작성 시각이 날짜 조회 한 쪽과 모두 일치하는지 확인해 전날로 넘어간다. |
 
 표에서 실사이트로 명시한 결과와 Windows의 로컬 시험 게시글 결과는 시험 대상이 다르다. 특히 Chrome·Edge의 로컬 이미지 이름 일치만으로 모든 갤러리 이미지의 실사이트 일치를 보장할 수 없다.
 
@@ -58,12 +59,12 @@
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 현재 Windows 인수 시험은 임시 DB와 로컬 시험 글을 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
 
-## alpha.115 시험과 새 세션의 첫 작업
+## alpha.116 시험과 새 세션의 첫 작업
 
-1. **alpha.114 사용자 Windows 결과.** `WINDOWS_TEST_RESULT-7706-31384.txt`는 259.85초에 135건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_UNLISTED_DATE_WALK`로 끝났다. 날짜 위치가 빈 정상 사례에서 사진 한 장을 저장했고 날짜 조회로 발견하지 않은 대기 글 한 건이 남았다.
-2. **조사일을 유지할 때의 대기 글.** ‘지정 기간만’ → ‘종료일 위치부터 이어서 수집’에서 날짜 조회가 성공하면서 빈 위치를 주고 갤러리의 결과 없음 안내를 확인했지만 전날로 넘어갈 근거가 부족하면, 같은 검색의 기존 날짜 조회 후보를 한 번에 최대 10건 처리한다. 최신 목록의 글을 새 후보로 추가하지 않는다. 날짜가 다시 위치를 반환하면 저장된 쪽을 대조해 이어간다. [현장 자료 재생](validation.md)
-3. **Windows 인수.** 새 ZIP의 `TEST_PERIOD_RESUME.cmd`에서 `142/142 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_HELD_DATE_BACKLOG`를 확인한다. 새 시험 7건에는 서버 대기와 재개, 이전 파일 보존, 저장한 쪽에서 수집 재개가 포함된다. [대기 글 시험](../tests/test_date_position_backlog.py)
-4. **다음 조사.** Maru 마이너 갤러리의 7월 17일 자료는 날짜 조회 목록 11건이 최신 목록 12건에 전부 포함되고, 최신 목록에만 있는 한 건은 조사일 이후에 작성됐다. 이런 한 쪽짜리 목록에서 작성일과 글번호를 함께 비교해 다음 조사일로 넘어갈 근거가 있는지 검증한다. [현장 기록](../../downloads/README.md)
+1. **alpha.115 사용자 Windows 결과.** `WINDOWS_TEST_RESULT-12317-3782.txt`는 265.82초에 142건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_HELD_DATE_BACKLOG`로 끝났다. 대기 글 11건을 10건과 1건으로 나눠 처리하고 사진 두 장을 저장했다. 저장한 1쪽을 대조해 2쪽으로 이어갔다.
+2. **조사일까지의 글 대조.** ‘지정 기간만’ → ‘종료일 위치부터 이어서 수집’에서 최신 목록과 날짜 조회 목록이 각각 한 쪽이고 최신 목록에만 글이 더 있으면, 두 목록의 모든 일반 글 작성 시각을 확인한다. 날짜 조회에 당일 글이 있고 그날까지의 글번호와 작성 시각이 전부 일치해야 전날로 이동한다. 시작일에서는 종료일로 돌아간다. [검증 기록](validation.md)
+3. **Windows 인수.** 새 ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 정상 완료 표시는 `155/155 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_DATED_SUBSET_WALK`다. 새 시험 13건에는 당일 글 누락과 복원, 한쪽 목록의 작성 시각 변경, 판독 불가, 페이지 표시 변경이 포함된다. [시험 코드](../tests/test_date_position_subset.py)
+4. **다음 조사.** 최신 목록이 여러 쪽이고 날짜 조회 목록은 한 쪽인 사례를 찾는다. 실제 최신 1·2쪽에 같은 조사일의 글이 나뉘어 있는지 확인하고, 비교할 페이지가 남아 있을 때 조사일과 대기 글 처리가 어떻게 재개되는지 대조한다. 기간 전체는 ‘부분 확인’이다.
 
 새 세션에 전달할 문장 — **“dropboxqfml-code/codex의 artifacts/image-monitor-native-probe-20261114 브랜치에서 image-monitor/docs/session-handoff.ko.md를 먼저 읽고, 첨부한 최신 Windows TXT를 대조해 이어서 개발해.”**
 

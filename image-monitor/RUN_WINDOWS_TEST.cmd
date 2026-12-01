@@ -5,6 +5,7 @@ set "PYTHONUTF8=1"
 cd /d "%~dp0"
 if errorlevel 1 exit /b 1
 set "SEARCH_SETUP=0"
+set "PERIOD_RESUME=0"
 set "PARTIAL_RECOVERY=0"
 set "IMAGE_MONITOR_BATCH_NAME_TRIAL=0"
 set "IMAGE_MONITOR_LOCK_TRIAL=0"
@@ -37,6 +38,7 @@ set "AUTO_COLLECT_ONCE=0"
 set "AUTO_MONITOR=0"
 set "AUTO_MONITOR_LIMIT="
 if /i "%~1"=="--save-as-compare" goto save_as_compare_arguments
+if /i "%~1"=="--period-resume" goto period_resume_arguments
 if /i "%~1"=="--batch-name-recovery" goto batch_name_recovery_arguments
 if /i "%~1"=="--lock-recovery" goto lock_recovery_arguments
 if /i "%~1"=="--partial-recovery" goto partial_recovery_arguments
@@ -85,6 +87,14 @@ set "WATCH_RESULT=SAVE_AS_COMPARE"
 set "WATCH_EXIT_CODE="
 goto new_log
 
+
+:period_resume_arguments
+if not "%~2"=="" exit /b 2
+set "CHECK_LABEL=Chrome fixed-period date boundaries and queue resume"
+set "PERIOD_RESUME=1"
+set "WATCH_RESULT=PERIOD_RESUME"
+set "WATCH_EXIT_CODE="
+goto new_log
 
 :batch_name_recovery_arguments
 if not "%~2"=="" exit /b 2
@@ -448,6 +458,7 @@ if exist "%LOG_FILE%" goto new_log
 if errorlevel 1 goto log_unavailable
 if "%AUTO_COLLECT_ONCE%"=="1" >>"%LOG_FILE%" echo Save the eligible body images of at most one monitored post. Keep dedicated Chrome in front during saving.
 if "%SAVE_AS_COMPARE%"=="1" goto check_project
+if "%PERIOD_RESUME%"=="1" goto check_project
 if "%IMAGE_MONITOR_BATCH_NAME_TRIAL%"=="1" goto check_project
 if "%IMAGE_MONITOR_LOCK_TRIAL%"=="1" goto check_project
 if "%PARTIAL_RECOVERY%"=="1" goto check_project
@@ -538,6 +549,7 @@ echo Installing locked project dependencies...
 "%UV_EXE%" --no-progress sync --locked --extra windows --python 3.12.14 --managed-python >>"%LOG_FILE%" 2>&1
 if errorlevel 1 goto failed
 if "%SAVE_AS_COMPARE%"=="1" goto start_save_as_compare
+if "%PERIOD_RESUME%"=="1" goto start_period_resume
 if "%IMAGE_MONITOR_BATCH_NAME_TRIAL%"=="1" goto start_batch_name_recovery
 if "%IMAGE_MONITOR_LOCK_TRIAL%"=="1" goto start_lock_recovery
 if "%PARTIAL_RECOVERY%"=="1" goto start_partial_recovery
@@ -754,6 +766,16 @@ set "WATCH_EXIT_CODE=%ERRORLEVEL%"
 goto finish_watch_result
 
 
+:start_period_resume
+echo Checking fixed-period queue resume in background Chrome...
+>>"%LOG_FILE%" echo STAGE: period_resume
+"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m pytest -v -s tests/test_period_resume.py >>"%LOG_FILE%" 2>&1
+set "WATCH_EXIT_CODE=%ERRORLEVEL%"
+if not "%WATCH_EXIT_CODE%"=="0" goto finish_watch_result
+findstr /c:"2 passed" "%LOG_FILE%" >nul
+if errorlevel 1 set "WATCH_EXIT_CODE=1"
+goto finish_watch_result
+
 :start_batch_name_recovery
 echo Keep the dedicated Chrome window in front during both three-image trials.
 >>"%LOG_FILE%" echo STAGE: late_name_reuse_holds
@@ -895,6 +917,7 @@ goto failed
 goto failed
 :failed
 if "%SAVE_AS_COMPARE%"=="1" goto watch_result_failed
+if "%PERIOD_RESUME%"=="1" goto watch_result_failed
 if "%IMAGE_MONITOR_BATCH_NAME_TRIAL%"=="1" goto watch_result_failed
 if "%IMAGE_MONITOR_LOCK_TRIAL%"=="1" goto watch_result_failed
 if "%PARTIAL_RECOVERY%"=="1" goto watch_result_failed

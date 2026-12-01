@@ -1001,6 +1001,12 @@ def _collect_candidates(
             "post_structure_unconfirmed": "structure_deferred_posts",
             "image_response_pending": "response_deferred_posts",
         }.get(turn["status"])
+        if (
+            profile.mode == "period"
+            and not session_only
+            and turn["status"] == "post_date_uncertain"
+        ):
+            field = "date_deferred_posts"
         if field:
             turn["post_retry_after_kst"] = _defer_post(db, profile.identity(), post_id, now())
             result[field] = result.get(field, 0) + 1
@@ -1657,6 +1663,8 @@ def summary_ko(result):
             )
         if count := result.get("response_deferred_posts"):
             text += f" 이미지 응답을 읽지 못해 1시간 뒤로 미룬 글 {count}건(누적 시도 기준)."
+        if count := result.get("date_deferred_posts"):
+            text += f" 본문 작성 시각 확인을 1시간 뒤로 미룬 횟수 {count}회."
         if count := result.get("structure_deferred_posts"):
             text += f" 본문 구조 확인을 1시간 뒤로 미룬 글 {count}건(누적 시도 기준)."
         if count := result.get("image_deferred_posts"):
@@ -1769,6 +1777,8 @@ def summary_ko(result):
         )
     if count := result.get("response_deferred_posts"):
         parts.append(f"이미지 응답을 읽지 못한 글 {count}건은 1시간 후부터 다시 확인합니다.")
+    if count := result.get("date_deferred_posts"):
+        parts.append(f"본문 작성 시각을 확인하지 못한 글 {count}건은 1시간 후부터 다시 확인합니다.")
     if count := result.get("structure_deferred_posts"):
         parts.append(f"본문 구조를 확인하지 못한 글 {count}건은 1시간 후부터 다시 확인합니다.")
     if count := result.get("image_deferred_posts"):

@@ -23,6 +23,7 @@ def bundle_project(tmp_path, monkeypatch):
         "TEST_PARTIAL_IMAGE_RECOVERY.cmd",
         "TEST_WINDOWS_LOCK_RECOVERY.cmd",
         "TEST_BATCH_NAME_RECOVERY.cmd",
+        "TEST_PERIOD_RESUME.cmd",
         "TEST_SAVE_AS_COMPARE.cmd",
         "TEST_EDGE_SAVE_AS_COMPARE.cmd",
         "RETRY_WINDOWS_TEST.cmd",

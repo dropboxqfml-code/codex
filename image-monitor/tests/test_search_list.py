@@ -1,6 +1,7 @@
 import json
 import shutil
 import sys
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from unittest.mock import Mock
 
@@ -872,8 +873,8 @@ def test_invalid_timeout_never_touches_page(timeout):
     assert page.mock_calls == []
 
 
-@pytest.fixture(scope="module")
-def browser():
+@contextmanager
+def open_test_browser():
     playwright = pytest.importorskip("playwright.sync_api")
     if sys.platform == "win32":
         from image_monitor.native_probe import browser_executable
@@ -884,11 +885,16 @@ def browser():
     if not executable:
         pytest.skip("Installed browser unavailable")
     with playwright.sync_playwright() as driver:
-        instance = driver.chromium.launch(
+        with driver.chromium.launch(
             executable_path=executable, headless=True, args=["--disable-background-networking"]
-        )
+        ) as instance:
+            yield instance
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with open_test_browser() as instance:
         yield instance
-        instance.close()
 
 
 @pytest.fixture

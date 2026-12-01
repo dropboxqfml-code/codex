@@ -1,8 +1,10 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.100 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.100.zip?raw=1)
+[0.5.0-alpha.101 Windows 지정 기간 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.101.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/TEST_BATCH_NAME_RECOVERY.cmd`를 한 번 실행하세요. 이미지 응답 변경과 저장 파일 누락을 각각 시험하며, 다음 세션에서는 [인수인계 문서](../image-monitor/docs/session-handoff.ko.md)에서 이어갑니다.
+ZIP을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 한 번 실행하세요. 지정 기간 조사 중 첫 파일 저장 후 중지하고 Chrome과 DB를 다시 열어 날짜 경계와 남은 후보 처리를 확인합니다. [인수인계 문서](../image-monitor/docs/session-handoff.ko.md)
+
+[0.5.0-alpha.100 Windows 본문 이미지 재사용 시험](image-monitor-windows-test-0.5.0-alpha.100.zip?raw=1)
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

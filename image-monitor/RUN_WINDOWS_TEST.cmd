@@ -741,7 +741,7 @@ set "WATCH_EXIT_CODE=%ERRORLEVEL%"
 goto finish_watch_result
 
 :start_lock_recovery
-echo Keep the dedicated Chrome window in front. When prompted after the first picture, press Win+L.
+echo Keep the dedicated Chrome window in front. After the first picture, choose Yes to request a Windows lock or No to use Win+L.
 echo Unlock Windows after 10 seconds. The remaining two pictures are checked automatically.
 >>"%LOG_FILE%" echo STAGE: windows_lock_recovery
 "%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m pytest -v -s tests/test_windows_lock_recovery.py::test_windows_user_lock_unlock >>"%LOG_FILE%" 2>&1

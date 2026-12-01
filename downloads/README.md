@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.94 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.94.zip?raw=1)
+[0.5.0-alpha.95 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.95.zip?raw=1)
 
-이번 Windows 시험은 ZIP을 풀고 `image-monitor/TEST_WINDOWS_LOCK_RECOVERY.cmd`를 실행하세요. 전용 Chrome 가운데에 첫 장 저장 완료 안내가 나타나면 Win+L로 화면을 잠그고 약 10초 뒤 잠금을 해제하세요.
+이번 Windows 시험은 ZIP을 풀고 `image-monitor/TEST_WINDOWS_LOCK_RECOVERY.cmd`를 실행하세요. 첫 장 저장 후 대화상자에서 ‘예’를 누르면 Windows에 잠금을 요청합니다. 잠금 화면이 보이면 약 10초 뒤 잠금을 해제하세요.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

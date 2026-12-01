@@ -518,7 +518,8 @@ class WindowsUI:
 
     def assert_input_desktop(self) -> None:
         desktop, session = self.input_desktop_state()
-        if session == "locked":
+        events = getattr(self, "session_events", None)
+        if session == "locked" or (events is not None and events.poll() == "locked"):
             raise NativeDesktopUnavailable("The Windows session is locked")
         if desktop == "unavailable":
             raise NativeDesktopUnavailable(

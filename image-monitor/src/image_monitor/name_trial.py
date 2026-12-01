@@ -29,6 +29,7 @@ from image_monitor.native_probe import (
 from image_monitor.native_state import PendingSave, shared_state_path
 from image_monitor.native_ui import NativeFocusError, NativeSaveLock
 from image_monitor.post_worker import NativeRuntime
+from image_monitor.session_events import watch_session_changes
 
 MIME_SUFFIX = {
     "image/png": ".png",
@@ -104,11 +105,22 @@ def compare_names(suggested, candidates):
 
 
 @contextmanager
-def reference_browser(driver, work_root, browser_kind):
+def reference_browser(driver, work_root, browser_kind, *, session_events=None):
     with NativeSaveLock():
         PendingSave(shared_state_path()).assert_clear()
-        with isolated_browser(driver, work_root, browser_kind) as session:
-            yield session
+        with (
+            (
+                watch_session_changes() if session_events is None else nullcontext(session_events)
+            ) as events,
+            isolated_browser(driver, work_root, browser_kind) as (page, bind),
+        ):
+
+            def bind_with_events():
+                ui = bind()
+                ui.session_events = events
+                return ui
+
+            yield page, bind_with_events
 
 
 @contextmanager

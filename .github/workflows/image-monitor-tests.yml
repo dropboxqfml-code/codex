@@ -45,6 +45,8 @@ jobs:
           .venv/Scripts/ruff.exe check .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .venv/Scripts/ruff.exe format --check .
+      - name: Verify period acceptance verdicts with Windows CMD
+        run: .venv/Scripts/python.exe -m pytest -q tests/test_period_acceptance.py
       - name: Verify Chrome focus recovery and native saving
         run: |
           $PSNativeCommandUseErrorActionPreference = $false

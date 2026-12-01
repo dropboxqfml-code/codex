@@ -769,11 +769,9 @@ goto finish_watch_result
 :start_period_resume
 echo Checking current and historical searches and fixed-period resume in background Chrome...
 >>"%LOG_FILE%" echo STAGE: period_date_resume
-"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m pytest -v -s tests/test_period_resume.py tests/test_period_scan.py::test_period_search_pages tests/test_period_scan.py::test_period_gallery_pager tests/test_period_empty.py tests/test_since_history.py tests/test_period_recheck.py tests/test_period_subject_rows.py tests/test_date_position.py tests/test_configured_search.py::test_configured_form_in_a_real_browser[date-position-action] tests/test_date_position_resume.py tests/test_configured_search.py::test_configured_form_in_a_real_browser[date-resume-action] >>"%LOG_FILE%" 2>&1
+"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python scripts\period_acceptance.py -v -s tests/test_period_resume.py tests/test_period_scan.py::test_period_search_pages tests/test_period_scan.py::test_period_gallery_pager tests/test_period_empty.py tests/test_since_history.py tests/test_period_recheck.py tests/test_period_subject_rows.py tests/test_date_position.py tests/test_configured_search.py::test_configured_form_in_a_real_browser[date-position-action] tests/test_date_position_resume.py tests/test_configured_search.py::test_configured_form_in_a_real_browser[date-resume-action] >>"%LOG_FILE%" 2>&1
 set "WATCH_EXIT_CODE=%ERRORLEVEL%"
-if not "%WATCH_EXIT_CODE%"=="0" goto finish_watch_result
-findstr /c:"67 passed" "%LOG_FILE%" >nul
-if errorlevel 1 set "WATCH_EXIT_CODE=1"
+>>"%LOG_FILE%" echo Period acceptance exit code: %WATCH_EXIT_CODE%
 goto finish_watch_result
 
 :start_batch_name_recovery

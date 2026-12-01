@@ -1333,10 +1333,12 @@ def run_setup(work_root: Path):
         profile, accepted_at, cycles = selected
         with watch_run_lock(path, MONITOR_SCOPE):
             remember_gallery(db, profile)
-            if cycles == "recover_names":
+            if cycles in {"recover_names", "recover_names_batch"}:
                 from image_monitor.name_recovery import recover_names
 
-                return recover_names(db, profile, driver, work_root)
+                return recover_names(
+                    db, profile, driver, work_root, batch=cycles == "recover_names_batch"
+                )
             if cycles in {"compare_name", "check_saved_name"}:
                 from image_monitor.name_trial import run_name_trial
 
@@ -1456,6 +1458,7 @@ def summary_ko(result):
         "already_saved": "같은 이름과 내용의 파일이 이미 저장돼 있습니다.",
         "recorded_save_failed": "확인한 이름으로 이미지 저장을 완료하지 못했습니다.",
         "no_deferred_names": "이 검색 조건과 브라우저에 복구할 이름 보류 이미지가 없습니다.",
+        "recovery_batch_checked": f"{len(result.get('batch_posts', []))}개 글 저장명 확인 완료.",
         "recovery_checked": "한 글의 이름 보류 이미지 확인을 마쳤습니다.",
         "recovery_focus_interrupted": "전용 브라우저에서 저장명 확인을 중단했습니다.",
         "recovery_failed": "저장명 복구 도중 중단했습니다.",

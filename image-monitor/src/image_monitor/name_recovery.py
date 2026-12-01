@@ -1,7 +1,8 @@
-"""Recover pending images from one recorded post using the native Save As filename."""
+"""Recover held images from recorded posts using the native Save As filename."""
 
 import sqlite3
 import time
+from collections import Counter
 from datetime import UTC, datetime
 
 from playwright.sync_api import Error as BrowserError
@@ -96,16 +97,19 @@ def _recover_image(page, ui, target, order, responses, waits, read, result, prof
         return "file_write_failed"
 
 
-def _next_targets(db, scope):
+def _next_targets(db, scope, seen):
+    placeholders = ",".join("?" for _ in seen)
+    omit_seen = f" AND i.post NOT IN ({placeholders})" if seen else ""
     selected = db.execute(
         "SELECT i.post,i.post_url "
         + PENDING
+        + omit_seen
         + """
         GROUP BY i.post,i.post_url ORDER BY COALESCE(
             (SELECT v.attempted FROM name_recovery_visits v WHERE v.scope=i.scope
              AND v.browser=i.browser AND v.post=i.post),''),
             MAX(i.observed) DESC,i.post LIMIT 1""",
-        scope,
+        (*scope, *seen),
     ).fetchone()
     if selected is None:
         return []
@@ -253,9 +257,12 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
     return "recovery_checked"
 
 
-def recover_names(db, profile, driver, root, *, now=lambda: datetime.now(UTC), sleep=time.sleep):
+def recover_names(
+    db, profile, driver, root, *, batch=False, now=lambda: datetime.now(UTC), sleep=time.sleep
+):
     scope = (profile.identity(), profile.browser)
-    result = dict(
+    pending = db.execute("SELECT count(*) " + PENDING, scope).fetchone()[0]
+    base = dict(
         version=PUBLIC_VERSION,
         browser=profile.browser,
         status="waiting",
@@ -263,33 +270,69 @@ def recover_names(db, profile, driver, root, *, now=lambda: datetime.now(UTC), s
         saved_files=0,
         list_pages=0,
         detail_pages=0,
-        recovery_counts={},
         selected_images=0,
         unavailable_posts=0,
     )
-    pending = db.execute("SELECT count(*) " + PENDING, scope).fetchone()[0]
-    result["remaining_name_holds"] = pending
+    result = dict(base, remaining_name_holds=pending, recovery_counts={})
     if not pending:
         return result | {"status": "no_deferred_names"}
+    turns = {}
     try:
         result["stage"] = "browser_launch"
         with reference_browser(driver, root, profile.browser) as (page, bind):
-            for _ in range(2):
-                targets = _next_targets(db, scope)
+            for _ in range(3 if batch else 2):
+                targets = _next_targets(db, scope, turns)
                 if not targets:
                     break
+                result = dict(
+                    base, remaining_name_holds=result["remaining_name_holds"], recovery_counts={}
+                )
+                turns[targets[0][0]] = result
                 status = _recover_post(
                     db, profile, page, bind, root, scope, targets, result, now, sleep
                 )
                 result["status"] = status
-                if status != "recovery_post_unavailable" or not result["remaining_name_holds"]:
+                if status not in {"recovery_checked", "recovery_post_unavailable"}:
                     break
-            if result["status"] in {"recovery_checked", "recovery_post_unavailable"}:
                 result["stage"] = "complete"
-        return result
+                if not result["remaining_name_holds"] or (
+                    not batch and status == "recovery_checked"
+                ):
+                    break
     except sqlite3.Error as error:
         if getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
-            return result | {"status": "disk_full", "storage_checkpoint_error": "SQLITE_FULL"}
-        return result | {"status": "recovery_failed", "error_type": type(error).__name__}
+            result.update(status="disk_full", storage_checkpoint_error="SQLITE_FULL")
+        else:
+            result.update(status="recovery_failed", error_type=type(error).__name__)
     except Exception as error:
-        return result | {"status": "recovery_failed", "error_type": type(error).__name__}
+        result.update(status="recovery_failed", error_type=type(error).__name__)
+
+    if not turns:
+        return result
+    summary = result.copy()
+    if batch:
+        summary["batch_posts"] = [
+            {
+                "post": post,
+                "status": turn["status"],
+                "saved_files": turn["saved_files"],
+                "recovery_counts": turn["recovery_counts"],
+            }
+            for post, turn in turns.items()
+        ]
+        if result["status"] in {"recovery_checked", "recovery_post_unavailable"}:
+            summary["status"] = "recovery_batch_checked"
+    counts = Counter()
+    for turn in turns.values():
+        counts.update(turn["recovery_counts"])
+    summary["recovery_counts"] = dict(counts)
+    for key in (
+        "saved_files",
+        "detail_pages",
+        "selected_images",
+        "unavailable_posts",
+        "focus_resumptions",
+    ):
+        if any(key in turn for turn in turns.values()):
+            summary[key] = sum(turn.get(key, 0) for turn in turns.values())
+    return summary

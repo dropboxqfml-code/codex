@@ -6,6 +6,7 @@ cd /d "%~dp0"
 if errorlevel 1 exit /b 1
 set "SEARCH_SETUP=0"
 set "PARTIAL_RECOVERY=0"
+set "IMAGE_MONITOR_BATCH_NAME_TRIAL=0"
 set "IMAGE_MONITOR_LOCK_TRIAL=0"
 set "SAVE_AS_COMPARE=0"
 set "TEST_BROWSER=edge"
@@ -36,6 +37,7 @@ set "AUTO_COLLECT_ONCE=0"
 set "AUTO_MONITOR=0"
 set "AUTO_MONITOR_LIMIT="
 if /i "%~1"=="--save-as-compare" goto save_as_compare_arguments
+if /i "%~1"=="--batch-name-recovery" goto batch_name_recovery_arguments
 if /i "%~1"=="--lock-recovery" goto lock_recovery_arguments
 if /i "%~1"=="--partial-recovery" goto partial_recovery_arguments
 if /i "%~1"=="--search-setup" goto search_setup_arguments
@@ -80,6 +82,15 @@ if /i "%~2"=="--edge" (
 set "CHECK_LABEL=%COMPARE_BROWSER% native filename comparison and restart"
 set "SAVE_AS_COMPARE=1"
 set "WATCH_RESULT=SAVE_AS_COMPARE"
+set "WATCH_EXIT_CODE="
+goto new_log
+
+
+:batch_name_recovery_arguments
+if not "%~2"=="" exit /b 2
+set "CHECK_LABEL=Chrome multi-post image name recovery"
+set "IMAGE_MONITOR_BATCH_NAME_TRIAL=1"
+set "WATCH_RESULT=BATCH_NAME_RECOVERY"
 set "WATCH_EXIT_CODE="
 goto new_log
 
@@ -437,6 +448,7 @@ if exist "%LOG_FILE%" goto new_log
 if errorlevel 1 goto log_unavailable
 if "%AUTO_COLLECT_ONCE%"=="1" >>"%LOG_FILE%" echo Save the eligible body images of at most one monitored post. Keep dedicated Chrome in front during saving.
 if "%SAVE_AS_COMPARE%"=="1" goto check_project
+if "%IMAGE_MONITOR_BATCH_NAME_TRIAL%"=="1" goto check_project
 if "%IMAGE_MONITOR_LOCK_TRIAL%"=="1" goto check_project
 if "%PARTIAL_RECOVERY%"=="1" goto check_project
 if "%SEARCH_SETUP%"=="1" goto check_project
@@ -526,6 +538,7 @@ echo Installing locked project dependencies...
 "%UV_EXE%" --no-progress sync --locked --extra windows --python 3.12.14 --managed-python >>"%LOG_FILE%" 2>&1
 if errorlevel 1 goto failed
 if "%SAVE_AS_COMPARE%"=="1" goto start_save_as_compare
+if "%IMAGE_MONITOR_BATCH_NAME_TRIAL%"=="1" goto start_batch_name_recovery
 if "%IMAGE_MONITOR_LOCK_TRIAL%"=="1" goto start_lock_recovery
 if "%PARTIAL_RECOVERY%"=="1" goto start_partial_recovery
 if "%SEARCH_SETUP%"=="1" goto start_search_setup
@@ -740,6 +753,14 @@ echo Use Save image as on the two pictures in the dedicated %COMPARE_BROWSER% wi
 set "WATCH_EXIT_CODE=%ERRORLEVEL%"
 goto finish_watch_result
 
+
+:start_batch_name_recovery
+echo Keep the dedicated Chrome window in front until both recovery runs finish.
+>>"%LOG_FILE%" echo STAGE: batch_name_recovery
+"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m pytest -v -s tests/test_batch_name_recovery.py::test_windows_batch_name_recovery >>"%LOG_FILE%" 2>&1
+set "WATCH_EXIT_CODE=%ERRORLEVEL%"
+goto finish_watch_result
+
 :start_lock_recovery
 echo Keep the dedicated Chrome window in front. After the first picture, choose Yes to request a Windows lock or No to use Win+L.
 echo Unlock Windows after 10 seconds. The remaining two pictures are checked automatically.
@@ -874,6 +895,7 @@ goto failed
 goto failed
 :failed
 if "%SAVE_AS_COMPARE%"=="1" goto watch_result_failed
+if "%IMAGE_MONITOR_BATCH_NAME_TRIAL%"=="1" goto watch_result_failed
 if "%IMAGE_MONITOR_LOCK_TRIAL%"=="1" goto watch_result_failed
 if "%PARTIAL_RECOVERY%"=="1" goto watch_result_failed
 if "%SEARCH_SETUP%"=="1" goto watch_result_failed

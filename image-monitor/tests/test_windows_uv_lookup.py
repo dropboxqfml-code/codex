@@ -156,6 +156,7 @@ def test_unknown_arguments_stop_before_setup_or_lookup(tmp_path, arguments):
         ("TEST_SAVE_AS_COMPARE.cmd", "--save-as-compare"),
         ("TEST_PARTIAL_IMAGE_RECOVERY.cmd", "--partial-recovery"),
         ("TEST_WINDOWS_LOCK_RECOVERY.cmd", "--lock-recovery"),
+        ("TEST_BATCH_NAME_RECOVERY.cmd", "--batch-name-recovery"),
         ("RETRY_CHROME_TEST.cmd", "--chrome --recover-closed"),
         ("RUN_SITE_INSPECTION.cmd", "--site-inspect --chrome"),
         ("RUN_LIST_INSPECTION.cmd", "--list-inspect --chrome"),

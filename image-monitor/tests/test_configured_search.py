@@ -103,6 +103,7 @@ class Clock:
         ("저장된 대기 글만 최대 10건 수집", "collect_gap_backlog"),
         ("저장된 대기 글만 최대 10건 수집", "collect_gap_retries"),
         ("보류 이미지 저장명 복구", "recover_names"),
+        ("최대 3개 글의 저장명 복구", "recover_names_batch"),
     ],
 )
 def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, button, count):

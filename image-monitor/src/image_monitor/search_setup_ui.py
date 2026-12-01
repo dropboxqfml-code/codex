@@ -47,6 +47,7 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <button value="collect_batch">대기 글 최대 3건 수집</button>
 <button value="recover_gap">미확인 구간 재확인</button>
 <button value="recover_names">보류 이미지 저장명 복구</button>
+<button value="recover_names_batch">최대 3개 글의 저장명 복구</button>
 <div style="margin-top:16px"><label>감시 종료<select id="monitor-end">
 <option value="monitor">직접 중지</option>
 <option value="monitor_twice">두 회차 후 자동 종료</option>
@@ -204,6 +205,7 @@ def choose_profile(driver, executables, settings, db, image_root):
                 cycles = fields.pop("cycles")
                 if cycles in {
                     "recover_names",
+                    "recover_names_batch",
                     "compare_name",
                     "check_saved_name",
                     "save_recorded",

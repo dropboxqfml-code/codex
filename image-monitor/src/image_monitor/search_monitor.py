@@ -1,5 +1,6 @@
 """Continuous configured search with a local stop window and bounded in-memory reporting."""
 
+import time
 from collections import Counter
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -154,6 +155,7 @@ def monitor(
     cycle_limit=None,
     session_only=False,
     until_session_save=False,
+    post_timer=time.monotonic,
     now=lambda: datetime.now(UTC),
 ):
     if until_session_save:
@@ -172,6 +174,8 @@ def monitor(
         monitor_cycles=0,
         first_list_requests=0,
         max_first_list_interval_seconds=None,
+        max_post_work_seconds=None,
+        slow_post_yields=0,
         session_started_kst=accepted_at.astimezone(SEOUL).isoformat(),
         session_post_saved_files=0,
         list_pages=0,
@@ -234,6 +238,9 @@ def monitor(
             batch=True,
             prefer_fresh=True,
             session_only=session_only,
+            post_timer=post_timer,
+            yield_after_slow_post=not until_session_save
+            and report["monitor_cycles"] + 1 != cycle_limit,
             reserve_gap_turn=not session_only and (report["monitor_cycles"] + 1) % 3 == 0,
             now=now,
             sleep=panel.wait,
@@ -256,6 +263,8 @@ def monitor(
             ).fetchone()[0]
         for post in turn["post_results"]:
             completed += post.get("queue_completed", 0)
+            if (seconds := post.get("post_work_seconds")) is not None:
+                report["max_post_work_seconds"] = max(report["max_post_work_seconds"] or 0, seconds)
             if post.get("session_skipped"):
                 report["session_skipped_posts"] += 1
             if post.get("session_date_decision") == "in_range":
@@ -322,7 +331,9 @@ def monitor(
         if turn["status"] != "page_checked":
             report["status"] = turn["status"]
             break
-        if turn.get("gap_turn_reserved") and not _run_gap_turn(
+        if turn.get("yielded_after_slow_post"):
+            report["slow_post_yields"] += 1
+        elif turn.get("gap_turn_reserved") and not _run_gap_turn(
             db, profile, page, panel, report, now
         ):
             break

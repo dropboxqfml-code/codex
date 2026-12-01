@@ -34,6 +34,7 @@ from image_monitor.search_monitor import monitor
         "bad_seek",
         "monitor",
         "monitor_continuous",
+        "monitor_slow_post",
         "monitor_rate_limit",
         "monitor_stop",
         "session_only",
@@ -93,6 +94,9 @@ def test_revisit_saved_gap(browser, tmp_path, scenario):
         if url.startswith(prefix):
             post = int(url.removeprefix(prefix))
             docs.append(post)
+            if scenario == "monitor_slow_post" and len(docs) == 7:
+                clock.sleep(60)
+                pages[1].insert(0, 99)
             body = (
                 f'<img src="{picture}">'
                 if post == 50 or (scenario == "monitor_continuous" and post == 99)
@@ -158,9 +162,21 @@ def test_revisit_saved_gap(browser, tmp_path, scenario):
                         clock.now(),
                         panel,
                         cycle_limit=cycles,
+                        post_timer=lambda: clock.now().timestamp(),
                         session_only=only,
                         now=clock.now,
                     )
+
+            if scenario == "monitor_slow_post":
+                result = watch(cycles=7)
+                assert result["status"] == "monitor_completed"
+                assert result["slow_post_yields"] == 1 and result["max_post_work_seconds"] == 60
+                assert result["first_list_requests"] == 7
+                assert docs[7] == 99 and docs.count(99) == 1
+                assert hits == [1, 1, 1, 1, 1, 1, 1, 2, 1]
+                assert result["gap_turns"] == 1 and result["gap_pages"] == 2
+                assert result["remaining_gaps"] == 1
+                return
 
             if scenario == "monitor_continuous":
                 result = watch(cycles=10)

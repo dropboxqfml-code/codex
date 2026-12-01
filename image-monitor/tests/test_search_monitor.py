@@ -346,7 +346,17 @@ def test_session_only_filters_list_and_body_and_preserves_queue(browser, tmp_pat
 
 
 @pytest.mark.parametrize(
-    "end", ["saved", "last_cycle", "limit", "server_wait", "cancelled", "fixed_ten"]
+    "end",
+    [
+        "saved",
+        "last_cycle",
+        "limit",
+        "server_wait",
+        "cancelled",
+        "fixed_ten",
+        "fixed_last",
+        "short_post",
+    ],
 )
 def test_monitor_cycle_limit_with_a_real_new_file(browser, tmp_path, end):
     from test_search_backlog import Panel, seed
@@ -361,7 +371,10 @@ def test_monitor_cycle_limit_with_a_real_new_file(browser, tmp_path, end):
     lists = []
     opened = []
     stamped = "2026.11.29 09:00:05"
-    save_cycle = 10 if end == "last_cycle" else 4
+    save_cycle = 10 if end in {"last_cycle", "fixed_last"} else 4
+
+    post_cycles = []
+    fixed = end in {"fixed_ten", "fixed_last", "short_post"}
 
     def serve(route):
         url = route.request.url
@@ -384,8 +397,8 @@ def test_monitor_cycle_limit_with_a_real_new_file(browser, tmp_path, end):
                 body=f'<table class="gall_list">{content}</table>',
             )
         elif url == picture:
-            if end == "fixed_ten":
-                clock.sleep(150)
+            if fixed or end in {"saved", "server_wait", "cancelled"}:
+                clock.sleep(59 if end == "short_post" else 150)
             route.fulfill(
                 content_type="image/png",
                 body=image,
@@ -394,6 +407,7 @@ def test_monitor_cycle_limit_with_a_real_new_file(browser, tmp_path, end):
         else:
             n = int(url.removeprefix(prefix))
             opened.append(n)
+            post_cycles.append(len(lists))
             if n == 12 and end == "server_wait":
                 route.fulfill(status=429, headers={"Retry-After": "600"}, body="wait")
                 return
@@ -419,18 +433,19 @@ def test_monitor_cycle_limit_with_a_real_new_file(browser, tmp_path, end):
             tmp_path,
             start,
             panel,
-            until_session_save=end != "fixed_ten",
-            session_only=end == "fixed_ten",
-            cycle_limit=10 if end == "fixed_ten" else None,
+            until_session_save=not fixed,
+            session_only=fixed,
+            cycle_limit=10 if fixed else None,
+            post_timer=lambda: clock.now().timestamp(),
             now=clock.now,
         )
-        assert bool(report.get("until_session_save")) == (end != "fixed_ten")
+        assert bool(report.get("until_session_save")) == (not fixed)
         assert report["session_only"]
         assert report["cycle_limit"] == 10
         assert (
             report["monitor_cycles"]
             == len(lists)
-            == (10 if end in {"limit", "fixed_ten"} else save_cycle)
+            == (10 if fixed or end == "limit" else save_cycle)
         )
         assert report["first_list_requests"] == len(lists)
         longest = max((b - a).total_seconds() for a, b in pairwise(lists))
@@ -438,9 +453,13 @@ def test_monitor_cycle_limit_with_a_real_new_file(browser, tmp_path, end):
         assert report["excluded_image_reasons"] == {"irrelevant_body_content": 1}
         if end in {"server_wait", "cancelled"}:
             assert report["status"] == end and "monitor_end_reason" not in report
-        elif end == "fixed_ten":
+        elif fixed:
             assert report["status"] == "monitor_completed" and "monitor_end_reason" not in report
-            assert longest >= 300
+            assert report["slow_post_yields"] == int(end == "fixed_ten")
+            assert report["max_post_work_seconds"] == (59 if end == "short_post" else 150)
+            assert post_cycles == [3, save_cycle, save_cycle + int(end == "fixed_ten")]
+            if end != "fixed_last":
+                assert longest == (270 if end == "fixed_ten" else 298)
             assert "10회차" in summary_ko(report)
         else:
             assert report["status"] == "monitor_completed"

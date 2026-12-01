@@ -618,6 +618,8 @@ def preview(
     prefer_fresh=False,
     session_only=False,
     reserve_gap_turn=False,
+    post_timer=time.monotonic,
+    yield_after_slow_post=False,
     stop_requested=None,
 ):
     """Read the current search under its lease, then collect a bounded set of queued posts."""
@@ -759,6 +761,8 @@ def preview(
         checked=checked,
         present=present,
         prefer_fresh=prefer_fresh,
+        post_timer=post_timer,
+        yield_after_slow_post=yield_after_slow_post,
         session_started_at=accepted_at if prefer_fresh else None,
         session_only=session_only,
     )
@@ -896,6 +900,8 @@ def _collect_candidates(
     prefer_fresh=False,
     session_started_at=None,
     session_only=False,
+    post_timer=time.monotonic,
+    yield_after_slow_post=False,
     panel=None,
 ):
     result["status"] = checked
@@ -918,6 +924,7 @@ def _collect_candidates(
         if stop_requested and stop_requested():
             result["status"] = "cancelled"
             break
+        started = post_timer() if prefer_fresh else None
         try:
             turn = _inspect_candidate(
                 db,
@@ -936,6 +943,8 @@ def _collect_candidates(
             if not batch:
                 raise
             record_failure(turn, error)
+        if started is not None:
+            turn["post_work_seconds"] = post_timer() - started
         if turn["status"] == "page_checked":
             if turn.get("missing_post_outcome") != "deferred" and not turn.get("session_skipped"):
                 result["pending_candidates"] -= 1
@@ -976,6 +985,14 @@ def _collect_candidates(
         for outcome, count in turn.get("image_save_counts", {}).items():
             totals[outcome] = totals.get(outcome, 0) + count
         if status != "page_checked":
+            break
+        if (
+            yield_after_slow_post
+            and turn.get("post_work_seconds", 0) >= INTERVAL.total_seconds()
+            and (len(result["post_results"]) < len(candidates) or result.get("gap_turn_reserved"))
+            and not (stop_requested and stop_requested())
+        ):
+            result["yielded_after_slow_post"] = True
             break
     return result
 
@@ -1398,6 +1415,11 @@ def summary_ko(result):
         if (interval := result.get("max_first_list_interval_seconds")) is not None:
             minutes, seconds = divmod(int(interval), 60)
             text += f" 연속한 첫 쪽 요청 사이 최장 간격은 {minutes}분 {seconds}초였습니다."
+        if (work := result.get("max_post_work_seconds")) is not None:
+            text += (
+                f" 본문 한 건의 최장 처리 시간은 {work:.1f}초였고, "
+                f"긴 처리 후 최신 목록에 차례를 넘긴 회차는 {result['slow_post_yields']}회였습니다."
+            )
         if "session_post_saved_files" in result:
             saved = result["session_post_saved_files"]
             text += f" 이 중 이번 감시 시작 이후 작성이 확인된 글에서 {saved}장을 저장했습니다."

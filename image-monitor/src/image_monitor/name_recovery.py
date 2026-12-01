@@ -1,5 +1,6 @@
 """Recover pending images from one recorded post using the native Save As filename."""
 
+import sqlite3
 import time
 from datetime import UTC, datetime
 
@@ -13,6 +14,7 @@ from image_monitor.image_responses import observe_image_responses
 from image_monitor.name_trial import measure_name, reference_browser
 from image_monitor.recorded_save import (
     displayed_responses,
+    file_write_status,
     image_folder,
     publish_response,
     recorded_filename,
@@ -77,7 +79,9 @@ def _recover_image(page, ui, target, order, responses, read, result, profile, ro
         )
     except VerificationError:
         return "invalid_image_bytes"
-    except (OSError, ArtifactError):
+    except OSError as error:
+        return file_write_status(error)
+    except ArtifactError:
         return "file_write_failed"
 
 
@@ -102,6 +106,21 @@ def _next_targets(db, scope):
         + " AND i.post=? AND i.post_url=? ORDER BY i.body_order",
         (*scope, post_id, url),
     ).fetchall()
+
+
+def _finish_hold(db, scope, post_id, key, order, current_order, outcome):
+    with db:
+        if current_order is not None and current_order != order:
+            db.execute(
+                """UPDATE search_body_images SET body_order=?
+                   WHERE scope=? AND browser=? AND post=? AND stable_key=?""",
+                (current_order, *scope, post_id, key),
+            )
+        db.execute(
+            """UPDATE image_collection_results SET outcome=?
+               WHERE scope=? AND browser=? AND post=? AND stable_key=?""",
+            (outcome, *scope, post_id, key),
+        )
 
 
 def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sleep):
@@ -146,7 +165,7 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
             result["stage"] = "image_inspection"
             previews = _preview_references(page, url, now)
             ui = None
-            for *target, order in targets:
+            for index, (*target, order) in enumerate(targets):
                 # If the same source also appears as a regular photo, revalidate
                 # that occurrence before saving it with the normal filename rules.
                 current_order = previews.get((target[6], order, target[3]), order)
@@ -167,23 +186,30 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                         root,
                         now,
                     )
-                counts[outcome] = counts.get(outcome, 0) + 1
                 if outcome in {"body_saved", "already_saved", "excluded_link_preview"}:
-                    with db:
-                        if current_order is not None and current_order != order:
-                            db.execute(
-                                """UPDATE search_body_images SET body_order=?
-                                WHERE scope=? AND browser=? AND post=? AND stable_key=?""",
-                                (current_order, *scope, post_id, target[2]),
-                            )
-                        db.execute(
-                            """UPDATE image_collection_results SET outcome=?
-                        WHERE scope=? AND browser=? AND post=? AND stable_key=?""",
-                            (outcome, *scope, post_id, target[2]),
-                        )
-                    result["remaining_name_holds"] -= 1
+                    try:
+                        _finish_hold(db, scope, post_id, target[2], order, current_order, outcome)
+                    except sqlite3.Error as error:
+                        if getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_FULL:
+                            raise
+                        result["storage_checkpoint_error"] = "SQLITE_FULL"
+                        outcome = "disk_full"
+                    else:
+                        result["remaining_name_holds"] -= 1
+                counts[outcome] = counts.get(outcome, 0) + 1
+                if outcome == "disk_full":
+                    result["storage_stop_image_order"] = current_order or order
+                    result["storage_unattempted_images"] = len(targets) - index - 1
+                    return "disk_full"
         finally:
-            set_due(db, result, now() + INTERVAL)
+            try:
+                set_due(db, result, now() + INTERVAL)
+            except sqlite3.Error as error:
+                if not counts.get("disk_full"):
+                    raise
+                result["storage_cooldown_error"] = (
+                    getattr(error, "sqlite_errorname", None) or type(error).__name__
+                )
     return "recovery_checked"
 
 
@@ -221,5 +247,9 @@ def recover_names(db, profile, driver, root, *, now=lambda: datetime.now(UTC), s
             if result["status"] in {"recovery_checked", "recovery_post_unavailable"}:
                 result["stage"] = "complete"
         return result
+    except sqlite3.Error as error:
+        if getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+            return result | {"status": "disk_full", "storage_checkpoint_error": "SQLITE_FULL"}
+        return result | {"status": "recovery_failed", "error_type": type(error).__name__}
     except Exception as error:
         return result | {"status": "recovery_failed", "error_type": type(error).__name__}

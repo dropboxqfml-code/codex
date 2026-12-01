@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.88 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.88.zip?raw=1)
+[0.5.0-alpha.89 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.89.zip?raw=1)
 
-이번 Windows 시험은 ZIP을 풀고 `image-monitor/TEST_EDGE_SAVE_AS_COMPARE.cmd`를 실행하세요. Edge에서 우클릭으로 저장한 두 파일을 선택하면 이름·내용을 대조하고 전용 Edge를 다시 열어 중복 저장 여부를 확인합니다.
+이번 Windows 시험은 ZIP을 풀고 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`를 실행하세요. 저장명 복구 중 파일 또는 DB 쓰기가 중단될 때와 재시작 뒤 남은 이미지 처리를 자동 확인합니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

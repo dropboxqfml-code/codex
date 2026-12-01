@@ -211,6 +211,12 @@ def compare_saved_file(folder, data, suggested, *, recorded_header=None, current
     }
 
 
+def file_write_status(error):
+    if error.errno == errno.ENOSPC or getattr(error, "winerror", None) in {39, 112}:
+        return "disk_full"
+    return "file_write_failed"
+
+
 def collect_images(profile, post_id, images, read, root, result):
     """Publish eligible images independently. Return the result for each inventory entry."""
     from playwright.sync_api import Error as BrowserError
@@ -245,12 +251,10 @@ def collect_images(profile, post_id, images, read, root, result):
         except BrowserError:
             status = "body_response_unavailable"
         except OSError as error:
-            if error.errno == errno.ENOSPC or getattr(error, "winerror", None) in {39, 112}:
-                status = "disk_full"
+            status = file_write_status(error)
+            if status == "disk_full":
                 result["storage_stop_image_order"] = image["body_order"]
                 result["storage_unattempted_images"] = len(images) - index - 1
-            else:
-                status = "file_write_failed"
         except ArtifactError:
             status = "file_write_failed"
         outcomes[image["stable_key"]] = status

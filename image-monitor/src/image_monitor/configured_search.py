@@ -1495,6 +1495,15 @@ def summary_ko(result):
         )
     if "remaining_name_holds" in result:
         counts = result["recovery_counts"]
+        stop = ""
+        if result.get("status") == "disk_full":
+            messages["disk_full"] = "저장 공간이 부족합니다."
+            stop = " 공간 확보 후 같은 설정에서 ‘보류 이미지 저장명 복구’를 다시 실행하세요."
+            if result.get("storage_stop_image_order") is not None:
+                stop += (
+                    f" 본문 {result['storage_stop_image_order']}번째 이미지에서 중단했고"
+                    f" 이후 {result['storage_unattempted_images']}장은 시도하지 않았습니다."
+                )
         missing = (
             f"원문을 열 수 없는 글 {result['unavailable_posts']}건에서 "
             f"이름 보류 {counts['post_unavailable']}장 제외, "
@@ -1505,7 +1514,7 @@ def summary_ko(result):
             f"{messages[result['status']]} 이번에 새로 저장 {result['saved_files']}장, "
             f"기존 파일 확인 {counts.get('already_saved', 0)}장, "
             f"게시글 링크 미리보기 제외 {counts.get('excluded_link_preview', 0)}장, "
-            f"{missing}이 검색에 남은 이름 보류 {result['remaining_name_holds']}장."
+            f"{missing}이 검색에 남은 이름 보류 {result['remaining_name_holds']}장.{stop}"
         )
     if "monitor_cycles" in result:
         reason = (

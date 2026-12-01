@@ -1,8 +1,10 @@
+import errno
 import hashlib
 import json
 import re
 from contextlib import closing, contextmanager, nullcontext
-from unittest.mock import MagicMock
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import pytest
 from test_configured_search import Clock
@@ -13,6 +15,41 @@ from test_windows_post_pipeline import fixture_assets, serve_fixtures
 from image_monitor import name_recovery
 from image_monitor.configured_search import DEFAULTS, SearchProfile, open_profiles, summary_ko
 from image_monitor.native_ui import WindowsUI
+
+
+def seed_name_holds(db, origin, scope, url, clock, middle):
+    db.execute(
+        "INSERT INTO inspected_posts VALUES(?,?,?,?,?)",
+        (scope, "17", "2026-11-14T10:20:30+09:00", "in_range", 3),
+    )
+    for order, leaf, w, h, outcome in [
+        (1, "render-first.png", 4, 3, "name_unresolved"),
+        (2, "render-photo.jpg", 8, 5, middle),
+        (3, "render-animation.gif", 6, 4, "name_format_mismatch"),
+    ]:
+        source = origin + "/" + leaf
+        key = "urlsha256:" + hashlib.sha256(source.encode()).hexdigest()
+        db.execute(
+            "INSERT INTO search_body_images VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                scope,
+                "17",
+                key,
+                url,
+                order,
+                source,
+                w,
+                h,
+                clock.now().isoformat(),
+                "chrome",
+                "no_usable_name",
+                None,
+            ),
+        )
+        db.execute(
+            "INSERT INTO image_collection_results VALUES(?,?,?,?,?)",
+            (scope, "17", key, "chrome", outcome),
+        )
 
 
 def exercise_recovery(tmp_path, monkeypatch, session, names, *, conflict=False, cards=None):
@@ -54,38 +91,7 @@ def exercise_recovery(tmp_path, monkeypatch, session, names, *, conflict=False, 
 
         path = tmp_path / "db"
         with closing(open_profiles(path)) as db, db:
-            db.execute(
-                "INSERT INTO inspected_posts VALUES(?,?,?,?,?)",
-                (scope, "17", "2026-11-14T10:20:30+09:00", "in_range", 3),
-            )
-            for order, leaf, w, h, outcome in [
-                (1, "render-first.png", 4, 3, "name_unresolved"),
-                (2, "render-photo.jpg", 8, 5, "body_saved"),
-                (3, "render-animation.gif", 6, 4, "name_format_mismatch"),
-            ]:
-                source = origin + "/" + leaf
-                key = "urlsha256:" + hashlib.sha256(source.encode()).hexdigest()
-                db.execute(
-                    "INSERT INTO search_body_images VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (
-                        scope,
-                        "17",
-                        key,
-                        url,
-                        order,
-                        source,
-                        w,
-                        h,
-                        clock.now().isoformat(),
-                        "chrome",
-                        "no_usable_name",
-                        None,
-                    ),
-                )
-                db.execute(
-                    "INSERT INTO image_collection_results VALUES(?,?,?,?,?)",
-                    (scope, "17", key, "chrome", outcome),
-                )
+            seed_name_holds(db, origin, scope, url, clock, "body_saved")
         folder = tmp_path / "saved-images" / "normal-comic_new6" / "post-17"
         if conflict:
             (folder / "image-1").mkdir(parents=True)
@@ -329,3 +335,103 @@ def test_recover_names_after_missing_post(browser, tmp_path, monkeypatch, first)
             }
         )
     )
+
+
+@pytest.mark.parametrize("fault", ["image_file", "sqlite_full"])
+def test_name_recovery_stops_and_resumes_on_full_storage(browser, tmp_path, monkeypatch, fault):
+    clock = Clock()
+    profile = SearchProfile.parse(DEFAULTS)
+    url = "https://gall.dcinside.com/board/view/?id=comic_new6&no=17"
+    assets = fixture_assets("Storage recovery")
+    names = ["산.PNG", "사진.jpg", "움직임.GIF"]
+    path = tmp_path / "db"
+    with serve_fixtures(assets) as (origin, hits):
+        ui = MagicMock(spec=WindowsUI)
+        ui.read_image_name.side_effect = [names[0], names[1], names[1], names[2]]
+
+        @contextmanager
+        def session(*args):
+            with browser.new_context() as context:
+                page = context.new_page()
+                page.add_init_script(
+                    "document.addEventListener('contextmenu', e=>e.preventDefault())"
+                )
+                yield LocalPage(page, url, origin), lambda: ui
+
+        monkeypatch.setattr(name_recovery, "reference_browser", session)
+
+        def run(db):
+            return name_recovery.recover_names(
+                db, profile, None, tmp_path, now=clock.now, sleep=clock.sleep
+            )
+
+        write = Path.write_bytes
+        attempts = 0
+
+        def write_partial(target, data):
+            nonlocal attempts
+            if target.name == "body-image":
+                attempts += 1
+                if attempts == 2:
+                    write(target, data[:8])
+                    raise OSError(errno.ENOSPC, "simulated full image disk")
+            return write(target, data)
+
+        with closing(open_profiles(path)) as db:
+            with db:
+                seed_name_holds(db, origin, profile.identity(), url, clock, "name_unresolved")
+            if fault == "sqlite_full":
+                db.executescript("""
+                    CREATE TABLE test_padding (value BLOB);
+                    CREATE TRIGGER test_full BEFORE UPDATE ON image_collection_results
+                    WHEN NEW.outcome='body_saved' AND EXISTS (
+                        SELECT 1 FROM search_body_images
+                        WHERE stable_key=NEW.stable_key AND body_order=2)
+                    BEGIN INSERT INTO test_padding VALUES(zeroblob(2097152)); END;
+                """)
+                (pages,) = db.execute("PRAGMA page_count").fetchone()
+                db.execute(f"PRAGMA max_page_count={pages + 1}")
+            with (
+                patch.object(Path, "write_bytes", write_partial)
+                if fault == "image_file"
+                else nullcontext()
+            ):
+                first = run(db)
+            assert first["status"] == "disk_full", first
+            assert first["remaining_name_holds"] == 2 and first["storage_stop_image_order"] == 2
+            assert first["storage_unattempted_images"] == 1 and ui.read_image_name.call_count == 2
+            assert first["recovery_counts"] == {"body_saved": 1, "disk_full": 1}
+            assert "보류 이미지 저장명 복구" in summary_ko(first)
+            if fault == "sqlite_full":
+                assert first["storage_checkpoint_error"] == "SQLITE_FULL"
+            assert not list((tmp_path / "saved-images").rglob("body-image"))
+        folder = tmp_path / "saved-images" / "normal-comic_new6" / "post-17"
+        files = [folder / f"image-{i}" / name for i, name in enumerate(names, 1)]
+        saved = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in files if p.exists()}
+        assert len(saved) == first["saved_files"] == (2 if fault == "sqlite_full" else 1)
+        with closing(open_profiles(path)) as db:
+            if fault == "sqlite_full":
+                db.execute("DROP TRIGGER test_full")
+            after = run(db)
+            assert after["status"] == "recovery_checked" and after["remaining_name_holds"] == 0
+            assert after["saved_files"] == 3 - len(saved)
+            assert after["recovery_counts"].get("already_saved", 0) == len(saved) - 1
+            assert run(db)["status"] == "no_deferred_names"
+        assert hits.count("/post") == 2 and ui.read_image_name.call_count == 4
+        for p, state in saved.items():
+            assert (p.read_bytes(), p.stat().st_mtime_ns) == state
+        for p, leaf in zip(
+            files, ("/render-first.png", "/render-photo.jpg", "/render-animation.gif"), strict=True
+        ):
+            assert p.read_bytes() == assets[leaf][1]
+        print(
+            json.dumps(
+                {
+                    "fault": fault,
+                    "saved_before_restart": len(saved),
+                    "unattempted_after_error": first["storage_unattempted_images"],
+                    "added_after_restart": after["saved_files"],
+                    "final_files": len(files),
+                }
+            )
+        )

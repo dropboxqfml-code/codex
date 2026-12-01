@@ -1,7 +1,9 @@
-"""Compare actual Chrome Save As files with the configured collector on loopback fixtures."""
+"""Compare actual browser Save As files with the configured collector on loopback fixtures."""
 
+import argparse
 import json
 from contextlib import contextmanager
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
@@ -17,6 +19,8 @@ from image_monitor.name_trial import isolated_browser
 from image_monitor.recorded_save import MAX_BYTES, collect_images, displayed_responses, image_folder
 from image_monitor.validation import verify_image
 
+BROWSERS = {"chrome": "Chrome", "edge": "Microsoft Edge"}
+
 SAMPLES = (
     ("/body/landscape.png", "산 그림.png", "PNG", "image/png"),
     ("/body/moon.jpg", "Evening Moon.jpg", "JPEG", "image/jpeg"),
@@ -24,15 +28,15 @@ SAMPLES = (
 
 PAGE = """<!doctype html><html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Chrome 저장 파일 비교</title>
+<title>BROWSER_NAME 저장 파일 비교</title>
 <style>
 *{box-sizing:border-box}body{font:16px/1.6 "Malgun Gothic",sans-serif;color:#162c38;
 max-width:800px;margin:5vh auto;padding:0 20px}h1{font-size:1.6rem}section{display:flex;
 flex-wrap:wrap;gap:24px;margin:24px 0}article{flex:1 1 245px}img{width:100%;display:block;
 margin-bottom:10px}label,input{display:block}button{padding:8px 18px;font:inherit}
-</style><h1>Chrome 저장 파일 비교</h1>
+</style><h1>BROWSER_NAME 저장 파일 비교</h1>
 <p>두 그림을 각각 우클릭해 <b>이미지를 다른 이름으로 저장</b>을 선택하세요.
-두 파일 모두 새 빈 폴더에 저장하고, Chrome이 제안한 파일 이름은 그대로 두세요.</p>
+두 파일 모두 새 빈 폴더에 저장하고, 브라우저가 제안한 파일 이름은 그대로 두세요.</p>
 <p>아래에서 방금 저장한 파일을 각각 고른 뒤 비교를 누르세요. 파일은 이 PC에서 읽습니다.</p>
 <form><section class="write_div">
 <article><img src="/body/landscape.png" alt="초록 산 그림"><label>산 그림 저장본
@@ -53,15 +57,26 @@ form.onsubmit=e=>{
  if(button.disabled)return;
  button.disabled=true;
  inputs.forEach(i=>i.disabled=true);
- statusText.textContent='비교 중입니다. 완료하면 결과 TXT가 열립니다.';
+ statusText.textContent='비교 중입니다. 잠시 후 브라우저를 다시 열어 기존 파일을 자동 확인합니다.';
  window.compareRequested=true;
 };
 </script></html>"""
 
 
 @contextmanager
-def fixture_server():
-    assets = {"/": ("text/html; charset=utf-8", PAGE.encode(), None)}
+def fixture_server(browser="chrome"):
+    page = PAGE.replace("BROWSER_NAME", BROWSERS[browser])
+    checking = (
+        '<!doctype html><html lang="ko"><meta charset="utf-8"><title>재시작 확인</title>'
+        "<p>기존 저장 파일을 확인하고 있습니다. 끝나면 결과 TXT가 열립니다.</p>"
+        '<div class="write_div">'
+        + "".join(f'<img src="{url}" alt="">' for url, *_ in SAMPLES)
+        + "</div></html>"
+    )
+    assets = {
+        "/": ("text/html; charset=utf-8", page.encode(), None),
+        "/recheck": ("text/html; charset=utf-8", checking.encode(), None),
+    }
     for url, name, fmt, mime in SAMPLES:
         canvas = Image.new("RGB", (320, 180), "#cee7dc" if fmt == "PNG" else "#17354e")
         draw = ImageDraw.Draw(canvas)
@@ -102,10 +117,18 @@ def fixture_server():
             thread.join()
 
 
-def save_background(page, origin, root):
-    profile = SearchProfile.parse(DEFAULTS | {"gallery": "fixture", "browser": "chrome"})
+@dataclass(frozen=True)
+class SavedImage:
+    name: str
+    detected_format: str
+    sha256: str
+    modified_ns: int
+
+
+def save_background(page, url, root, browser):
+    profile = SearchProfile.parse(DEFAULTS | {"gallery": "fixture", "browser": browser})
     with displayed_responses(page) as read:
-        page.goto(origin, wait_until="load")
+        page.goto(url, wait_until="load")
         inventory = page.locator(".write_div img").evaluate_all("""async images=>{
             await Promise.all(images.map(img=>img.decode()));
             return images.map((img,i)=>({body_order:i+1,stable_key:img.currentSrc,
@@ -114,14 +137,19 @@ def save_background(page, origin, root):
         }""")
         result = {"saved_files": 0}
         outcomes = collect_images(profile, "1", inventory, read, root, result)
-    if result["saved_files"] != len(SAMPLES) or set(outcomes.values()) != {"body_saved"}:
+    if len(outcomes) != len(SAMPLES) or set(outcomes.values()) - {"body_saved", "already_saved"}:
         raise ValueError(f"Background collection did not finish: {result['image_save_counts']}")
     files = []
     for item in inventory:
         folder = root / "saved-images" / image_folder(profile, "1", item["body_order"])
         (saved,) = folder.iterdir()
-        files.append((saved.name, verify_image(saved, writer_finished=True, max_bytes=MAX_BYTES)))
-    return files
+        verified = verify_image(saved, writer_finished=True, max_bytes=MAX_BYTES)
+        files.append(
+            SavedImage(
+                saved.name, verified.detected_format, verified.sha256, saved.stat().st_mtime_ns
+            )
+        )
+    return files, result["image_save_counts"]
 
 
 def compare_selected(page, background):
@@ -133,50 +161,67 @@ def compare_selected(page, background):
                 byte=>byte.toString(16).padStart(2,'0')).join('')};
         }))""")
     results = []
-    for (name, saved), native in zip(background, selected, strict=True):
+    for saved, native in zip(background, selected, strict=True):
         results.append(
             {
                 "format": saved.detected_format,
-                "background_name": name,
+                "background_name": saved.name,
                 "native_name": native["name"],
                 "background_sha256": saved.sha256,
                 "native_sha256": native["sha256"],
-                "filename_match": name == native["name"],
+                "filename_match": saved.name == native["name"],
                 "sha256_match": saved.sha256 == native["sha256"],
             }
         )
     return results
 
 
-def main():
+def main(argv=None):
     from playwright.sync_api import sync_playwright
 
-    report = {"version": PUBLIC_VERSION, "browser": "chrome", "fixture": "loopback"}
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser", choices=BROWSERS, default="chrome")
+    browser = parser.parse_args(argv).browser
+    report = {"version": PUBLIC_VERSION, "browser": browser, "fixture": "loopback"}
     stage = "launch"
     try:
         with (
             TemporaryDirectory() as directory,
             sync_playwright() as driver,
-            fixture_server() as origin,
+            fixture_server(browser) as origin,
         ):
             root = Path(directory)
-            with isolated_browser(driver, root, "chrome") as (page, _):
+            with isolated_browser(driver, root, browser) as (page, _):
                 report["browser_version"] = page.context.browser.version
                 stage = "background_save"
-                background = save_background(page, origin, root)
+                background, counts = save_background(page, origin, root, browser)
+                if counts != {"body_saved": len(SAMPLES)}:
+                    raise ValueError(f"Unexpected initial collection: {counts}")
                 stage = "select_two_native_files"
                 page.wait_for_function("window.compareRequested === true", timeout=600_000)
                 stage = "compare"
                 rows = compare_selected(page, background)
                 report["comparisons"] = rows
-                report["status"] = (
-                    "match"
-                    if all(r["filename_match"] and r["sha256_match"] for r in rows)
-                    else "different"
+                report["native_match"] = all(
+                    r["filename_match"] and r["sha256_match"] for r in rows
                 )
+            stage = "restart"
+            with isolated_browser(driver, root, browser) as (page, _):
+                after, counts = save_background(page, origin + "/recheck", root, browser)
+            reused = counts.get("already_saved", 0)
+            report["restart"] = {
+                "verified_existing_files": reused,
+                "new_files": counts.get("body_saved", 0),
+                "files_unchanged": background == after,
+            }
+            report["status"] = (
+                "match"
+                if report["native_match"] and reused == len(SAMPLES) and background == after
+                else "different"
+            )
     except Exception as error:
         report.update(status="incomplete", stage=stage, error_type=type(error).__name__)
-        if stage == "background_save" and isinstance(error, ValueError):
+        if stage in {"background_save", "restart"} and isinstance(error, ValueError):
             report["detail"] = str(error)
     print(json.dumps(report, ensure_ascii=False))
     # A measured difference is a completed comparison.

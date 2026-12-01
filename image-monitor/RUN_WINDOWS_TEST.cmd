@@ -70,8 +70,12 @@ if /i "%~1"=="--resume-preinput" goto option_resume_preinput
 exit /b 2
 
 :save_as_compare_arguments
-if not "%~2"=="" exit /b 2
-set "CHECK_LABEL=Chrome native and background filename comparison"
+if not "%~3"=="" exit /b 2
+set "COMPARE_BROWSER=chrome"
+if /i "%~2"=="--edge" (
+    set "COMPARE_BROWSER=edge"
+) else if not "%~2"=="" exit /b 2
+set "CHECK_LABEL=%COMPARE_BROWSER% native filename comparison and restart"
 set "SAVE_AS_COMPARE=1"
 set "WATCH_RESULT=SAVE_AS_COMPARE"
 set "WATCH_EXIT_CODE="
@@ -718,9 +722,9 @@ start "" notepad.exe "%LOG_FILE%"
 exit /b %WATCH_EXIT_CODE%
 
 :start_save_as_compare
-echo Use Save image as on the two pictures in the dedicated Chrome window.
+echo Use Save image as on the two pictures in the dedicated %COMPARE_BROWSER% window.
 >>"%LOG_FILE%" echo STAGE: save_as_compare
-"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m image_monitor.save_as_trial >>"%LOG_FILE%" 2>&1
+"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m image_monitor.save_as_trial --browser %COMPARE_BROWSER% >>"%LOG_FILE%" 2>&1
 set "WATCH_EXIT_CODE=%ERRORLEVEL%"
 goto finish_watch_result
 

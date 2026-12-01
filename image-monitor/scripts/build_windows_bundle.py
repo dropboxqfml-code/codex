@@ -29,6 +29,7 @@ def main():
         "START_IMAGE_MONITOR.cmd",
         "TEST_PARTIAL_IMAGE_RECOVERY.cmd",
         "TEST_SAVE_AS_COMPARE.cmd",
+        "TEST_EDGE_SAVE_AS_COMPARE.cmd",
         "RETRY_WINDOWS_TEST.cmd",
         "RUN_CHROME_TEST.cmd",
         "RETRY_CHROME_TEST.cmd",

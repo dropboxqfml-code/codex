@@ -152,6 +152,7 @@ def test_unknown_arguments_stop_before_setup_or_lookup(tmp_path, arguments):
     ("filename", "expected_arguments"),
     [
         ("RUN_CHROME_TEST.cmd", "--chrome"),
+        ("TEST_EDGE_SAVE_AS_COMPARE.cmd", "--save-as-compare --edge"),
         ("TEST_SAVE_AS_COMPARE.cmd", "--save-as-compare"),
         ("TEST_PARTIAL_IMAGE_RECOVERY.cmd", "--partial-recovery"),
         ("RETRY_CHROME_TEST.cmd", "--chrome --recover-closed"),

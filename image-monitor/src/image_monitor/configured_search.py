@@ -161,6 +161,13 @@ def open_profiles(path):
             scope TEXT NOT NULL, post TEXT NOT NULL, stable_key TEXT NOT NULL,
             browser TEXT NOT NULL, outcome TEXT NOT NULL, PRIMARY KEY(scope,post,stable_key,browser)
         );
+        CREATE TABLE IF NOT EXISTS native_saved_files (
+            browser TEXT NOT NULL, version TEXT NOT NULL, post_url TEXT NOT NULL,
+            stable_key TEXT NOT NULL, published TEXT NOT NULL, source TEXT NOT NULL,
+            body_order INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
+            mime TEXT NOT NULL, filename TEXT NOT NULL, sha256 TEXT NOT NULL,
+            PRIMARY KEY(browser,post_url,stable_key)
+        );
         CREATE TABLE IF NOT EXISTS saved_reference_holds (
             scope TEXT NOT NULL, browser TEXT NOT NULL, post TEXT NOT NULL,
             retry_after_utc TEXT NOT NULL, PRIMARY KEY(scope,browser,post)
@@ -1016,6 +1023,7 @@ def _collect_candidates(
             "recorded_images",
             "observed_image_responses",
             "response_filename_hints",
+            "reused_native_files",
         ):
             if field in turn:
                 result[field] = result.get(field, 0) + turn[field]
@@ -1088,7 +1096,11 @@ def _inspect_candidate(
     collector = nullcontext()
     outcomes = {}
     if collect_root is not None:
-        from image_monitor.recorded_save import collect_images, displayed_responses
+        from image_monitor.recorded_save import (
+            collect_images,
+            displayed_responses,
+            native_file_candidates,
+        )
 
         collector = displayed_responses(page)
     waits = {}
@@ -1175,7 +1187,15 @@ def _inspect_candidate(
                 result["image_http_status"] = image_wait[1]
             elif read is not None and decision == "in_range" and not counts["pending"]:
                 outcomes = collect_images(
-                    profile, post_id, post["images"], read, collect_root, result
+                    profile,
+                    post_id,
+                    post["images"],
+                    read,
+                    collect_root,
+                    result,
+                    native_files=native_file_candidates(
+                        db, profile.browser, page.context.browser.version, expected, post, responses
+                    ),
                 )
         except Exception as error:
             record_failure(result, error)
@@ -1580,6 +1600,8 @@ def summary_ko(result):
                 f" 본문 한 건의 최장 처리 시간은 {work:.1f}초였고, "
                 f"긴 처리 후 최신 목록에 차례를 넘긴 회차는 {result['slow_post_yields']}회였습니다."
             )
+        if reused := result.get("reused_native_files"):
+            text += f" 이전 우클릭 저장본 {reused}장을 재확인했습니다."
         if "session_post_saved_files" in result:
             saved = result["session_post_saved_files"]
             text += f" 이 중 이번 감시 시작 이후 작성이 확인된 글에서 {saved}장을 저장했습니다."
@@ -1761,6 +1783,8 @@ def summary_ko(result):
     if retry_at := result.get("reference_retry_after_utc"):
         retry_kst = datetime.fromisoformat(retry_at).astimezone(SEOUL)
         parts.append(f"가장 빠른 재확인 시각은 한국 시간 {retry_kst:%m월 %d일 %H:%M:%S}입니다.")
+    if reused := result.get("reused_native_files"):
+        parts.append(f"이전 우클릭 저장본 {reused}장을 재확인했습니다.")
     if missing := result.get("missing_reference_statuses"):
         parts.append(f"원래 글 주소가 404·410을 반환해 파일명 대조를 보류한 글 {len(missing)}건.")
     if count := result.get("deleted_reference_notices"):

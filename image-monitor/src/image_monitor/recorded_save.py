@@ -14,7 +14,7 @@ from image_monitor import PUBLIC_VERSION
 from image_monitor.artifact_files import ArtifactError, _plain_path, _publish
 from image_monitor.configured_search import INTERVAL, set_due, visit
 from image_monitor.dcinside import inspect_post, validate_post_url
-from image_monitor.image_responses import disposition_name, usable_name
+from image_monitor.image_responses import direct_image_mime, disposition_name, usable_name
 from image_monitor.name_trial import matching_recorded_image
 from image_monitor.paths import RESERVED
 from image_monitor.validation import EXTENSIONS, VerificationError, verify_image
@@ -120,7 +120,7 @@ def displayed_responses(page, only_source=None):
         session.detach()
 
 
-def _matching_saved_image(target, data):
+def _matching_saved_image(target, data, digest=None):
     if (
         not target.is_file()
         or target.stat().st_size != len(data)
@@ -131,7 +131,7 @@ def _matching_saved_image(target, data):
         existing = verify_image(target, writer_finished=True, max_bytes=MAX_BYTES)
     except VerificationError:
         return None
-    return existing if existing.sha256 == hashlib.sha256(data).hexdigest() else None
+    return existing if existing.sha256 == (digest or hashlib.sha256(data).hexdigest()) else None
 
 
 def _response_mismatch(verified, name, width, height, result):
@@ -217,7 +217,40 @@ def file_write_status(error):
     return "file_write_failed"
 
 
-def collect_images(profile, post_id, images, read, root, result):
+def native_file_candidates(db, browser, version, url, post, responses):
+    rows = db.execute(
+        """SELECT stable_key,source,body_order,width,height,mime,filename,sha256
+           FROM native_saved_files WHERE browser=? AND version=? AND post_url=? AND published=?""",
+        (browser, version, url, post["published_at"]),
+    )
+    known = {tuple(row[:6]): row[6:] for row in rows}
+    candidates = {}
+    for image in post["images"]:
+        source = image["display_url"]
+        identity = (
+            image["stable_key"],
+            source,
+            image["body_order"],
+            image["natural_width"],
+            image["natural_height"],
+            direct_image_mime(source, responses),
+        )
+        if identity in known:
+            candidates[image["stable_key"]] = known[identity]
+    return candidates
+
+
+def _reuse_native_file(folder, proof, data):
+    name, digest = proof
+    if recorded_filename(name, None) != name or hashlib.sha256(data).hexdigest() != digest:
+        return False
+    try:
+        return _matching_saved_image(_plain_path(folder / name), data, digest) is not None
+    except (OSError, ArtifactError):
+        return False
+
+
+def collect_images(profile, post_id, images, read, root, result, *, native_files=None):
     """Publish eligible images independently. Return the result for each inventory entry."""
     from playwright.sync_api import Error as BrowserError
 
@@ -233,6 +266,16 @@ def collect_images(profile, post_id, images, read, root, result):
                 name = recorded_filename(header, None)
                 if name is None:
                     status = "name_unresolved"
+                    proof = (native_files or {}).get(image["stable_key"])
+                    if header is None and proof:
+                        folder = (
+                            root
+                            / "saved-images"
+                            / image_folder(profile, post_id, image["body_order"])
+                        )
+                        if _reuse_native_file(folder, proof, data):
+                            status = "already_saved"
+                            result["reused_native_files"] = result.get("reused_native_files", 0) + 1
                 else:
                     folder = image_folder(profile, post_id, image["body_order"])
                     publication = {}

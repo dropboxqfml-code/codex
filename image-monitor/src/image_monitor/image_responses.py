@@ -56,6 +56,7 @@ class ImageResponse:
     url: str | None = None
     mime: str | None = None
     http_status: int | None = None
+    has_disposition: bool = False
 
 
 def _image_wait(status, header, now):
@@ -125,6 +126,7 @@ def observe_image_responses(page, *, waits=None, now=lambda: datetime.now(UTC)):
                 response.url,
                 mime,
                 response.status,
+                has_disposition=header is not None,
             )
         else:
             current = ImageResponse(
@@ -158,3 +160,18 @@ def name_evidence(image, responses):
     url = urldefrag(image["display_url"]).url
     evidence = responses.get(url, ImageResponse("response_not_seen"))
     return evidence.status, evidence.name
+
+
+def direct_image_mime(source, responses):
+    """Identify an unambiguous direct image response without a disposition header."""
+    url = urldefrag(source).url
+    response = responses.get(url)
+    if (
+        response
+        and response.status == "no_usable_name"
+        and response.http_status == 200
+        and response.url == url
+        and not response.has_disposition
+    ):
+        return response.mime
+    return None

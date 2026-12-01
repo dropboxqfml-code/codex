@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.97 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.97.zip?raw=1)
+[0.5.0-alpha.98 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.98.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/TEST_BATCH_NAME_RECOVERY.cmd`를 실행하세요. 두 키워드에 겹치는 시험 글을 한 번씩만 저장하고, 재시작 후 앞서 저장한 파일과 두 검색의 기록을 확인합니다.
+ZIP을 풀고 `image-monitor/TEST_BATCH_NAME_RECOVERY.cmd`를 실행하세요. 첫 검색어에서 저장한 본문 이미지 세 장을 두 번째 검색어가 나중에 발견했을 때 추가 저장·우클릭 없이 확인하는 시험입니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

@@ -1,5 +1,6 @@
 """Recover held images from recorded posts using the native Save As filename."""
 
+import hashlib
 import sqlite3
 import time
 from collections import Counter
@@ -14,6 +15,7 @@ from image_monitor.dcinside import RAW_JS, parse_snapshot, validate_post_url
 from image_monitor.image_responses import (
     BodyImageServerWait,
     check_body_server_wait,
+    direct_image_mime,
     observe_image_responses,
 )
 from image_monitor.name_trial import measure_name, reference_browser
@@ -60,27 +62,27 @@ def _excluded_references(post):
 
 
 def _recover_image(page, ui, target, order, responses, waits, read, result, profile, root, now):
-    post, _, _, source, width, height, _ = target
+    post, url, key, source, width, height, published = target
     if type(order) is not int or order < 1:
-        return "reference_changed"
+        return "reference_changed", None
     measurement = measure_name(
         page, ui, target, responses, result, now, expected_order=order, waits=waits
     )
     if measurement is None:
-        return "reference_changed"
+        return "reference_changed", None
     name = recorded_filename(measurement[0], ui.browser_suggested_extension)
     if not name:
-        return "name_unresolved"
+        return "name_unresolved", None
     result["stage"] = "image_response"
     try:
         payload = read(source)
     except BrowserError:
-        return "body_response_unavailable"
+        return "body_response_unavailable", None
     if payload is None:
-        return "body_response_unavailable"
+        return "body_response_unavailable", None
     result["stage"] = "verify_and_save"
     try:
-        return publish_response(
+        outcome = publish_response(
             root / "saved-images",
             image_folder(profile, post, order),
             name,
@@ -90,11 +92,29 @@ def _recover_image(page, ui, target, order, responses, waits, read, result, prof
             result,
         )
     except VerificationError:
-        return "invalid_image_bytes"
+        return "invalid_image_bytes", None
     except OSError as error:
-        return file_write_status(error)
+        return file_write_status(error), None
     except ArtifactError:
-        return "file_write_failed"
+        return "file_write_failed", None
+    mime = direct_image_mime(source, responses)
+    if outcome in {"body_saved", "already_saved"} and mime and payload[1] is None:
+        proof = (
+            profile.browser,
+            page.context.browser.version,
+            url,
+            key,
+            published,
+            source,
+            order,
+            width,
+            height,
+            mime,
+            name,
+            hashlib.sha256(payload[0]).hexdigest(),
+        )
+        return outcome, proof
+    return outcome, None
 
 
 def _next_targets(db, scope, seen):
@@ -123,7 +143,7 @@ def _next_targets(db, scope, seen):
     ).fetchall()
 
 
-def _finish_hold(db, scope, target, order, current_order, outcome):
+def _finish_hold(db, scope, target, order, current_order, outcome, proof=None):
     post_id, url, key, source, width, height, published = target
     with db:
         if current_order is not None and current_order != order:
@@ -137,6 +157,18 @@ def _finish_hold(db, scope, target, order, current_order, outcome):
                WHERE scope=? AND browser=? AND post=? AND stable_key=?""",
             (outcome, *scope, post_id, key),
         )
+        if proof is not None:
+            db.execute(
+                """INSERT OR REPLACE INTO native_saved_files
+                   (browser,version,post_url,stable_key,published,source,body_order,width,height,
+                    mime,filename,sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                proof,
+            )
+        elif outcome in {"body_saved", "already_saved"}:
+            db.execute(
+                "DELETE FROM native_saved_files WHERE browser=? AND post_url=? AND stable_key=?",
+                (scope[1], url, key),
+            )
         if outcome not in {"body_saved", "already_saved"} or current_order != order:
             return 0
         # Other discoveries point at the same verified file only when their
@@ -208,6 +240,7 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                 # If the same source also appears as a regular photo, revalidate
                 # that occurrence before saving it with the normal filename rules.
                 reason, current_order = exclusions.get((target[6], order, target[3]), (None, order))
+                proof = None
                 if reason and current_order is None:
                     # Preserve the outcome already recorded for post link cards in older DBs.
                     outcome = (
@@ -219,7 +252,7 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                     try:
                         if ui is None:
                             ui = bind()
-                        outcome = _recover_image(
+                        outcome, proof = _recover_image(
                             page,
                             ui,
                             target,
@@ -243,7 +276,9 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                         return "recovery_focus_interrupted"
                 if outcome in {"body_saved", "already_saved"} or outcome.startswith("excluded_"):
                     try:
-                        linked = _finish_hold(db, scope, target, order, current_order, outcome)
+                        linked = _finish_hold(
+                            db, scope, target, order, current_order, outcome, proof
+                        )
                     except sqlite3.Error as error:
                         if getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_FULL:
                             raise

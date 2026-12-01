@@ -184,6 +184,7 @@ def monitor(
         saved_files=0,
         new_candidates=0,
         image_save_counts={},
+        reused_native_files=0,
         head_checks={},
         missing_post_outcomes={},
         due_retry_attempts=0,
@@ -339,6 +340,7 @@ def monitor(
             report["response_deferred_posts"] = report.get("response_deferred_posts", 0) + count
         if count := turn.get("image_deferred_posts"):
             report["image_deferred_posts"] = report.get("image_deferred_posts", 0) + count
+        report["reused_native_files"] += turn.get("reused_native_files", 0)
         report["picture_marker_rows"] += turn.get("picture_marker_rows", 0)
         if "head_check" in turn:
             status = turn["head_check"]

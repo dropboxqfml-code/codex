@@ -101,12 +101,17 @@ def compare_names(suggested, candidates):
 
 @contextmanager
 def reference_browser(driver, work_root, browser_kind):
-    runtime = NativeRuntime()
-    with (
-        NativeSaveLock(),
-        TemporaryDirectory(dir=work_root, ignore_cleanup_errors=True) as directory,
-    ):
+    with NativeSaveLock():
         PendingSave(shared_state_path()).assert_clear()
+        with isolated_browser(driver, work_root, browser_kind) as session:
+            yield session
+
+
+@contextmanager
+def isolated_browser(driver, work_root, browser_kind):
+    """Use a temporary system-browser profile with its normal download behavior."""
+    runtime = NativeRuntime()
+    with TemporaryDirectory(dir=work_root, ignore_cleanup_errors=True) as directory:
         profile_dir = Path(directory)
         process = runtime.launch(profile_dir, browser_kind)
         owned = None

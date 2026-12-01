@@ -82,6 +82,18 @@ def body_server_wait(post, waits):
     return max((entry for entry in deadlines if entry is not None), default=None)
 
 
+class BodyImageServerWait(Exception):
+    def __init__(self, deadline, status):
+        super().__init__(status, deadline)
+        self.deadline = deadline
+        self.status = status
+
+
+def check_body_server_wait(post, waits):
+    if waits and (signal := body_server_wait(post, waits)):
+        raise BodyImageServerWait(*signal)
+
+
 @contextmanager
 def observe_image_responses(page, *, waits=None, now=lambda: datetime.now(UTC)):
     # Playwright dispatches image responses while goto and DOM inspection run.

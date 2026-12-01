@@ -10,7 +10,11 @@ from image_monitor import PUBLIC_VERSION
 from image_monitor.artifact_files import ArtifactError
 from image_monitor.configured_search import INTERVAL, set_due, visit
 from image_monitor.dcinside import RAW_JS, parse_snapshot, validate_post_url
-from image_monitor.image_responses import observe_image_responses
+from image_monitor.image_responses import (
+    BodyImageServerWait,
+    check_body_server_wait,
+    observe_image_responses,
+)
 from image_monitor.name_trial import measure_name, reference_browser
 from image_monitor.recorded_save import (
     displayed_responses,
@@ -28,32 +32,37 @@ PENDING = """FROM image_collection_results c
       AND c.outcome IN ('name_unresolved','name_format_mismatch')"""
 
 
-def _preview_references(page, url, now):
+def _body_snapshot(page, url, now):
     """Read the card positions before binding the native UI or scrolling any image."""
     if validate_post_url(page.url)["canonical_url"] != url:
         return {}
     raw = page.locator(".write_div").evaluate(RAW_JS, timeout=15000)
     if validate_post_url(page.url)["canonical_url"] != url:
         return {}
-    post = parse_snapshot(raw, expected_url=url, observed_at=now())
+    return parse_snapshot(raw, expected_url=url, observed_at=now())
+
+
+def _preview_references(post):
     # No decode was requested. Regular occurrences are pending in this snapshot.
     regular_orders = {}
-    for image in post["pending_images"]:
+    for image in post.get("pending_images", ()):
         regular_orders.setdefault(image["display_url"], image["body_order"])
     return {
         (post["published_at"], image["body_order"], image["display_url"]): regular_orders.get(
             image["display_url"]
         )
-        for image in post["excluded_images"]
+        for image in post.get("excluded_images", ())
         if image["reason"] == "post_link_preview" and post["published_at"] and image["display_url"]
     }
 
 
-def _recover_image(page, ui, target, order, responses, read, result, profile, root, now):
+def _recover_image(page, ui, target, order, responses, waits, read, result, profile, root, now):
     post, _, _, source, width, height, _ = target
     if type(order) is not int or order < 1:
         return "reference_changed"
-    measurement = measure_name(page, ui, target, responses, result, now, expected_order=order)
+    measurement = measure_name(
+        page, ui, target, responses, result, now, expected_order=order, waits=waits
+    )
     if measurement is None:
         return "reference_changed"
     name = recorded_filename(measurement[0], ui.browser_suggested_extension)
@@ -137,7 +146,11 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
         return "reference_changed"
     result.update(stage="post", status="waiting")
     result.pop("missing_response_target", None)
-    with displayed_responses(page) as read, observe_image_responses(page) as responses:
+    waits = {}
+    with (
+        displayed_responses(page) as read,
+        observe_image_responses(page, waits=waits, now=now) as responses,
+    ):
         ok = visit(
             db, result, page, url, now=now, sleep=sleep, wait_for_slot=True, identify_missing=True
         )
@@ -161,11 +174,14 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
         if not ok:
             return "recovery_post_unavailable" if missing else result["status"]
         result["detail_pages"] += 1
+        server_deadline = None
         try:
             result["stage"] = "image_inspection"
-            previews = _preview_references(page, url, now)
+            post = _body_snapshot(page, url, now)
+            previews = _preview_references(post)
             ui = None
             for index, (*target, order) in enumerate(targets):
+                check_body_server_wait(post, waits)
                 # If the same source also appears as a regular photo, revalidate
                 # that occurrence before saving it with the normal filename rules.
                 current_order = previews.get((target[6], order, target[3]), order)
@@ -180,6 +196,7 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                         target,
                         current_order,
                         responses,
+                        waits,
                         read,
                         result,
                         profile,
@@ -201,9 +218,15 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                     result["storage_stop_image_order"] = current_order or order
                     result["storage_unattempted_images"] = len(targets) - index - 1
                     return "disk_full"
+            check_body_server_wait(post, waits)
+        except BodyImageServerWait as wait:
+            server_deadline = wait.deadline
+            result["image_http_status"] = wait.status
+            return "server_wait"
         finally:
             try:
-                set_due(db, result, now() + INTERVAL)
+                minimum = now() + INTERVAL
+                set_due(db, result, max(minimum, server_deadline or minimum))
             except sqlite3.Error as error:
                 if not counts.get("disk_full"):
                     raise

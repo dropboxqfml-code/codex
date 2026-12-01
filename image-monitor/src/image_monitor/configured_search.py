@@ -1504,6 +1504,8 @@ def summary_ko(result):
                     f" 본문 {result['storage_stop_image_order']}번째 이미지에서 중단했고"
                     f" 이후 {result['storage_unattempted_images']}장은 시도하지 않았습니다."
                 )
+        if result["status"] in {"waiting", "server_wait"} and result.get("next_request_kst"):
+            stop = f" 다음 요청 가능 시각 {result['next_request_kst']} (한국 시간)."
         missing = (
             f"원문을 열 수 없는 글 {result['unavailable_posts']}건에서 "
             f"이름 보류 {counts['post_unavailable']}장 제외, "

@@ -435,3 +435,120 @@ def test_name_recovery_stops_and_resumes_on_full_storage(browser, tmp_path, monk
                 }
             )
         )
+
+
+@pytest.mark.parametrize("case", ["initial", "late", "excluded_only"])
+def test_name_recovery_image_server_wait(browser, tmp_path, monkeypatch, case):
+    from datetime import datetime, timedelta
+
+    clock = Clock()
+    profile = SearchProfile.parse(DEFAULTS)
+    url = "https://gall.dcinside.com/board/view/?id=comic_new6&no=17"
+    assets = fixture_assets("Recovery cooldown")
+    mime, body = assets["/post"]
+    # Put excluded pictures at the end to preserve the recorded orders of the regular images.
+    marker = (
+        b'<div data-ad><img src="/ad"></div>'
+        b'<a class="og-wrap" href="/other"><div class="og-img"><img src="/card"></div></a>'
+    )
+    assets["/post"] = (
+        mime,
+        body.replace(b'<span class="written_dccon">', marker + b'<span class="written_dccon">'),
+    )
+    ui = MagicMock(spec=WindowsUI)
+    ui.read_image_name.side_effect = ["산.PNG", "움직임.GIF"]
+    bind = MagicMock(return_value=ui)
+    recovered = False
+    requests = []
+    path = tmp_path / "db"
+    with serve_fixtures(assets) as (origin, _):
+
+        def route_image(route):
+            leaf = route.request.url.removeprefix(origin)
+            requests.append((leaf, clock.now()))
+            if leaf in ("/ad", "/card"):
+                status, seconds = 429, 3600
+            elif not recovered and case == "initial" and leaf == "/render-first.png":
+                status, seconds = 429, 600
+            elif not recovered and (
+                (case == "initial" and leaf == "/render-animation.gif") or leaf.endswith("?late")
+            ):
+                status, seconds = 503, 900
+            else:
+                route.continue_()
+                return
+            route.fulfill(status=status, headers={"Retry-After": str(seconds)}, body="wait")
+
+        @contextmanager
+        def session(*args):
+            with browser.new_context() as ctx:
+                ctx.route("**/*", route_image)
+                page = ctx.new_page()
+                page.add_init_script(
+                    "document.addEventListener('contextmenu', e=>e.preventDefault())"
+                )
+
+                class LoadedPage(LocalPage):
+                    def goto(self, url, **kwargs):
+                        response = super().goto(url, **kwargs)
+                        page.wait_for_load_state("load")
+                        return response
+
+                if not recovered and case == "late":
+                    # The second regular image changes source after the first name is read.
+                    def first_name_then_load(*args, **kwargs):
+                        page.locator('img[alt="Owned GIF"]').evaluate(
+                            """img => new Promise(resolve => {
+                                img.onerror = resolve; img.src += '?late';
+                            }).then(() => true)"""
+                        )
+                        return "산.PNG"
+
+                    ui.read_image_name.side_effect = first_name_then_load
+                yield LoadedPage(page, url, origin), bind
+
+        monkeypatch.setattr(name_recovery, "reference_browser", session)
+
+        def run():
+            with closing(open_profiles(path)) as db:
+                return name_recovery.recover_names(
+                    db, profile, None, tmp_path, now=clock.now, sleep=clock.sleep
+                )
+
+        with closing(open_profiles(path)) as db, db:
+            seed_name_holds(db, origin, profile.identity(), url, clock, "body_saved")
+        first = run()
+        if case == "excluded_only":
+            assert first["status"] == "recovery_checked", first
+            assert first["remaining_name_holds"] == 0 and first["saved_files"] == 2
+            assert {"/ad", "/card"} <= {leaf for leaf, _ in requests}
+            return
+        assert first["status"] == "server_wait" and first["image_http_status"] == 503, first
+        saved = int(case == "late")
+        assert ui.read_image_name.call_count == saved and first["saved_files"] == saved
+        if not saved:
+            bind.assert_not_called()
+        assert first["remaining_name_holds"] == 2 - saved
+        due = clock.now() + timedelta(seconds=900)
+        assert datetime.fromisoformat(first["next_request_kst"]) == due
+        assert first["next_request_kst"] in summary_ko(first) and "503" in summary_ko(first)
+        request_count = len(requests)
+        assert run()["status"] == "waiting" and len(requests) == request_count
+        clock.sleep(899)
+        recovered = True
+        ui.read_image_name.side_effect = ["산.PNG", "움직임.GIF"][saved:]
+        final = run()
+        assert requests[request_count][1] == due
+        assert final["status"] == "recovery_checked" and final["remaining_name_holds"] == 0, final
+        assert final["saved_files"] == 2 - saved and ui.read_image_name.call_count == 2
+        assert run()["status"] == "no_deferred_names"
+        print(
+            json.dumps(
+                {
+                    "image_wait_case": case,
+                    "cooldown_seconds": 900,
+                    "saved_before_wait": saved,
+                    "added_on_resume": final["saved_files"],
+                }
+            )
+        )

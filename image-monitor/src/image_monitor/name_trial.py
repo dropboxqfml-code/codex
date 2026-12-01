@@ -14,7 +14,11 @@ from urllib.parse import parse_qsl, unquote, urldefrag, urlsplit
 from image_monitor import PUBLIC_VERSION
 from image_monitor.configured_search import INTERVAL, set_due, visit
 from image_monitor.dcinside import _shared_no_identity, inspect_post, validate_post_url
-from image_monitor.image_responses import observe_image_responses, usable_name
+from image_monitor.image_responses import (
+    check_body_server_wait,
+    observe_image_responses,
+    usable_name,
+)
 from image_monitor.monitor_foreground import wait_for_foreground_click
 from image_monitor.native_body import _SUPPORTED_SUFFIXES, read_body_image_name
 from image_monitor.native_probe import (
@@ -151,7 +155,7 @@ def matching_recorded_image(post, key, source, width, height, stamp):
     return images[0]
 
 
-def _measure(page, ui, target, responses, result, now, expected_order=None):
+def _measure(page, ui, target, responses, result, now, expected_order=None, *, waits=None):
     _, url, key, source, width, height, stamp = target
     result["stage"] = "image_inspection"
     ui.assert_target_ready()
@@ -163,6 +167,7 @@ def _measure(page, ui, target, responses, result, now, expected_order=None):
         observed_at=now(),
         before_interaction=ui.assert_target_ready,
     )
+    check_body_server_wait(post, waits)
     image = matching_recorded_image(post, key, source, width, height, stamp)
     if image is None or (expected_order is not None and image["body_order"] != expected_order):
         return None
@@ -179,6 +184,7 @@ def _measure(page, ui, target, responses, result, now, expected_order=None):
         post_url=url,
         image=image | {"expected_header": header},
     )
+    check_body_server_wait(post, waits)
     return suggested, candidates
 
 
@@ -203,11 +209,11 @@ def _wait_for_name_focus(page, ui, bound_url, title, result):
     result["focus_resume"] = "resumed"
 
 
-def measure_name(page, ui, target, responses, result, now, expected_order=None):
+def measure_name(page, ui, target, responses, result, now, expected_order=None, *, waits=None):
     bound_url, title = page.url, page.title()
     for attempt in range(2):
         try:
-            return _measure(page, ui, target, responses, result, now, expected_order)
+            return _measure(page, ui, target, responses, result, now, expected_order, waits=waits)
         except NativeFocusError:
             # Retry only before input to the native menu.
             pre_click = result["stage"] == "image_inspection" or ui.stage == "image_load"

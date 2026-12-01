@@ -123,7 +123,8 @@ def _next_targets(db, scope, seen):
     ).fetchall()
 
 
-def _finish_hold(db, scope, post_id, key, order, current_order, outcome):
+def _finish_hold(db, scope, target, order, current_order, outcome):
+    post_id, url, key, source, width, height, published = target
     with db:
         if current_order is not None and current_order != order:
             db.execute(
@@ -136,6 +137,22 @@ def _finish_hold(db, scope, post_id, key, order, current_order, outcome):
                WHERE scope=? AND browser=? AND post=? AND stable_key=?""",
             (outcome, *scope, post_id, key),
         )
+        if outcome not in {"body_saved", "already_saved"} or current_order != order:
+            return 0
+        # Other discoveries point at the same verified file only when their
+        # recorded post, browser and body occurrence match the one just saved.
+        return db.execute(
+            """UPDATE image_collection_results SET outcome='already_saved'
+               WHERE outcome IN ('name_unresolved','name_format_mismatch')
+               AND (scope,post,stable_key,browser) IN (
+                   SELECT i.scope,i.post,i.stable_key,i.browser
+                   FROM search_body_images i JOIN inspected_posts p USING(scope,post)
+                   WHERE i.post=? AND i.stable_key=? AND i.browser=? AND i.scope<>?
+                     AND i.post_url=? AND i.display_url=? AND i.body_order=?
+                     AND i.width=? AND i.height=? AND p.published=? AND p.decision='in_range'
+               )""",
+            (post_id, key, scope[1], scope[0], url, source, order, width, height, published),
+        ).rowcount
 
 
 def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sleep):
@@ -226,7 +243,7 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                         return "recovery_focus_interrupted"
                 if outcome in {"body_saved", "already_saved"} or outcome.startswith("excluded_"):
                     try:
-                        _finish_hold(db, scope, post_id, target[2], order, current_order, outcome)
+                        linked = _finish_hold(db, scope, target, order, current_order, outcome)
                     except sqlite3.Error as error:
                         if getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_FULL:
                             raise
@@ -234,6 +251,7 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                         outcome = "disk_full"
                     else:
                         result["remaining_name_holds"] -= 1
+                        result["linked_name_holds"] += linked
                 counts[outcome] = counts.get(outcome, 0) + 1
                 if outcome == "disk_full":
                     result["storage_stop_image_order"] = current_order or order
@@ -271,6 +289,7 @@ def recover_names(
         list_pages=0,
         detail_pages=0,
         selected_images=0,
+        linked_name_holds=0,
         unavailable_posts=0,
     )
     result = dict(base, remaining_name_holds=pending, recovery_counts={})
@@ -316,6 +335,7 @@ def recover_names(
                 "post": post,
                 "status": turn["status"],
                 "saved_files": turn["saved_files"],
+                "linked_name_holds": turn["linked_name_holds"],
                 "recovery_counts": turn["recovery_counts"],
             }
             for post, turn in turns.items()
@@ -330,6 +350,7 @@ def recover_names(
         "saved_files",
         "detail_pages",
         "selected_images",
+        "linked_name_holds",
         "unavailable_posts",
         "focus_resumptions",
     ):

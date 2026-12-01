@@ -29,7 +29,7 @@ IMAGES = [
 
 def exercise_batch(tmp_path, monkeypatch, open_browser, case):
     profile = SearchProfile.parse(DEFAULTS)
-    scope = profile.identity()
+    other_profile = SearchProfile.parse(DEFAULTS | {"keyword": "두 번째 검색어"})
     clock = Clock()
     db_path = tmp_path / "test.sqlite"
     assets = fixture_assets("여러 글 저장명 복구 시험")
@@ -41,34 +41,38 @@ def exercise_batch(tmp_path, monkeypatch, open_browser, case):
         assets["/post-" + post] = assets["/post"]
     with serve_fixtures(assets) as (origin, _), closing(open_profiles(db_path)) as seed:
         with seed:
-            for post, (order, leaf, width, height) in zip(POSTS, IMAGES, strict=True):
-                source = origin + "/" + leaf
-                key = "urlsha256:" + hashlib.sha256(source.encode()).hexdigest()
-                seed.execute(
-                    "INSERT INTO inspected_posts VALUES(?,?,?,?,?)",
-                    (scope, post, "2026-11-14T10:20:30+09:00", "in_range", 3),
-                )
-                seed.execute(
-                    "INSERT INTO search_body_images VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (
-                        scope,
-                        post,
-                        key,
-                        prefix + post,
-                        order,
-                        source,
-                        width,
-                        height,
-                        clock.now().isoformat(),
-                        "chrome",
-                        "no_usable_name",
-                        None,
-                    ),
-                )
-                seed.execute(
-                    "INSERT INTO image_collection_results VALUES(?,?,?,?,?)",
-                    (scope, post, key, "chrome", "name_unresolved"),
-                )
+            for search in [profile, other_profile] if case == "overlap" else [profile]:
+                scope = search.identity()
+                for post, (order, leaf, width, height) in zip(POSTS, IMAGES, strict=True):
+                    if search == other_profile and post not in {"17", "20"}:
+                        continue
+                    source = origin + "/" + leaf
+                    key = "urlsha256:" + hashlib.sha256(source.encode()).hexdigest()
+                    seed.execute(
+                        "INSERT INTO inspected_posts VALUES(?,?,?,?,?)",
+                        (scope, post, "2026-11-14T10:20:30+09:00", "in_range", 3),
+                    )
+                    seed.execute(
+                        "INSERT INTO search_body_images VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (
+                            scope,
+                            post,
+                            key,
+                            prefix + post,
+                            order,
+                            source,
+                            width,
+                            height,
+                            clock.now().isoformat(),
+                            "chrome",
+                            "no_usable_name",
+                            None,
+                        ),
+                    )
+                    seed.execute(
+                        "INSERT INTO image_collection_results VALUES(?,?,?,?,?)",
+                        (scope, post, key, "chrome", "name_unresolved"),
+                    )
             if case == "unresolved":
                 seed.execute("UPDATE search_body_images SET width=99 WHERE post='17'")
 
@@ -116,10 +120,10 @@ def exercise_batch(tmp_path, monkeypatch, open_browser, case):
 
         monkeypatch.setattr(name_recovery, "reference_browser", session)
 
-        def run():
+        def run(search=profile):
             with closing(open_profiles(db_path)) as db:
                 return name_recovery.recover_names(
-                    db, profile, None, tmp_path, batch=True, now=clock.now, sleep=clock.sleep
+                    db, search, None, tmp_path, batch=True, now=clock.now, sleep=clock.sleep
                 )
 
         def fingerprint(post):
@@ -167,7 +171,24 @@ def exercise_batch(tmp_path, monkeypatch, open_browser, case):
             if row["saved_files"]
         }
         assert first["remaining_name_holds"] == 4 - len(saved) - int(case == "deleted")
-        after = run()
+        after = run(other_profile if case == "overlap" else profile)
+        if case == "overlap":
+            assert first["linked_name_holds"] == after["linked_name_holds"] == 1
+            assert [row["post"] for row in after["batch_posts"]] == ["20"]
+            assert "보류 기록 1건" in summary_ko(first)
+            with closing(open_profiles(db_path)) as db:
+                rows = db.execute(
+                    """SELECT scope,post,outcome FROM image_collection_results
+                       WHERE post IN ('17','20')"""
+                ).fetchall()
+            assert set(rows) == {
+                (profile.identity(), "17", "body_saved"),
+                (other_profile.identity(), "17", "already_saved"),
+                (profile.identity(), "20", "already_saved"),
+                (other_profile.identity(), "20", "body_saved"),
+            }
+            assert run(other_profile)["status"] == "no_deferred_names"
+            print(json.dumps({"shared_posts": ["17", "20"], "discovery_records": len(rows)}))
         print(json.dumps({"second": after, "right_clicks": clicks}, ensure_ascii=False))
         assert after["status"] == "recovery_batch_checked"
         assert all(fingerprint(post) == state for post, state in saved.items())
@@ -190,7 +211,9 @@ def exercise_batch(tmp_path, monkeypatch, open_browser, case):
         assert sorted(clicks) == sorted(expected)
 
 
-@pytest.mark.parametrize("case", ["normal", "unresolved", "server_wait", "deleted", "locked"])
+@pytest.mark.parametrize(
+    "case", ["normal", "unresolved", "server_wait", "deleted", "locked", "overlap"]
+)
 def test_batch_name_recovery(browser, tmp_path, monkeypatch, case):
     @contextmanager
     def open_browser(*_):
@@ -217,4 +240,4 @@ def test_windows_batch_name_recovery(tmp_path, monkeypatch):
         def open_browser(_, root, kind):
             return original(driver, root, kind)
 
-        exercise_batch(tmp_path, monkeypatch, open_browser, "normal")
+        exercise_batch(tmp_path, monkeypatch, open_browser, "overlap")

@@ -52,6 +52,41 @@ def seed_name_holds(db, origin, scope, url, clock, middle):
         )
 
 
+@pytest.mark.parametrize(
+    ("table", "change"),
+    [
+        ("search_body_images", "post_url=post_url || '1'"),
+        ("search_body_images", "display_url=display_url || '1'"),
+        ("search_body_images", "stable_key=stable_key || '-other'"),
+        ("search_body_images", "body_order=99"),
+        ("search_body_images", "width=99"),
+        ("search_body_images", "height=99"),
+        ("search_body_images", "browser='edge'"),
+        ("inspected_posts", "published='2026-11-15T10:20:30+09:00'"),
+        ("inspected_posts", "decision='out_of_range'"),
+        ("image_collection_results", "outcome='post_unavailable'"),
+    ],
+)
+def test_different_evidence_preserves_other_discovery(tmp_path, table, change):
+    url = "https://gall.dcinside.com/board/view/?id=comic_new6&no=17"
+    with closing(open_profiles(tmp_path / "db")) as db, db:
+        for scope in ("first", "second"):
+            seed_name_holds(db, "https://images.example", scope, url, Clock(), "body_saved")
+        target = db.execute(
+            """SELECT post,post_url,stable_key,display_url,width,height,published
+               FROM search_body_images JOIN inspected_posts USING(scope,post)
+               WHERE scope='first' AND body_order=1"""
+        ).fetchone()
+        db.execute(f"UPDATE {table} SET {change} WHERE scope='second'")
+        if change.startswith(("browser=", "stable_key=")):
+            db.execute(f"UPDATE image_collection_results SET {change} WHERE scope='second'")
+        query = "SELECT * FROM image_collection_results WHERE scope='second' ORDER BY stable_key"
+        before = db.execute(query).fetchall()
+        linked = name_recovery._finish_hold(db, ("first", "chrome"), target, 1, 1, "body_saved")
+        assert linked == 0
+        assert db.execute(query).fetchall() == before
+
+
 def exercise_recovery(tmp_path, monkeypatch, session, names, *, conflict=False, cards=None):
     clock = Clock()
     profile = SearchProfile.parse(DEFAULTS)

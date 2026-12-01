@@ -88,9 +88,9 @@ goto new_log
 
 :batch_name_recovery_arguments
 if not "%~2"=="" exit /b 2
-set "CHECK_LABEL=Chrome multi-post image name recovery"
+set "CHECK_LABEL=Chrome shared image name recovery across two keywords"
 set "IMAGE_MONITOR_BATCH_NAME_TRIAL=1"
-set "WATCH_RESULT=BATCH_NAME_RECOVERY"
+set "WATCH_RESULT=SHARED_NAME_RECOVERY"
 set "WATCH_EXIT_CODE="
 goto new_log
 
@@ -756,7 +756,7 @@ goto finish_watch_result
 
 :start_batch_name_recovery
 echo Keep the dedicated Chrome window in front until both recovery runs finish.
->>"%LOG_FILE%" echo STAGE: batch_name_recovery
+>>"%LOG_FILE%" echo STAGE: shared_name_recovery
 "%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m pytest -v -s tests/test_batch_name_recovery.py::test_windows_batch_name_recovery >>"%LOG_FILE%" 2>&1
 set "WATCH_EXIT_CODE=%ERRORLEVEL%"
 goto finish_watch_result

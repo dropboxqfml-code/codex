@@ -155,6 +155,8 @@ def open_profiles(path):
             browser TEXT NOT NULL, response_status TEXT NOT NULL, header_name TEXT,
             PRIMARY KEY(scope, post, stable_key)
         );
+        CREATE INDEX IF NOT EXISTS body_image_by_post
+            ON search_body_images(post,stable_key,browser);
         CREATE TABLE IF NOT EXISTS image_collection_results (
             scope TEXT NOT NULL, post TEXT NOT NULL, stable_key TEXT NOT NULL,
             browser TEXT NOT NULL, outcome TEXT NOT NULL, PRIMARY KEY(scope,post,stable_key,browser)
@@ -1535,6 +1537,8 @@ def summary_ko(result):
             if key.startswith("excluded_")
         }
         excluded = " " + _excluded_summary(exclusions) if exclusions else ""
+        linked = result.get("linked_name_holds", 0)
+        shared = f" 다른 검색 조건의 보류 기록 {linked}건도 완료했습니다." if linked else ""
         missing = (
             f"원문을 열 수 없는 글 {result['unavailable_posts']}건에서 "
             f"이름 보류 {counts['post_unavailable']}장 제외, "
@@ -1544,7 +1548,8 @@ def summary_ko(result):
         return (
             f"{messages[result['status']]} 이번에 새로 저장 {result['saved_files']}장, "
             f"기존 파일 확인 {counts.get('already_saved', 0)}장, "
-            f"{missing}이 검색에 남은 이름 보류 {result['remaining_name_holds']}장.{excluded}{stop}"
+            f"{missing}이 검색에 남은 이름 보류 {result['remaining_name_holds']}장."
+            f"{excluded}{stop}{shared}"
         )
     if "monitor_cycles" in result:
         reason = (

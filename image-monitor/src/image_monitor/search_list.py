@@ -1049,9 +1049,13 @@ LIST_DOM_JS = r"""(options) => {
   .filter(node=>node.closest('tr')===row&&node.closest('table')===root);
  const unique=(row,selector)=>{const nodes=rowOwned(row,selector);
   return {count:nodes.length,node:nodes.length===1?nodes[0]:null};};
- // In minor and mini empty tables the role can occupy the subject cell beside a dash.
- const emptySubjectRole=(row,number,numberText,links,allLinks)=>{
-  if(!options.periodSubjectRoles || !selected.periodEmpty || numberText!=='-' ||
+ // Minor and mini galleries use the same subject cell on populated and empty result pages.
+ const subjectTable=options.periodSubjectRoles &&
+  root?.matches('article > .gall_listwrap.list > table.gall_list') &&
+  root.tBodies.length===1 && root.tBodies[0].matches('tbody.listwrap2') &&
+  (!root.matches('.empty') || selected.periodEmpty);
+ const gallerySubjectRole=(row,number,numberText,links,allLinks)=>{
+  if(!subjectTable || row.parentElement!==root.tBodies[0] || numberText!=='-' ||
      number?.parentElement!==row || links.length!==1 || allLinks.length!==1)return null;
   const subject=unique(row,':scope > td.gall_subject').node;
   const link=links[0];
@@ -1086,7 +1090,7 @@ LIST_DOM_JS = r"""(options) => {
    const links=rowOwned(row,selectors.title_links);
    const allLinks=rowOwned(row,'a');
    const picture=links.length===1 && visible(links[0].querySelector(':scope > .icon_pic'));
-   const subjectRole=emptySubjectRole(row,number.node,numberText,links,allLinks);
+   const subjectRole=gallerySubjectRole(row,number.node,numberText,links,allLinks);
    return {number_raw:numberText, picture_marker:picture,
     ...(subjectRole?{subject_role:subjectRole}:{}),
     is_ad:row.matches('.ad,.ad-row,.ad_row,.ub-ad,.gall_ad,[data-ad]')||

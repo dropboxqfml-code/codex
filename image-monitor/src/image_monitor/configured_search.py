@@ -334,18 +334,7 @@ def _has_deleted_notice(page, response_url, expected):
     )
 
 
-def visit(
-    db,
-    result,
-    page,
-    url,
-    *,
-    now,
-    sleep,
-    wait_for_slot=False,
-    stop_requested=None,
-    identify_missing=False,
-):
+def _start_request(db, result, now, sleep, wait_for_slot, stop_requested):
     before = now()
     row = db.execute("SELECT value FROM preferences WHERE key='next_request'").fetchone()
     if row and (due := datetime.fromisoformat(row[0])) > before:
@@ -366,6 +355,37 @@ def visit(
         if before < due:
             return False
     set_due(db, result, before + INTERVAL)
+    return True
+
+
+def _response_ok(db, result, status, retry_header, finished):
+    server = retry_after(retry_header, finished)
+    due = max(finished + INTERVAL, server or finished)
+    set_due(db, result, due)
+    result["http_status"] = status
+    if server or status == 429:
+        result["status"] = "server_wait"
+        return False
+    if status != 200:
+        result["status"] = "http_error"
+        return False
+    return True
+
+
+def visit(
+    db,
+    result,
+    page,
+    url,
+    *,
+    now,
+    sleep,
+    wait_for_slot=False,
+    stop_requested=None,
+    identify_missing=False,
+):
+    if not _start_request(db, result, now, sleep, wait_for_slot, stop_requested):
+        return False
     if result.get("stage") == "list":
         result["first_list_request_kst"] = now().astimezone(SEOUL).isoformat()
     try:
@@ -376,16 +396,9 @@ def visit(
         return False
     finished = now()
     status = response.status if response else None
-    server = retry_after(response.header_value("retry-after"), finished) if response else None
-    due = max(finished + INTERVAL, server or finished)
-    set_due(db, result, due)
-    result.update(http_status=status, next_request_kst=due.astimezone(SEOUL).isoformat())
-    if server or status == 429:
-        result["status"] = "server_wait"
-        return False
-    if status != 200:
-        result["status"] = "http_error"
-        if identify_missing and status in (404, 410):
+    retry_header = response.header_value("retry-after") if response else None
+    if not _response_ok(db, result, status, retry_header, finished):
+        if result["status"] == "http_error" and identify_missing and status in (404, 410):
             try:
                 final = validate_post_url(response.url)["canonical_url"]
             except ValueError:
@@ -871,16 +884,20 @@ def preview(
     return result
 
 
-def _pending_query(key, post_range, retry_only):
+def _pending_query(key, post_range, retry_only, page_posts=None):
     query = " FROM search_candidates WHERE scope=? AND unavailable=0"
     if retry_only:
         query += " AND attempts>0"
+    params = (key,)
+    if page_posts is not None:
+        query += " AND post IN (SELECT value FROM json_each(?))"
+        params += (json.dumps(page_posts),)
     if post_range is None:
-        return query, (key,)
+        return query, params
     low, high = post_range
     # Canonical decimal IDs may exceed SQLite's signed integer range.
     return query + " AND (length(post),post) BETWEEN (?,?) AND (?,?)", (
-        key,
+        *params,
         len(low),
         low,
         len(high),
@@ -888,8 +905,10 @@ def _pending_query(key, post_range, retry_only):
     )
 
 
-def _queued_candidates(db, key, eligible_at, limit, *, post_range=None, retry_only=False):
-    query, params = _pending_query(key, post_range, retry_only)
+def _queued_candidates(
+    db, key, eligible_at, limit, *, post_range=None, retry_only=False, page_posts=None
+):
+    query, params = _pending_query(key, post_range, retry_only, page_posts)
     order = "first_seen" if post_range is None else "first_seen DESC"
     queue = db.execute(
         "SELECT post"
@@ -909,6 +928,7 @@ def collect_backlog(
     *,
     connected_only=False,
     retry_only=False,
+    page_posts=None,
     now=lambda: datetime.now(UTC),
 ):
     key = profile.identity()
@@ -928,6 +948,8 @@ def collect_backlog(
         post_results=[],
     )
     post_range = None
+    if page_posts is not None:
+        result["backlog_scope"] = "selected_page"
     if connected_only or retry_only:
         from image_monitor.search_gap import gap_post_range
 
@@ -942,7 +964,7 @@ def collect_backlog(
         if row is None:
             return result | {"status": "no_connected_gap"}
         post_range = tuple(str(n) for n in gap_post_range(json.loads(row[0]), json.loads(row[1])))
-    query, params = _pending_query(key, post_range, retry_only)
+    query, params = _pending_query(key, post_range, retry_only, page_posts)
     pending, earliest = db.execute(
         "SELECT count(*),min(retry_after_utc)" + query, params
     ).fetchone()
@@ -957,6 +979,7 @@ def collect_backlog(
         BACKLOG_LIMIT,
         post_range=post_range,
         retry_only=retry_only,
+        page_posts=page_posts,
     )
     if not candidates:
         return result | {
@@ -1452,12 +1475,19 @@ def run_setup(work_root: Path):
                     *MONITOR_LIMITS,
                     "recover_gap",
                     "scan_period",
+                    "scan_date_position",
                 }:
                     from image_monitor.search_monitor import monitor, status_window
 
                     with status_window(
                         driver, executables[profile.browser], activity=cycles
                     ) as panel:
+                        if cycles == "scan_date_position":
+                            from image_monitor.date_position import scan_date_position
+
+                            return scan_date_position(
+                                db, profile, page, work_root, accepted_at, panel
+                            )
                         if cycles == "scan_period":
                             from image_monitor.period_scan import scan_period
 
@@ -1591,6 +1621,25 @@ def summary_ko(result):
         messages["server_wait"] = (
             f"본문 이미지 서버의 HTTP {result['image_http_status']} 응답으로 대기합니다."
         )
+    if result.get("stage") == "date_position":
+        text = f"종료일 {result['target_date']}의 빠른 이동. "
+        if "collection" in result:
+            text += (
+                f"결과 한 쪽에서 시작일 이전 {result['before_start']}건,"
+                f" 기간 안 {result['in_range']}건,"
+                f" 종료일 이후 {result['outside'] - result['before_start']}건,"
+                f" 날짜 미확정 {result['unknown']}건을 확인했습니다."
+                f" 신규 후보 {result['new_candidates']}건. " + summary_ko(result["collection"])
+            )
+        else:
+            text += {
+                "date_position_future": "선택한 종료일이 아직 오지 않았습니다.",
+                "date_form_unavailable": "갤러리의 날짜 이동 양식을 확인할 수 없습니다.",
+                "date_position_unconfirmed": "사이트에서 이 날짜의 검색 위치를 확인할 수 없습니다.",
+            }.get(result["status"]) or messages[result["status"]]
+            if result["status"] in {"server_wait", "waiting"} and "next_request_kst" in result:
+                text += f" 다음 요청 가능 시각 {result['next_request_kst']} (한국 시간)."
+        return text + " 지정 기간은 부분 확인 상태입니다."
     if result.get("stage") == "period_list":
         scan_messages = {
             "period_page_limit": "목록 확인 한도에 도달했습니다. 같은 설정으로 이어갈 수 있습니다.",
@@ -1885,6 +1934,8 @@ def summary_ko(result):
             parts = ["저장된 대기 글 수집을 마쳤습니다."]
         elif result["status"] == "cancelled":
             parts = ["사용자 요청으로 대기 글 수집을 중지했습니다."]
+        if result.get("backlog_scope") == "selected_page" and result["status"] == "queue_empty":
+            parts = ["이 쪽에 처리할 대기 글이 없습니다."]
         if result.get("backlog_scope") == "latest_connected_gap_retries":
             if result["status"] == "queue_empty":
                 parts = ["최근 연결한 구간에 재시도할 대기 글이 없습니다."]

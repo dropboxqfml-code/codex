@@ -32,6 +32,7 @@ class StatusPanel:
             "collect_gap_backlog": "최근 연결한 구간의 대기 글 수집",
             "recover_gap": "미확인 구간 재확인",
             "scan_period": "지정 기간 목록 이어서 수집",
+            "scan_date_position": "종료일 빠른 이동으로 한 쪽 수집",
             "check_saved_name": "저장 파일명 대조",
         }
         if label := labels.get(activity):

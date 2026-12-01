@@ -140,7 +140,9 @@ def open_profiles(path):
             scope TEXT NOT NULL, post TEXT NOT NULL, first_seen TEXT NOT NULL,
             uncertain INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
             unavailable INTEGER NOT NULL DEFAULT 0, picture_marker INTEGER NOT NULL DEFAULT 0,
-            retry_after_utc TEXT NOT NULL DEFAULT '', PRIMARY KEY(scope, post)
+            retry_after_utc TEXT NOT NULL DEFAULT '',
+            date_position_candidate INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(scope, post)
         );
         CREATE INDEX IF NOT EXISTS candidate_turn ON search_candidates
             (scope, unavailable, attempts, first_seen, uncertain);
@@ -212,6 +214,11 @@ def open_profiles(path):
         if "picture_marker" not in columns:
             db.execute(
                 "ALTER TABLE search_candidates ADD COLUMN picture_marker INTEGER NOT NULL DEFAULT 0"
+            )
+        if "date_position_candidate" not in columns:
+            db.execute(
+                "ALTER TABLE search_candidates ADD COLUMN date_position_candidate"
+                " INTEGER NOT NULL DEFAULT 0"
             )
         if "retry_after_utc" not in columns:
             db.execute(
@@ -460,7 +467,18 @@ def _pending_count(db, key):
     ).fetchone()[0]
 
 
-def _queue_rows(db, key, rows, bounds, first_seen, result, prefer_fresh=False, session_start=None):
+def _queue_rows(
+    db,
+    key,
+    rows,
+    bounds,
+    first_seen,
+    result,
+    prefer_fresh=False,
+    session_start=None,
+    *,
+    from_date_position=False,
+):
     fresh = []
     list_end = (
         datetime.fromisoformat(first_seen) + timedelta(microseconds=1) if session_start else None
@@ -493,6 +511,12 @@ def _queue_rows(db, key, rows, bounds, first_seen, result, prefer_fresh=False, s
                 (key, post_id, first_seen, decision == "unknown", key, post_id),
             )
             result["new_candidates"] += inserted.rowcount
+            if from_date_position:
+                db.execute(
+                    "UPDATE search_candidates SET date_position_candidate=1"
+                    " WHERE scope=? AND post=? AND unavailable=0 AND date_position_candidate=0",
+                    (key, post_id),
+                )
             if session_start is not None:
                 db.execute(
                     """INSERT OR IGNORE INTO session_posts(post)
@@ -884,11 +908,13 @@ def preview(
     return result
 
 
-def _pending_query(key, post_range, retry_only, page_posts=None):
+def _pending_query(key, post_range, retry_only, page_posts=None, date_position_only=False):
     query = " FROM search_candidates WHERE scope=? AND unavailable=0"
     if retry_only:
         query += " AND attempts>0"
     params = (key,)
+    if date_position_only:
+        query += " AND date_position_candidate=1"
     if page_posts is not None:
         query += " AND post IN (SELECT value FROM json_each(?))"
         params += (json.dumps(page_posts),)
@@ -906,9 +932,17 @@ def _pending_query(key, post_range, retry_only, page_posts=None):
 
 
 def _queued_candidates(
-    db, key, eligible_at, limit, *, post_range=None, retry_only=False, page_posts=None
+    db,
+    key,
+    eligible_at,
+    limit,
+    *,
+    post_range=None,
+    retry_only=False,
+    page_posts=None,
+    date_position_only=False,
 ):
-    query, params = _pending_query(key, post_range, retry_only, page_posts)
+    query, params = _pending_query(key, post_range, retry_only, page_posts, date_position_only)
     order = "first_seen" if post_range is None else "first_seen DESC"
     queue = db.execute(
         "SELECT post"
@@ -929,6 +963,7 @@ def collect_backlog(
     connected_only=False,
     retry_only=False,
     page_posts=None,
+    date_position_only=False,
     now=lambda: datetime.now(UTC),
 ):
     key = profile.identity()
@@ -948,6 +983,8 @@ def collect_backlog(
         post_results=[],
     )
     post_range = None
+    if date_position_only:
+        result["backlog_scope"] = "date_position"
     if page_posts is not None:
         result["backlog_scope"] = "selected_page"
     if connected_only or retry_only:
@@ -964,7 +1001,7 @@ def collect_backlog(
         if row is None:
             return result | {"status": "no_connected_gap"}
         post_range = tuple(str(n) for n in gap_post_range(json.loads(row[0]), json.loads(row[1])))
-    query, params = _pending_query(key, post_range, retry_only, page_posts)
+    query, params = _pending_query(key, post_range, retry_only, page_posts, date_position_only)
     pending, earliest = db.execute(
         "SELECT count(*),min(retry_after_utc)" + query, params
     ).fetchone()
@@ -980,6 +1017,7 @@ def collect_backlog(
         post_range=post_range,
         retry_only=retry_only,
         page_posts=page_posts,
+        date_position_only=date_position_only,
     )
     if not candidates:
         return result | {
@@ -1476,17 +1514,24 @@ def run_setup(work_root: Path):
                     "recover_gap",
                     "scan_period",
                     "scan_date_position",
+                    "resume_date_position",
                 }:
                     from image_monitor.search_monitor import monitor, status_window
 
                     with status_window(
                         driver, executables[profile.browser], activity=cycles
                     ) as panel:
-                        if cycles == "scan_date_position":
+                        if cycles in {"scan_date_position", "resume_date_position"}:
                             from image_monitor.date_position import scan_date_position
 
                             return scan_date_position(
-                                db, profile, page, work_root, accepted_at, panel
+                                db,
+                                profile,
+                                page,
+                                work_root,
+                                accepted_at,
+                                panel,
+                                continue_pages=cycles == "resume_date_position",
                             )
                         if cycles == "scan_period":
                             from image_monitor.period_scan import scan_period
@@ -1623,14 +1668,28 @@ def summary_ko(result):
         )
     if result.get("stage") == "date_position":
         text = f"종료일 {result['target_date']}의 빠른 이동. "
-        if "collection" in result:
+        progress = result.get("progress")
+        if progress:
+            if progress.get("date_position_changed"):
+                text += "사이트의 종료일 위치가 바뀌어 새 위치의 첫 쪽부터 조사했습니다. "
+            elif progress.get("resumed"):
+                text += "저장한 경계 글과 다음 링크를 다시 확인했습니다. "
+            if checked := progress.get("confirmed_pages"):
+                text += "확인한 쪽 " + ", ".join(map(str, checked)) + ". "
+            text += {
+                "period_restart": "경계가 달라져 다음 실행은 종료일 위치의 첫 쪽부터 시작합니다. ",
+                "period_unconfirmed": "같은 위치의 다음 쪽을 확인하지 못했습니다. ",
+                "period_page_limit": "다음 실행에서 마지막 쪽을 대조한 뒤 이어갑니다. ",
+            }.get(progress["status"], "")
+        if "collection" in result or (progress and progress.get("confirmed_pages")):
             text += (
-                f"결과 한 쪽에서 시작일 이전 {result['before_start']}건,"
+                f"목록 날짜 기준 시작일 이전 {result['before_start']}건,"
                 f" 기간 안 {result['in_range']}건,"
                 f" 종료일 이후 {result['outside'] - result['before_start']}건,"
-                f" 날짜 미확정 {result['unknown']}건을 확인했습니다."
-                f" 신규 후보 {result['new_candidates']}건. " + summary_ko(result["collection"])
+                f" 날짜 미확정 {result['unknown']}건. 신규 후보 {result['new_candidates']}건. "
             )
+        if "collection" in result:
+            text += summary_ko(result["collection"])
         else:
             text += {
                 "date_position_future": "선택한 종료일이 아직 오지 않았습니다.",
@@ -1934,6 +1993,8 @@ def summary_ko(result):
             parts = ["저장된 대기 글 수집을 마쳤습니다."]
         elif result["status"] == "cancelled":
             parts = ["사용자 요청으로 대기 글 수집을 중지했습니다."]
+        if result.get("backlog_scope") == "date_position" and result["status"] == "queue_empty":
+            parts = ["종료일 위치에서 발견한 대기 글이 없습니다."]
         if result.get("backlog_scope") == "selected_page" and result["status"] == "queue_empty":
             parts = ["이 쪽에 처리할 대기 글이 없습니다."]
         if result.get("backlog_scope") == "latest_connected_gap_retries":

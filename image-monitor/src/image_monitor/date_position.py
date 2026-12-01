@@ -1,4 +1,4 @@
-"""Read one site-selected search window for the inclusive end date of a fixed period."""
+"""Collect from the site-selected search window for the inclusive end date of a period."""
 
 from datetime import UTC, datetime
 
@@ -16,6 +16,7 @@ from image_monitor.configured_search import (
 )
 from image_monitor.list_links import build_list_url
 from image_monitor.paths import SEOUL
+from image_monitor.period_scan import PAGE_LIMIT, scan_date_pages
 
 # The public gallery's fast-move control posts this form in the current document.
 # Keep the form token in that page. Only return HTTP scheduling data and a numeric position.
@@ -61,7 +62,15 @@ DATE_LOOKUP = r"""async args => {
 
 
 def scan_date_position(
-    db, profile, page, root, accepted_at, panel, *, now=lambda: datetime.now(UTC)
+    db,
+    profile,
+    page,
+    root,
+    accepted_at,
+    panel,
+    *,
+    continue_pages=False,
+    now=lambda: datetime.now(UTC),
 ):
     if profile.mode != "period":
         raise ValueError("지정 기간을 선택하세요.")
@@ -131,27 +140,60 @@ def scan_date_position(
         return result
     if lookup["position"] is None:
         return result | {"status": "date_position_unconfirmed"}
-    url = build_list_url(
-        profile.kind,
-        profile.gallery,
-        profile.keyword,
-        search_pos=lookup["position"],
-        search_type=profile.search,
-    )
-    panel.update(f"{profile.end} 빠른 이동 결과 한 쪽을 확인 중")
-    listing = read_list(url)
-    if listing is None:
-        return result
-    if not listing["rows_complete"]:
-        return result | {"status": "partial_page"}
-    result["search_pos"] = listing["search_pos"]
-    rows = listing["rows"]
-    _queue_rows(db, profile.identity(), rows, bounds, now().isoformat(), result)
-    if panel.stopped():
-        return result | {"status": "cancelled"}
-    collection = collect_backlog(
-        db, profile, page, root, panel, page_posts=[row["post_id"] for row in rows], now=now
-    )
+    if continue_pages:
+        progress = scan_date_pages(
+            db,
+            profile,
+            page,
+            panel,
+            bounds,
+            now,
+            page_limit=PAGE_LIMIT,
+            date_position=str(int(lookup["position"])),
+        )
+        result["progress"] = progress
+        result["list_pages"] += progress["list_pages"]
+        for key in (
+            "before_start",
+            "in_range",
+            "outside",
+            "unknown",
+            "new_candidates",
+            "status",
+            "next_request_kst",
+            "http_status",
+        ):
+            if key in progress:
+                result[key] = progress[key]
+        if progress["status"] not in {"period_page_limit", "period_unconfirmed", "period_restart"}:
+            return result
+        if panel.stopped():
+            return result | {"status": "cancelled"}
+        collection = collect_backlog(
+            db, profile, page, root, panel, date_position_only=True, now=now
+        )
+    else:
+        url = build_list_url(
+            profile.kind,
+            profile.gallery,
+            profile.keyword,
+            search_pos=lookup["position"],
+            search_type=profile.search,
+        )
+        panel.update(f"{profile.end} 빠른 이동 결과 한 쪽을 확인 중")
+        listing = read_list(url)
+        if listing is None:
+            return result
+        if not listing["rows_complete"]:
+            return result | {"status": "partial_page"}
+        result["search_pos"] = listing["search_pos"]
+        rows = listing["rows"]
+        _queue_rows(db, profile.identity(), rows, bounds, now().isoformat(), result)
+        if panel.stopped():
+            return result | {"status": "cancelled"}
+        collection = collect_backlog(
+            db, profile, page, root, panel, page_posts=[row["post_id"] for row in rows], now=now
+        )
     result.update(
         collection=collection,
         saved_files=collection["saved_files"],

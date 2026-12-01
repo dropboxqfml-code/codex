@@ -48,6 +48,7 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <button id="period-scan" value="scan_period" hidden>지정 기간 목록 이어서 수집</button>
 <button id="date-position" value="scan_date_position" hidden>
 종료일 빠른 이동으로 한 쪽 수집</button>
+<button id="date-resume" value="resume_date_position" hidden>종료일 위치부터 이어서 수집</button>
 <button value="recover_gap">미확인 구간 재확인</button>
 <button value="recover_names">보류 이미지 저장명 복구</button>
 <button value="recover_names_batch">최대 3개 글의 저장명 복구</button>
@@ -70,7 +71,7 @@ function dates(){for(const [key,id,show] of [['start','from',f.mode.value!=='new
  ['end','until',f.mode.value==='period']]){
  document.getElementById(id).hidden=!show; f[key].disabled=!show;f[key].required=show;
 }f.end.min=f.start.value;
- for(const id of ['period-scan','date-position']){
+ for(const id of ['period-scan','date-position','date-resume']){
   document.getElementById(id).hidden=f.mode.value!=='period';
  }}
 f.mode.onchange=dates;f.start.onchange=dates;
@@ -212,13 +213,14 @@ def choose_profile(driver, executables, settings, db, image_root):
             try:
                 cycles = fields.pop("cycles")
                 if (
-                    cycles in {"scan_period", "scan_date_position"}
+                    cycles in {"scan_period", "scan_date_position", "resume_date_position"}
                     and fields.get("mode") != "period"
                 ):
                     raise ValueError("지정 기간을 선택하세요.")
                 if cycles in {
                     "scan_period",
                     "scan_date_position",
+                    "resume_date_position",
                     "recover_names",
                     "recover_names_batch",
                     "compare_name",

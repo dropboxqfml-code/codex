@@ -106,6 +106,9 @@ class Clock:
         ("최대 3개 글의 저장명 복구", "recover_names_batch"),
         ("지정 기간 목록 이어서 수집", "scan_period"),
         pytest.param(
+            "종료일 위치부터 이어서 수집", "resume_date_position", id="date-resume-action"
+        ),
+        pytest.param(
             "종료일 빠른 이동으로 한 쪽 수집", "scan_date_position", id="date-position-action"
         ),
     ],
@@ -146,7 +149,7 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
             )
             page.locator("[name=keyword]").fill("테스트")
             page.locator("[name=search]").select_option("search_name")
-            if count in {"scan_period", "scan_date_position"}:
+            if count in {"scan_period", "scan_date_position", "resume_date_position"}:
                 expect(page.get_by_role("button", name=button, include_hidden=True)).to_be_hidden()
             page.locator("[name=mode]").select_option("period")
             page.locator("[name=start]").fill("2026-11-25")

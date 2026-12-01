@@ -32,7 +32,7 @@ def period_recheck_kst(db, scope, now):
     return None
 
 
-def _next_page(listing, previous_windows):
+def _next_page(listing, previous_windows, *, same_window_only=False):
     # inspect_list supplies canonical links from this exact gallery, query and filters.
     position = listing["search_pos"]
     links = listing["pagination_candidates"]
@@ -51,7 +51,7 @@ def _next_page(listing, previous_windows):
         return adjacent[0] if len(adjacent) == 1 else None
     # Ignore an unlabelled cursor, a link back to a previous window, or a jump
     # over an adjacent link whose identity could not be validated.
-    if set(excluded) - {"current_document", "duplicate"}:
+    if same_window_only or set(excluded) - {"current_document", "duplicate"}:
         return None
     forward = [
         link
@@ -66,10 +66,22 @@ def _next_page(listing, previous_windows):
 
 
 def scan_date_pages(
-    db, profile, page, panel, bounds, now, *, page_limit, head=None, latest_due=None
+    db,
+    profile,
+    page,
+    panel,
+    bounds,
+    now,
+    *,
+    page_limit,
+    head=None,
+    latest_due=None,
+    date_position=None,
 ):
     """Queue dated rows. A supplied current head is already counted by the monitor."""
     scope = profile.identity()
+    # The sequential scan and the fast-move scan share candidates but own different checkpoints.
+    progress_key = scope if date_position is None else json.dumps(["date_position", scope])
     result = dict(
         version=PUBLIC_VERSION,
         browser=profile.browser,
@@ -81,18 +93,30 @@ def scan_date_pages(
         visited_pages=[],
         empty_pages=0,
         new_candidates=0,
+        before_start=0,
         in_range=0,
         outside=0,
         unknown=0,
         pending_candidates=_pending_count(db, scope),
     )
-    if due := period_recheck_kst(db, scope, now()):
+    if date_position is None and (due := period_recheck_kst(db, scope, now())):
         return result | {"status": "period_unconfirmed", "history_recheck_kst": due}
     saved = db.execute(
         "SELECT page,search_pos,boundary,previous_windows FROM period_scan_progress WHERE scope=?",
-        (scope,),
+        (progress_key,),
     ).fetchone()
-    url = profile.url()
+    url = build_list_url(
+        profile.kind,
+        profile.gallery,
+        profile.keyword,
+        search_pos=date_position,
+        search_type=profile.search,
+    )
+    if saved and date_position is not None and saved[1] != date_position:
+        with db:
+            db.execute("DELETE FROM period_scan_progress WHERE scope=?", (progress_key,))
+        saved = None
+        result["date_position_changed"] = True
     previous_windows = []
     anchor = None
     if saved:
@@ -130,6 +154,8 @@ def scan_date_pages(
                     result["status"] = "period_page_limit"
                     break
             label = "과거" if profile.mode == "since" else "지정 기간"
+            if date_position is not None:
+                label = "종료일 위치"
             panel.update(f"{label} 목록 {index + 1}/{page_limit}쪽 확인 중")
             listing = _read_list(db, profile, page, url, result, now, panel.wait, panel.stopped)
             if listing is None:
@@ -148,7 +174,9 @@ def scan_date_pages(
         if listing["status"] == "empty":
             result["empty_pages"] += 1
         rows = listing["rows"]
-        successor = _next_page(listing, previous_windows)
+        successor = _next_page(
+            listing, previous_windows, same_window_only=date_position is not None
+        )
         next_url = successor["canonical_url"] if successor else None
         boundary = sorted(row["post_id"] for row in rows)
         # Empty search windows may have a visible next-search link. On replay,
@@ -156,12 +184,22 @@ def scan_date_pages(
         if listing["status"] == "empty" and successor:
             boundary = {"empty_next": next_url}
         counts = dict(in_range=0, outside=0, unknown=0, new_candidates=0, before_start=0)
-        _queue_rows(db, scope, rows, bounds, now().isoformat(), counts)
+        _queue_rows(
+            db,
+            scope,
+            rows,
+            bounds,
+            now().isoformat(),
+            counts,
+            from_date_position=date_position is not None,
+        )
+        if date_position is not None:
+            result.setdefault("confirmed_pages", []).append(number)
         rejected = listing["counts"]["pagination_excluded"]
         result["last_page_evidence"] = {
             "navigation": listing["period_navigation"],
             "rows": len(rows),
-            "before_start": counts.pop("before_start"),
+            "before_start": counts["before_start"],
             "rejected_links": sum(
                 n for key, n in rejected.items() if key not in {"current_document", "duplicate"}
             ),
@@ -176,10 +214,16 @@ def scan_date_pages(
                 # A changed page can skip unseen results. Replay from page one
                 # next time; already queued or inspected posts remain deduplicated.
                 with db:
-                    db.execute("DELETE FROM period_scan_progress WHERE scope=?", (scope,))
+                    db.execute("DELETE FROM period_scan_progress WHERE scope=?", (progress_key,))
                 return result | {"status": "period_restart"}
             result["resumed"] = True
             anchor = None
+        if date_position is not None and successor is None:
+            # Revisit the site's landing page on the next run; queued bodies remain eligible.
+            with db:
+                db.execute("DELETE FROM period_scan_progress WHERE scope=?", (progress_key,))
+            result["status"] = "period_unconfirmed"
+            break
         progress = {"scoped_boundary": boundary, "next_url": next_url}
         links = listing["pagination_candidates"]
         # Only defer a route that we followed into an explicitly empty window whose
@@ -212,7 +256,7 @@ def scan_date_pages(
                 "INSERT OR REPLACE INTO period_scan_progress"
                 "(scope,page,search_pos,boundary,previous_windows) VALUES(?,?,?,?,?)",
                 (
-                    scope,
+                    progress_key,
                     number,
                     position,
                     json.dumps(progress),

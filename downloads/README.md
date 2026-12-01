@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.109 Windows 종료일 위치에서 이어서 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.109.zip?raw=1)
+
+ZIP을 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 여러 쪽의 겹친 결과, 중지 후 재개와 검색 위치 변경을 시험합니다. 통과 표시는 `76 passed`와 `RESULT: PERIOD_DATE_RESUME`입니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)
+
 [0.5.0-alpha.108 Windows 종료일 빠른 이동 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.108.zip?raw=1)
 
 ZIP을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 종료일의 검색 위치 조회, 해당 쪽의 본문·이미지 수집과 기존 위치 보존을 시험합니다. 통과 표시는 `67 passed`와 `RESULT: PERIOD_DATE_POSITION`입니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)

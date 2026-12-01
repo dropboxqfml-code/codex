@@ -12,6 +12,7 @@ from image_monitor.configured_search import (
     start_search,
 )
 from image_monitor.list_links import build_list_url
+from image_monitor.search_gap import OPEN_GAPS
 
 PAGE_LIMIT = 3
 
@@ -71,16 +72,21 @@ def scan_period(db, profile, page, root, accepted_at, panel, *, now=lambda: date
     anchor = None
     if saved:
         number, position, boundary_json, history = saved
-        url = build_list_url(
-            profile.kind,
-            profile.gallery,
-            profile.keyword,
-            number,
-            position,
-            search_type=profile.search,
-        )
-        anchor = json.loads(boundary_json)
-        previous_windows = json.loads(history)
+        checkpoint = json.loads(boundary_json)
+        if isinstance(checkpoint, dict) and "scoped_boundary" in checkpoint:
+            url = build_list_url(
+                profile.kind,
+                profile.gallery,
+                profile.keyword,
+                number,
+                position,
+                search_type=profile.search,
+            )
+            anchor = checkpoint["scoped_boundary"]
+            previous_windows = json.loads(history)
+        else:
+            # Older versions could have arrived here via another widget's links.
+            result["restarted_legacy_checkpoint"] = True
 
     for _ in range(PAGE_LIMIT):
         panel.update(f"지정 기간 목록 {result['list_pages'] + 1}/{PAGE_LIMIT}쪽 확인 중")
@@ -104,8 +110,17 @@ def scan_period(db, profile, page, root, accepted_at, panel, *, now=lambda: date
         # require both the explicit empty marker and the same observed route.
         if listing["status"] == "empty" and successor:
             boundary = {"empty_next": successor["canonical_url"]}
-        counts = dict(in_range=0, outside=0, unknown=0, new_candidates=0)
+        counts = dict(in_range=0, outside=0, unknown=0, new_candidates=0, before_start=0)
         _queue_rows(db, scope, rows, bounds, now().isoformat(), counts)
+        rejected = listing["counts"]["pagination_excluded"]
+        result["last_page_evidence"] = {
+            "navigation": listing["period_navigation"],
+            "rows": len(rows),
+            "before_start": counts.pop("before_start"),
+            "rejected_links": sum(
+                n for key, n in rejected.items() if key not in {"current_document", "duplicate"}
+            ),
+        }
         for key, count in counts.items():
             result[key] = result.get(key, 0) + count
         result["pending_candidates"] = _pending_count(db, scope)
@@ -127,7 +142,13 @@ def scan_period(db, profile, page, root, accepted_at, panel, *, now=lambda: date
             db.execute(
                 "INSERT OR REPLACE INTO period_scan_progress"
                 "(scope,page,search_pos,boundary,previous_windows) VALUES(?,?,?,?,?)",
-                (scope, number, position, json.dumps(boundary), json.dumps(previous_windows)),
+                (
+                    scope,
+                    number,
+                    position,
+                    json.dumps({"scoped_boundary": boundary}),
+                    json.dumps(previous_windows),
+                ),
             )
         if successor is None:
             result["status"] = "period_unconfirmed"
@@ -144,6 +165,7 @@ def scan_period(db, profile, page, root, accepted_at, panel, *, now=lambda: date
     result.update(
         scan_status=result["status"],
         collection=collection,
+        remaining_gaps=db.execute("SELECT count(*) " + OPEN_GAPS, (scope,)).fetchone()[0],
         pending_candidates=collection["pending_candidates"],
         saved_files=collection["saved_files"],
         detail_pages=collection["detail_pages"],

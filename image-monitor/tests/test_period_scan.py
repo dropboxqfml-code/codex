@@ -174,7 +174,9 @@ def test_period_search_pages(tmp_path, case):
     assert final["status"] == "period_unconfirmed" and final["resumed"]
     assert documents[-final["list_pages"] :] == ([4, 5] if case == "interrupted" else [3, 4, 5])
     assert final["saved_files"] == final["new_candidates"] == (1 if case == "interrupted" else 2)
-    assert final["pending_candidates"] == 0
+    assert final["pending_candidates"] == final["remaining_gaps"] == 0
+    assert final["last_page_evidence"]["rows"] == 2
+    assert final["last_page_evidence"]["before_start"] == 1
     assert "부분 확인" in summary_ko(final)
     kept = {"103", "102", "100", "98", "97"}
     if case == "changed":
@@ -279,3 +281,111 @@ def test_empty_window_resume_after_server_wait(tmp_path, case):
             assert resumed["resumed"] and resumed["status"] == "period_unconfirmed"
             assert calls == [first, second, first, second]
         assert resumed["pending_candidates"] == resumed["saved_files"] == 0
+
+
+@pytest.mark.parametrize(
+    "case", ["gallery", "invalid_link", "wrong_page", "two_pagers", "hidden_link"]
+)
+def test_period_gallery_pager(tmp_path, case):
+    clock = Clock()
+    profile = SearchProfile.parse(
+        DEFAULTS | {"mode": "period", "start": "2026-11-27", "end": "2026-11-28"}
+    )
+    first = profile.url()
+    second = first + "&search_pos=-20"
+    unrelated = build_list_url(profile.kind, profile.gallery, profile.keyword, 2)
+    requests = []
+
+    def serve(route):
+        target = route.request.url
+        requests.append(target)
+        assert target in {first, second}
+        link = f'<a class="search_next" href="{second}">다음 검색</a>' if target == first else ""
+        current = 9 if case == "wrong_page" else 1
+        if case == "invalid_link":
+            link += '<a href="javascript:void(0)">2</a>'
+        if case == "hidden_link":
+            link += f'<a hidden href="{unrelated}">2</a>'
+        pager = (
+            '<div class="bottom_paging_wrap re">'
+            f'<div class="bottom_paging_box"><em>{current}</em>{link}</div></div>'
+        )
+        if case == "two_pagers":
+            pager += pager
+        n = 99 if target == first else 97
+        route.fulfill(
+            content_type="text/html; charset=utf-8",
+            body=(
+                '<article><div class="gall_listwrap list"><table class="gall_list">'
+                f'<tr class="ub-content"><td class="gall_num">{n}</td><td class="gall_tit">'
+                f'<a href="/board/view/?id=comic_new6&no={n}">글</a></td>'
+                '<td class="gall_writer">닉</td><td class="gall_date" '
+                'title="2026.11.26 23:59:59">어제</td></tr></table></div>'
+                f'{pager}<section id="kakao_search"><div class="gall_listwrap list">'
+                '<table class="gall_list"><tr><td>다른 결과</td></tr></table></div>'
+                '<div class="bottom_paging_wrap"><div class="bottom_paging_box">'
+                f'<a href="{unrelated}">2</a><a href="javascript:void(0)">3</a>'
+                "</div></div></section></article>"
+            ),
+        )
+
+    with closing(open_profiles(tmp_path / "db")) as db, open_test_browser() as browser:
+        scope = profile.identity()
+        with db:
+            if case == "gallery":
+                db.execute(
+                    "INSERT INTO period_scan_progress VALUES(?,?,?,?,?)",
+                    (scope, 2, None, '["99"]', "[]"),
+                )
+            db.execute(
+                "INSERT INTO search_unresolved_windows VALUES(?,?,?,?,?)",
+                (scope, clock.now().isoformat(), '["101"]', '["100"]', "no_overlap"),
+            )
+            db.execute(
+                "INSERT INTO search_candidates(scope,post,first_seen,uncertain,retry_after_utc) "
+                "VALUES(?,?,?,?,?)",
+                (
+                    scope,
+                    "100",
+                    clock.now().isoformat(),
+                    1,
+                    (clock.now() + timedelta(hours=1)).isoformat(),
+                ),
+            )
+        ctx = browser.new_context()
+        ctx.route("**/*", serve)
+        result = scan_period(
+            db, profile, ctx.new_page(), tmp_path, clock.now(), Panel(clock), now=clock.now
+        )
+    assert requests == ([first, second] if case == "gallery" else [first])
+    assert result["status"] == "period_unconfirmed"
+    assert result.get("restarted_legacy_checkpoint", False) == (case == "gallery")
+    assert result["remaining_gaps"] == result["pending_candidates"] == 1
+    assert result["collection"]["status"] == "queue_deferred"
+    assert result["detail_pages"] == result["saved_files"] == 0
+    evidence = result["last_page_evidence"]
+    assert evidence["rows"] == evidence["before_start"] == 1
+    recognized = case in {"gallery", "invalid_link"}
+    assert evidence["navigation"] == {
+        "source": "gallery" if recognized else "unverified",
+        "other_links": 2 if recognized else None,
+    }
+    assert evidence["rejected_links"] == int(case == "invalid_link")
+    summary = summary_ko(result)
+    assert "시작일 이전 1건" in summary and "미확인 구간 1개" in summary
+    if case == "invalid_link":
+        assert "목적지를 확인할 수 없는" in summary
+    elif not recognized:
+        assert "페이지 표시를 확인할 수 없습니다" in summary
+    print(
+        json.dumps(
+            {
+                "case": case,
+                "visited_pages": result["visited_pages"],
+                "last_page_evidence": evidence,
+                "status": result["status"],
+                "pending": result["pending_candidates"],
+                "open_gaps": result["remaining_gaps"],
+            }
+        )
+    )

@@ -963,7 +963,44 @@ LIST_DOM_JS = r"""(options) => {
    visible_empty_marker_count:candidate.empty.filter(visible).length,
    qualifies:candidate.qualifies,selected:table===root};
  });
- const pageLinks=[...document.querySelectorAll(selectors.pagination)];
+ // The gallery and the separate web-search widget each have their own paginator.
+ // Match the results table and its sibling controls before considering any URL.
+ const periodPager=()=>{
+  if(!root)return null;
+  const holder=root.parentElement;
+  const article=holder.parentElement;
+  if(holder.matches('.gall_listwrap.list') && article?.matches('article')){
+   const tables=article.querySelectorAll(':scope > .gall_listwrap.list > table.gall_list');
+   const wraps=article.querySelectorAll(':scope > .bottom_paging_wrap');
+   if(tables.length!==1 || wraps.length!==1 || !wraps[0].matches('.re') ||
+      !(holder.compareDocumentPosition(wraps[0]) & Node.DOCUMENT_POSITION_FOLLOWING))return null;
+   const groups=wraps[0].querySelectorAll('.bottom_paging_box');
+   if(groups.length!==1 || groups[0].parentElement!==wraps[0])return null;
+   if([...wraps[0].querySelectorAll(selectors.pagination)].some(a=>!groups[0].contains(a)))
+    return null;
+   return {group:groups[0],source:'gallery'};
+  }
+  // Compact layouts put a single pager directly after the table.
+  const groups=document.querySelectorAll('.bottom_paging_box');
+  if(containers.length===1 && groups.length===1 && root.nextElementSibling===groups[0] &&
+     [...document.querySelectorAll(selectors.pagination)].every(a=>groups[0].contains(a)))
+   return {group:groups[0],source:'table_sibling'};
+  return null;
+ };
+ let pageLinks=[...document.querySelectorAll(selectors.pagination)];
+ let periodNavigation=null;
+ if(options.periodPagination){
+  const total=pageLinks.length;
+  const pager=periodPager();
+  const current=pager?[...pager.group.querySelectorAll(':scope > em')]:[];
+  const pageMatches=current.length===1 && text(current[0],32)===String(options.expectedPage);
+  const ownedLinks=pager?[...pager.group.querySelectorAll('a')]:[];
+  const verified=pager && visible(pager.group) && ownedLinks.every(visible) &&
+   (pageMatches || (pager.source==='table_sibling' && current.length===0));
+  pageLinks=verified?ownedLinks:[];
+  periodNavigation={source:verified?pager.source:'unverified',
+   other_links:verified?total-ownedLinks.length:null};
+ }
  const navigationKind=link=>{
   const label=(text(link,40)||'').toLowerCase();
   if(!label)return 'unavailable';
@@ -988,6 +1025,7 @@ LIST_DOM_JS = r"""(options) => {
   }
  }
  return {...(galleryName?{gallery_name:galleryName}:{}),
+  ...(periodNavigation?{period_navigation:periodNavigation}:{}),
   document_url:document.URL,list_count:qualified.length,
   list_container_count:containers.length,row_total:allRows.length,
   empty_marker_count:emptyNodes.length,pagination_total:pageLinks.length,diagnostics,
@@ -1030,6 +1068,7 @@ def inspect_list(
     search_type=SEARCH_TYPE,
     full_dates=False,
     capture_gallery_name=False,
+    period_pagination=False,
 ) -> dict:
     """Observe the already-open DOM once; never navigate, click, or read response bytes."""
     target = validate_list_url(expected_url, search_type=search_type)
@@ -1061,6 +1100,8 @@ def inspect_list(
                 "selectors": SELECTORS,
                 "maxRows": MAX_ROWS,
                 "fullDates": full_dates,
+                "periodPagination": period_pagination,
+                "expectedPage": target["page"],
                 "galleryHome": (
                     f"https://{HOST}{LIST_PATHS[target['gallery_type']]}?id={target['gallery_id']}"
                     if capture_gallery_name
@@ -1087,6 +1128,7 @@ def inspect_list(
         )
     try:
         name = raw.pop("gallery_name", None) if isinstance(raw, dict) else None
+        navigation = raw.pop("period_navigation", None) if isinstance(raw, dict) else None
         snapshot = parse_list_snapshot(
             raw,
             expected_url=expected_url,
@@ -1101,6 +1143,8 @@ def inspect_list(
             and name.isprintable()
         ):
             snapshot["gallery_name"] = name
+        if period_pagination and navigation:
+            snapshot["period_navigation"] = navigation
         return snapshot
     except DCSnapshotError:
         raise

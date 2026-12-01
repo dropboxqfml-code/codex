@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.102**이다. alpha.101은 사용자 Windows Chrome 시험을 통과했고, alpha.102의 여러 쪽 목록 수집은 Windows 결과 대기 중이다. [alpha.102 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.102.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.103**이다. alpha.102는 사용자 Windows Chrome 인수를 통과했다. alpha.103의 갤러리 페이지 이동은 Windows 결과 대기 중이다. [alpha.103 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.103.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.102 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.103 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -30,6 +30,7 @@
 | alpha.100 | 같은 주소의 응답 내용 변경·저장 파일 누락 등 기존 파일 재사용 보류 사유를 표시한다. Windows Chrome에서 응답 변경·파일 누락 각각 재사용 2장·보류 1장·추가 저장 0장을 확인했다. |
 | alpha.101 | 지정 기간의 묶음 수집에서 본문 작성 시각을 확정할 수 없는 후보를 한 시간 뒤 재시도로 넘긴다. Windows Chrome에서 중지 후 종료일 경계와 남은 후보 처리를 두 경로로 확인했다. |
 | alpha.102 | 지정 기간의 검색 목록에서 인접한 다음 쪽과 ‘다음 검색’ 링크를 따라간다. 마지막으로 확인한 목록 위치를 SQLite에 보관하고, 재개 시 경계가 달라지면 첫 쪽부터 다시 조사한다. |
+| alpha.103 | 실제 갤러리 14쪽에서 별도 검색 영역의 링크 16개가 ‘다음 검색’ 이동을 막는 현상을 재현했다. 지정 기간 수집이 갤러리 검색의 페이지 표시와 이동 링크를 확인하도록 수정했다. |
 
 표에서 실사이트로 명시한 결과와 Windows의 로컬 시험 게시글 결과는 시험 대상이 다르다. 특히 Chrome·Edge의 로컬 이미지 이름 일치만으로 모든 갤러리 이미지의 실사이트 일치를 보장할 수 없다.
 
@@ -45,12 +46,14 @@
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 현재 Windows 인수 시험은 임시 DB와 로컬 시험 글을 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
 
-## alpha.102 시험과 새 세션의 첫 작업
+## alpha.103 시험과 새 세션의 첫 작업
 
-1. **alpha.101 사용자 인수.** `WINDOWS_TEST_RESULT-7915-23109.txt`는 Windows Chrome에서 16.24초에 `2 passed`와 `RESULT: PERIOD_RESUME`로 끝났다. 연속 감시와 대기 글 수집 모두 대기 4→1→0건, 총 3장 저장, 첫 파일 보존을 확인했다. 날짜가 불분명한 103번은 예약 전에는 다시 열지 않았고, 재시도 후 기간 안으로 확정했다. [검증 기록](validation.md)
-2. **alpha.102 시작 방법.** 사용자 시험은 ZIP의 `TEST_PERIOD_RESUME.cmd` 한 번으로 실행한다. 기존 날짜 경계 두 사례와 여러 쪽 목록 두 사례를 실행한다. 일반 설정 화면에서는 ‘지정 기간만’에서 **지정 기간 목록 이어서 수집**을 누른다. 한 번에 재개 위치 확인을 포함해 최대 3쪽을 읽고, 같은 검색에서 이미 발견한 본문 후보를 최대 10건 처리한다.
-3. **새 TXT의 기준.** `interrupted`는 첫 구간 2쪽에서 멈추고 같은 쪽을 다시 확인한 뒤 3쪽과 ‘다음 검색’ 구간으로 이어진다. 최종 저장 5장이다. `changed`는 저장해 둔 3쪽의 경계 글이 달라 `period_restart`를 남기고 새 후보를 보존한다. 첫 쪽부터 재개한 뒤 최종 저장 6장이다. 두 사례 모두 대기 0건, 기존 파일 보존, `period_unconfirmed`가 기준이다. 마지막 시험 페이지에는 신뢰할 수 있는 다음 링크가 없다. 성공 표시는 `4 passed`와 `RESULT: PERIOD_SCAN`이다.
-4. **다음 인수 과제.** 지정 기간 전체의 자동 완료에 필요한 목록 끝 또는 시작일 이전 경계의 근거를 확인한다. 날짜가 섞인 페이지, 중지 후 달라진 목록, 기존 미확인 구간, 미처리·재시도 후보를 함께 다룬다. 이후 ‘지정일부터 계속’의 과거 조사와 새 글 감시 동시 재개를 검증한다.
+1. **alpha.102 Windows 결과.** `WINDOWS_TEST_RESULT-10266-28713.txt`에서 Chrome 시험 4건이 29.33초에 통과했다. 중지 후 재개한 경우에는 5장, 목록 경계가 바뀐 경우에는 6장을 저장했다. 두 경우 모두 기존 파일을 보존했고 남은 후보는 0건이다. [검증 기록](validation.md)
+2. **alpha.103 변경.** 별도 검색 영역이 함께 있는 페이지에서 갤러리 목록과 같은 영역에 속한 쪽 번호와 ‘다음 검색’을 확인한다. 이전 버전의 조사 위치는 첫 쪽에서 다시 검증하며 저장 파일과 대기 글을 유지한다. 마지막 쪽에서 이동을 검증할 수 없으면 시작일 이전 글 수와 남은 미확인 구간을 표시한다.
+3. **Windows 인수.** ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 새 `gallery` 사례는 2구간 1쪽까지 이동한다. 갤러리 링크 오류, 현재 쪽 불일치, 이동 영역 중복, 숨은 링크 사례는 첫 쪽에서 멈춘다. 새 다섯 사례 모두 남은 본문 후보 1건과 미확인 구간 1개를 보존한다. 성공 표시는 `9 passed`와 `RESULT: PERIOD_PAGER`다.
+4. **다음 조사.** 실제 사이트에서 기간의 시작 또는 전체 결과의 끝을 입증할 수 있는 표시를 확인한다. 날짜가 섞인 페이지, 글 이동, 다음 링크 부재, 남은 미확인 구간, 재시도 예정 후보가 있는 경우를 포함한다. ‘지정일부터 계속’은 과거 조사와 새 글 감시의 재개를 함께 검증해야 한다.
+
+alpha.102의 GitHub Windows 전체 회귀에는 `partial_post` 실패 한 건이 남아 있다. 게시글 일부를 저장한 뒤 전경이 바뀌는 시험에서 본문 이미지 판정이 보류됐다. [Windows 회귀 기록](https://github.com/dropboxqfml-code/codex/actions/runs/46633869979)
 
 새 세션에 전달할 문장 — **“dropboxqfml-code/codex의 artifacts/image-monitor-native-probe-20261114 브랜치에서 image-monitor/docs/session-handoff.ko.md를 먼저 읽고, 첨부한 최신 Windows TXT를 대조해 이어서 개발해.”**
 

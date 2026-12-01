@@ -429,6 +429,7 @@ def _read_list(db, profile, page, url, result, now, sleep, stop_requested):
             search_type=profile.search,
             full_dates=True,
             capture_gallery_name=True,
+            period_pagination=result.get("stage") == "period_list",
             observed_at=now(),
         )
     except Exception as error:
@@ -467,6 +468,8 @@ def _queue_rows(db, key, rows, bounds, first_seen, result, prefer_fresh=False, s
                 db.execute("DELETE FROM session_posts WHERE post=? AND rejected=0", (post_id,))
                 continue
             if decision == "outside":
+                if "before_start" in result and classify(stamp, (bounds[0], None)) == "outside":
+                    result["before_start"] += 1
                 continue
             inserted = db.execute(
                 """INSERT OR IGNORE INTO search_candidates(scope,post,first_seen,uncertain)
@@ -1546,7 +1549,22 @@ def summary_ko(result):
         if visited := result["visited_pages"]:
             route = " → ".join(f"{item['window']}구간 {item['page']}쪽" for item in visited)
             text += f" 확인한 목록 {route}."
+        if status == "period_unconfirmed" and "last_page_evidence" in result:
+            evidence = result["last_page_evidence"]
+            if evidence["navigation"]["source"] == "unverified":
+                text += " 검색 목록의 페이지 표시를 확인할 수 없습니다."
+            elif evidence["rejected_links"]:
+                text += " 검색 목록에 목적지를 확인할 수 없는 링크가 있습니다."
+            if evidence["rows"]:
+                text += (
+                    f" 마지막 쪽 일반 글 {evidence['rows']}건 중"
+                    f" 시작일 이전 {evidence['before_start']}건."
+                )
+            if result["remaining_gaps"]:
+                text += f" 이 검색에 미확인 구간 {result['remaining_gaps']}개가 남아 있습니다."
         text += f" 신규 후보 {result['new_candidates']}건."
+        if result.get("restarted_legacy_checkpoint"):
+            text += " 이전 버전의 목록 위치가 있어 첫 쪽부터 다시 조사합니다."
         if result.get("resumed"):
             text += " 저장한 목록 위치를 재확인했습니다."
         if "collection" in result:

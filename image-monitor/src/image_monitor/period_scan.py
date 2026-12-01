@@ -1,7 +1,7 @@
 """Follow verified search links and persist dated-search progress between turns."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from image_monitor import PUBLIC_VERSION
 from image_monitor.configured_search import (
@@ -12,9 +12,24 @@ from image_monitor.configured_search import (
     start_search,
 )
 from image_monitor.list_links import build_list_url
+from image_monitor.paths import SEOUL
 from image_monitor.search_gap import OPEN_GAPS
 
 PAGE_LIMIT = 3
+ROUTE_RECHECK_INTERVAL = timedelta(hours=1)
+
+
+def period_recheck_kst(db, scope, now):
+    row = db.execute(
+        "SELECT json_extract(boundary, '$.recheck_after_utc')"
+        " FROM period_scan_progress WHERE scope=?",
+        (scope,),
+    ).fetchone()
+    if row and row[0]:
+        due = datetime.fromisoformat(row[0])
+        if now < due:
+            return due.astimezone(SEOUL).isoformat()
+    return None
 
 
 def _next_page(listing, previous_windows):
@@ -71,6 +86,8 @@ def scan_date_pages(
         unknown=0,
         pending_candidates=_pending_count(db, scope),
     )
+    if due := period_recheck_kst(db, scope, now()):
+        return result | {"status": "period_unconfirmed", "history_recheck_kst": due}
     saved = db.execute(
         "SELECT page,search_pos,boundary,previous_windows FROM period_scan_progress WHERE scope=?",
         (scope,),
@@ -81,7 +98,10 @@ def scan_date_pages(
     if saved:
         number, position, boundary_json, history = saved
         checkpoint = json.loads(boundary_json)
-        if isinstance(checkpoint, dict) and "scoped_boundary" in checkpoint:
+        if isinstance(checkpoint, dict) and "recheck_after_utc" in checkpoint:
+            # On expiry retrace the whole route. Intermediate windows may have changed.
+            result["rechecking_from_head"] = True
+        elif isinstance(checkpoint, dict) and "scoped_boundary" in checkpoint:
             url = build_list_url(
                 profile.kind,
                 profile.gallery,
@@ -160,7 +180,29 @@ def scan_date_pages(
                 return result | {"status": "period_restart"}
             result["resumed"] = True
             anchor = None
-        if not boundary:
+        progress = {"scoped_boundary": boundary, "next_url": next_url}
+        links = listing["pagination_candidates"]
+        # Only defer a route that we followed into an explicitly empty window whose
+        # sole visible control returns to the preceding window of this exact search.
+        if (
+            listing["status"] == "empty"
+            and listing["period_navigation"].get("previous_search_only")
+            and not rejected
+            and len(links) == 1
+            and links[0]["page"] == 1
+            and previous_windows
+            and links[0]["search_pos"] == previous_windows[-1]
+        ):
+            observed = now().astimezone(UTC)
+            due = observed
+            if bounds[1] <= observed:
+                due += ROUTE_RECHECK_INTERVAL
+                result["history_recheck_kst"] = due.astimezone(SEOUL).isoformat()
+            else:
+                # An open fixed period can acquire fresh matches before the next manual run.
+                result["open_period_recheck"] = True
+            progress["recheck_after_utc"] = due.isoformat()
+        elif not boundary:
             result["status"] = "period_unconfirmed"
             break
         # Queue commits precede this checkpoint. A crash between them replays
@@ -173,7 +215,7 @@ def scan_date_pages(
                     scope,
                     number,
                     position,
-                    json.dumps({"scoped_boundary": boundary, "next_url": next_url}),
+                    json.dumps(progress),
                     json.dumps(previous_windows),
                 ),
             )

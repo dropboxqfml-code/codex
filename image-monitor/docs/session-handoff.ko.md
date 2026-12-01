@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.105**이다. alpha.104는 사용자 Windows Chrome 인수를 통과했다. alpha.105는 ‘지정일부터 계속’의 최신 글·과거 목록 재개를 Windows에서 확인할 차례다. [alpha.105 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.105.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.106**이다. alpha.105의 사용자 Windows 결과는 32건 통과이며, alpha.106에서는 빈 과거 구간에 도달한 뒤의 재시작과 본문 처리를 확인한다. [alpha.106 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.106.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.105 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.106 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -33,6 +33,7 @@
 | alpha.103 | 실제 갤러리 14쪽에서 별도 검색 영역의 링크 16개가 ‘다음 검색’ 이동을 막는 현상을 재현했다. 지정 기간 수집이 갤러리 검색의 페이지 표시와 이동 링크를 확인하도록 수정했다. |
 | alpha.104 | 빈 결과 표 안에 설문이 있고 현재 쪽 번호 없이 ‘다음 검색’이 나오는 갤러리에서 다음 구간으로 이어간다. 실제 연속 두 구간의 HTML로 이동 방향을 확인했다. |
 | alpha.105 | ‘지정일부터 계속’의 일반 연속 감시가 매 회차 최신 목록을 읽고, 남는 차례에 최초 감시 시작 직전까지의 과거 목록을 조사한다. 과거 위치·대기 후보는 재시작 후에도 이어진다. |
+| alpha.106 | 빈 검색 구간의 유일한 ‘이전 검색’이 직전에 방문한 구간을 가리키면 과거 목록 재확인 시각을 기록한다. 대기 본문과 최신 글을 계속 처리하고, 재확인 시각 이후에는 첫 쪽부터 경로를 다시 따라간다. |
 
 표에서 실사이트로 명시한 결과와 Windows의 로컬 시험 게시글 결과는 시험 대상이 다르다. 특히 Chrome·Edge의 로컬 이미지 이름 일치만으로 모든 갤러리 이미지의 실사이트 일치를 보장할 수 없다.
 
@@ -48,14 +49,13 @@
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 현재 Windows 인수 시험은 임시 DB와 로컬 시험 글을 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
 
-## alpha.105 시험과 새 세션의 첫 작업
+## alpha.106 시험과 새 세션의 첫 작업
 
-1. **alpha.104 Windows 결과.** `WINDOWS_TEST_RESULT-20880-30346.txt`에서 60.90초에 22건이 통과했다. 빈 구간 재개·링크 변경·새 글 발생 사례는 모두 3구간 1쪽까지 확인하고 저장 1장, 대기 0건이었다. 열 가지 보류 사례는 첫 쪽에서 멈췄다. [검증 기록](validation.md)
-2. **alpha.105 변경.** ‘지정일부터 계속’의 일반 연속 감시는 첫 회차부터 세 회차마다 과거 조사 차례를 배정한다. 최신 목록과 본문 확인 후 여유가 있을 때 과거 위치를 대조하고 진행한다. 시작일은 한국 시간 자정, 과거 조사의 상한은 해당 검색의 최초 시작 직전이다. 새 글과 과거 글은 같은 검색의 대기열과 파일 기록을 사용한다. 회차 중지, 서버 대기, 느린 응답과 경계 글이나 다음 이동 주소의 변경을 구분한다. alpha.103·104의 저장 위치도 이어 읽는다.
-3. **Windows 인수.** ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 새 시험은 `resume` 최종 저장 4장, `changed` 5장, 각각 대기 0건과 첫 파일 보존을 확인한다. `continuous`는 다섯 회차를 검사한다. 서버 대기·느린 작업·과거 목록 판독 보류·재시도 차례·이번 실행 전용 옵션도 포함한다. 통과 표시는 `32 passed`와 `RESULT: SINCE_HISTORY`다. [감시 시험](../tests/test_since_history.py)
-4. **다음 조사.** 낮은 검색 위치에서 ‘이전 검색’만 표시되는 실제 화면을 확인했다. 지정 기간 전체의 끝을 자동 확정하려면 해당 기간의 경계를 입증할 근거가 더 필요하다. 날짜 이동 결과와 갤러리 종류별 표시를 대조하고, 뒤섞인 날짜·재시도 후보·미확인 구간과 함께 검증한다.
-
-alpha.102의 GitHub Windows 전체 회귀에는 `partial_post` 실패 한 건이 남아 있다. 게시글 일부를 저장한 뒤 전경이 바뀌는 시험에서 본문 이미지 판정이 보류됐다. [Windows 회귀 기록](https://github.com/dropboxqfml-code/codex/actions/runs/46633869979)
+1. **alpha.105 Windows 결과.** `WINDOWS_TEST_RESULT-8175-8267.txt`의 버전은 alpha.105이고 104.54초에 32건이 통과했다. 중지 후 재개 4장, 경계 글 변경 5장, 이동 주소 변경 4장이었고 세 경우 모두 첫 파일을 보존하고 대기 0건으로 마쳤다. Windows 전체 회귀는 4,354건 통과·8건 건너뜀, 별도 전경 복구 시험은 10건 통과였다. [Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/46647050300)
+2. **새로 확인한 현장 근거.** 일반 갤러리의 검색 위치 `-10001`에서 ‘다음 검색’이 `-1`로 이동하고, 빈 `-1` 구간에는 `-10001`로 되돌아가는 ‘이전 검색’ 하나가 있었다. 두 HTML과 사이트 스타일을 Chromium에서 대조했다. 프로그램은 매번 관찰한 이동 링크와 직전 위치로 이 조건을 확인한다. [검증 기록](validation.md)
+3. **alpha.106 동작.** 종료된 기간의 위 경로에 한해 다음 과거 확인을 한 시간 뒤로 기록한다. 프로그램을 닫았다 열어도 시각을 보존한다. 그동안 마감한 지정 기간은 대기 본문을, ‘지정일부터 계속’은 최신 글과 대기 본문을 처리한다. 재확인 시각 이후 첫 쪽부터 바뀐 경로를 살핀다. 종료일이 지나지 않은 지정 기간은 다음 실행에서 바로 첫 쪽을 읽는다.
+4. **다음 Windows 인수.** ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. `40 passed`, `RESULT: PERIOD_ROUTE_RECHECK`와 두 모드의 본문 처리·70번 글 발견을 대조한다. [추가 시험](../tests/test_period_recheck.py)
+5. **남은 조사.** 왕복 경로를 확인한 경우에도 지정 기간 전체는 부분 확인 상태다. 갤러리 종류별 날짜 이동 결과와 날짜가 뒤섞인 목록을 비교해 전체 기간 완료 근거를 조사한다.
 
 새 세션에 전달할 문장 — **“dropboxqfml-code/codex의 artifacts/image-monitor-native-probe-20261114 브랜치에서 image-monitor/docs/session-handoff.ko.md를 먼저 읽고, 첨부한 최신 Windows TXT를 대조해 이어서 개발해.”**
 

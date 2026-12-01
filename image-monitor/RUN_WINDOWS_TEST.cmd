@@ -90,9 +90,9 @@ goto new_log
 
 :period_resume_arguments
 if not "%~2"=="" exit /b 2
-set "CHECK_LABEL=Chrome ongoing date-based monitoring with historical resume and fixed-period regression"
+set "CHECK_LABEL=Chrome historical route recheck, live monitoring and fixed-period resume"
 set "PERIOD_RESUME=1"
-set "WATCH_RESULT=SINCE_HISTORY"
+set "WATCH_RESULT=PERIOD_ROUTE_RECHECK"
 set "WATCH_EXIT_CODE="
 goto new_log
 
@@ -768,11 +768,11 @@ goto finish_watch_result
 
 :start_period_resume
 echo Checking current and historical searches and fixed-period resume in background Chrome...
->>"%LOG_FILE%" echo STAGE: since_history
-"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m pytest -v -s tests/test_period_resume.py tests/test_period_scan.py::test_period_search_pages tests/test_period_scan.py::test_period_gallery_pager tests/test_period_empty.py tests/test_since_history.py >>"%LOG_FILE%" 2>&1
+>>"%LOG_FILE%" echo STAGE: period_route_recheck
+"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m pytest -v -s tests/test_period_resume.py tests/test_period_scan.py::test_period_search_pages tests/test_period_scan.py::test_period_gallery_pager tests/test_period_empty.py tests/test_since_history.py tests/test_period_recheck.py >>"%LOG_FILE%" 2>&1
 set "WATCH_EXIT_CODE=%ERRORLEVEL%"
 if not "%WATCH_EXIT_CODE%"=="0" goto finish_watch_result
-findstr /c:"32 passed" "%LOG_FILE%" >nul
+findstr /c:"40 passed" "%LOG_FILE%" >nul
 if errorlevel 1 set "WATCH_EXIT_CODE=1"
 goto finish_watch_result
 

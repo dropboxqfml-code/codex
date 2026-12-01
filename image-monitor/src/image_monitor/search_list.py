@@ -1025,6 +1025,8 @@ LIST_DOM_JS = r"""(options) => {
   pageLinks=verified?ownedLinks:[];
   periodNavigation={source:verified?(rangeOnly?'gallery_empty':pager.source):'unverified',
    other_links:verified?total-ownedLinks.length:null};
+  if(verified && rangeOnly && ownedLinks.length===1 && text(ownedLinks[0],32)==='이전 검색')
+   periodNavigation.previous_search_only=true;
  }
  const navigationKind=link=>{
   const label=(text(link,40)||'').toLowerCase();

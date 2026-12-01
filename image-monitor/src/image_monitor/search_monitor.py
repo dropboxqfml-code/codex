@@ -384,7 +384,12 @@ def monitor(
         ):
             if field in turn:
                 report[field] = turn[field]
+        if due := turn.get("history_recheck_kst"):
+            report["history_recheck_kst"] = due
         if history := turn.get("history_turn"):
+            report.pop("history_recheck_kst", None)
+            if due := history.get("history_recheck_kst"):
+                report["history_recheck_kst"] = due
             report["last_history_turn"] = history
             report["history_pages"] = report.get("history_pages", 0) + history["list_pages"]
             report["history_new_candidates"] = (

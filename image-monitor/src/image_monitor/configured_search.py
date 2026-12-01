@@ -756,9 +756,14 @@ def preview(
         and result["list_pages"] == 1
         and listing["rows_complete"]
     ):
-        # One current list, one post and up to two archive requests share four slots.
-        limit = 1
-        result["history_turn_reserved"] = True
+        from image_monitor.period_scan import period_recheck_kst
+
+        if due := period_recheck_kst(db, key, now()):
+            result["history_recheck_kst"] = due
+        else:
+            # One current list, one post and up to two archive requests share four slots.
+            limit = 1
+            result["history_turn_reserved"] = True
     eligible_at = now().astimezone(UTC).isoformat()
     if session_only:
         rows = db.execute(
@@ -1595,6 +1600,15 @@ def summary_ko(result):
         }
         status = result.get("scan_status", result["status"])
         text = scan_messages.get(status) or messages[status]
+        if due := result.get("history_recheck_kst"):
+            text = (
+                "빈 검색 구간에서 직전 구간으로 돌아가는 링크만 확인했습니다."
+                f" 기간은 부분 확인 상태입니다. {due} (한국 시간) 이후 첫 쪽부터 재확인합니다."
+            )
+        if result.get("open_period_recheck"):
+            text += " 지정 기간이 끝나기 전이므로 다음 실행에서 첫 쪽부터 확인합니다."
+        if result.get("rechecking_from_head"):
+            text += " 첫 쪽부터 다시 조사를 시작했습니다."
         if visited := result["visited_pages"]:
             route = " → ".join(f"{item['window']}구간 {item['page']}쪽" for item in visited)
             text += f" 확인한 목록 {route}."
@@ -1611,8 +1625,8 @@ def summary_ko(result):
                     f" 마지막 쪽 일반 글 {evidence['rows']}건 중"
                     f" 시작일 이전 {evidence['before_start']}건."
                 )
-            if result["remaining_gaps"]:
-                text += f" 이 검색에 미확인 구간 {result['remaining_gaps']}개가 남아 있습니다."
+        if result.get("remaining_gaps"):
+            text += f" 이 검색에 미확인 구간 {result['remaining_gaps']}개가 남아 있습니다."
         text += f" 신규 후보 {result['new_candidates']}건."
         if result.get("restarted_legacy_checkpoint"):
             text += " 이전 버전의 목록 위치가 있어 첫 쪽부터 다시 조사합니다."
@@ -1745,6 +1759,10 @@ def summary_ko(result):
                 text += " 과거 범위는 부분 확인 상태입니다."
             elif history.get("resumed"):
                 text += " 이전 과거 조사 위치를 재확인했습니다."
+        if due := result.get("history_recheck_kst"):
+            if not result.get("last_history_turn"):
+                text += " 과거 범위는 부분 확인 상태입니다."
+            text += f" {due} (한국 시간) 이후 첫 쪽부터 과거 목록을 재확인합니다."
         if held := _native_hold_summary(result):
             text += " " + held
         if reused := result.get("reused_native_files"):

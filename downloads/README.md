@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.106 Windows 빈 과거 구간 재확인 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.106.zip?raw=1)
+
+ZIP을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 과거 목록 재확인 전의 중복 요청, 대기 본문과 최신 글 처리, 변경된 경로 재조사를 확인합니다. [인수인계 문서](../image-monitor/docs/session-handoff.ko.md)
+
 [0.5.0-alpha.105 Windows 새 글 감시·과거 조사 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.105.zip?raw=1)
 
 ZIP을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. ‘지정일부터 계속’에서 최신 목록 우선 확인, 과거 목록 중지·재개와 파일 보존을 시험합니다. [인수인계 문서](../image-monitor/docs/session-handoff.ko.md)

@@ -266,6 +266,7 @@ def _body_image_dialog(page, ui, post_url, image, staging_directory, before_nati
         ui.click_save_image_menu()
         if staging_directory is None:
             suggested = ui.read_image_name()
+            ui.stage = "post_image_recheck"
             same_image()
             return suggested
         target = None

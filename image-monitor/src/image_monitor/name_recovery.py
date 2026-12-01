@@ -19,7 +19,7 @@ from image_monitor.image_responses import (
     observe_image_responses,
 )
 from image_monitor.name_trial import measure_name, reference_browser
-from image_monitor.native_ui import NativeDesktopUnavailable, NativeFocusError
+from image_monitor.native_ui import NativeDesktopUnavailable, NativeFocusError, NativeUIError
 from image_monitor.recorded_save import (
     displayed_responses,
     file_write_status,
@@ -65,9 +65,20 @@ def _recover_image(page, ui, target, order, responses, waits, read, result, prof
     post, url, key, source, width, height, published = target
     if type(order) is not int or order < 1:
         return "reference_changed", None
-    measurement = measure_name(
-        page, ui, target, responses, result, now, expected_order=order, waits=waits
-    )
+    try:
+        measurement = measure_name(
+            page, ui, target, responses, result, now, expected_order=order, waits=waits
+        )
+    except NativeUIError as error:
+        result.update(
+            native_stage=ui.stage,
+            native_stop_post=post,
+            native_stop_image_order=order,
+            native_error=str(error)[:240],
+        )
+        if error.__cause__ is not None:
+            result["native_cause_type"] = type(error.__cause__).__name__
+        raise
     if measurement is None:
         return "reference_changed", None
     name = recorded_filename(measurement[0], ui.browser_suggested_extension)

@@ -18,7 +18,7 @@ from test_windows_post_pipeline import fixture_assets, serve_fixtures
 
 from image_monitor import PUBLIC_VERSION, name_recovery
 from image_monitor.configured_search import DEFAULTS, SearchProfile, collect_backlog, open_profiles
-from image_monitor.native_ui import WindowsUI
+from image_monitor.native_ui import NativeUIError, WindowsUI
 
 POST = "https://gall.dcinside.com/board/view/?id=comic_new6&no=17"
 NAMES = ["render-first.png", "render-photo.jpg", "render-animation.gif"]
@@ -77,7 +77,36 @@ def exercise_late_discovery(tmp_path, monkeypatch, background, native, change):
             recovered = name_recovery.recover_names(
                 db, first, None, tmp_path, now=clock.now, sleep=clock.sleep
             )
-            assert recovered["saved_files"] == 3, recovered
+            print(
+                json.dumps(
+                    {"phase": "first_recovery", "result": recovered, "clicks": clicks},
+                    ensure_ascii=False,
+                ),
+                flush=True,
+            )
+            if change == "dialog_interruption":
+                assert recovered["status"] == "recovery_failed"
+                assert recovered["native_stage"] == "save_dialog_filename"
+                assert recovered["native_stop_image_order"] == 3
+                assert recovered["native_stop_post"] == "17"
+                assert recovered["remaining_name_holds"] == 1 and recovered["saved_files"] == 2
+                assert "test dialog" in recovered["native_error"]
+                stored = [
+                    (p, p.read_bytes(), p.stat().st_mtime_ns)
+                    for p in (tmp_path / "saved-images").rglob("*")
+                    if p.is_file()
+                ]
+                assert len(stored) == 2
+                resumed = name_recovery.recover_names(
+                    db, first, None, tmp_path, now=clock.now, sleep=clock.sleep
+                )
+                assert resumed["saved_files"] == 1 and resumed["remaining_name_holds"] == 0
+                assert all(
+                    p.read_bytes() == data and p.stat().st_mtime_ns == mtime
+                    for p, data, mtime in stored
+                )
+            else:
+                assert recovered["saved_files"] == 3, recovered
             assert db.execute("SELECT count(*) FROM native_saved_files").fetchone() == (3,)
             if change == "legacy":
                 db.execute("DROP TABLE native_saved_files")
@@ -108,7 +137,13 @@ def exercise_late_discovery(tmp_path, monkeypatch, background, native, change):
             files = fingerprint()
 
         report = collect(late)
-        reused = {"none": 3, "legacy": 0, "browser_version": 0}.get(change, 2)
+        print(
+            json.dumps({"phase": "later_collection", "result": report}, ensure_ascii=False),
+            flush=True,
+        )
+        reused = {"none": 3, "dialog_interruption": 3, "legacy": 0, "browser_version": 0}.get(
+            change, 2
+        )
         expected = {}
         if reused:
             expected["already_saved"] = reused
@@ -117,7 +152,9 @@ def exercise_late_discovery(tmp_path, monkeypatch, background, native, change):
         assert report["image_save_counts"] == expected, report
         assert report.get("reused_native_files", 0) == reused and report["saved_files"] == 0
         assert fingerprint() == files
-        assert clicks == ["/" + name for name in NAMES]
+        assert clicks == ["/" + name for name in NAMES] + (
+            ["/" + NAMES[2]] if change == "dialog_interruption" else []
+        )
         with closing(open_profiles(db_path)) as db:
             rows = db.execute(
                 "SELECT scope, outcome FROM image_collection_results ORDER BY scope, stable_key"
@@ -127,7 +164,7 @@ def exercise_late_discovery(tmp_path, monkeypatch, background, native, change):
             if reused == 3:
                 empty = name_recovery.recover_names(db, late, None, tmp_path)
                 assert empty["status"] == "no_deferred_names"
-        assert requests.count("/post") == 3
+        assert requests.count("/post") == 3 + int(change == "dialog_interruption")
         print(
             json.dumps(
                 dict(
@@ -147,16 +184,39 @@ def exercise_late_discovery(tmp_path, monkeypatch, background, native, change):
 
 @pytest.mark.parametrize(
     "change",
-    ["none", "response", "missing", "modified", "legacy", "browser_version", "disposition"],
+    [
+        "none",
+        "response",
+        "missing",
+        "modified",
+        "legacy",
+        "browser_version",
+        "disposition",
+        "dialog_interruption",
+    ],
 )
 def test_late_discovery(browser, tmp_path, monkeypatch, change):
+    names = iter(
+        [*NAMES[:2], NativeUIError("test dialog incomplete"), NAMES[2]]
+        if change == "dialog_interruption"
+        else NAMES
+    )
+
     @contextmanager
     def native(*_):
         with browser.new_context() as ctx:
             page = ctx.new_page()
             page.add_init_script("document.addEventListener('contextmenu', e=>e.preventDefault())")
             ui = MagicMock(spec=WindowsUI)
-            ui.read_image_name.side_effect = NAMES
+
+            def read():
+                ui.stage = "save_dialog_filename"
+                name = next(names)
+                if isinstance(name, Exception):
+                    raise name
+                return name
+
+            ui.read_image_name.side_effect = read
             yield page, lambda: ui
 
     exercise_late_discovery(tmp_path, monkeypatch, browser, native, change)

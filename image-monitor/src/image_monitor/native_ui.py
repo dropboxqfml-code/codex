@@ -108,8 +108,12 @@ def _registry_file_type_description(extension: str) -> str | None:
         return None
 
 
-def choose_unique(elements: list, predicate: Callable, description: str):
+def choose_unique(
+    elements: list, predicate: Callable, description: str, *, pending_if_missing=False
+):
     matches = [element for element in elements if predicate(element)]
+    if pending_if_missing and not matches:
+        return None
     if len(matches) != 1:
         raise NativeUIError(f"Expected one {description}; found {len(matches)}")
     return matches[0]
@@ -788,21 +792,40 @@ class WindowsUI:
             return dialog if dialog.is_visible() else None
 
         dialog = self.wait_for(lookup)
-        filename_host = choose_unique(
-            dialog.descendants(control_type="ComboBox"),
-            lambda combo: (
-                combo.element_info.automation_id == "FileNameControlHost" and combo.is_visible()
-            ),
-            "filename ComboBox with automation ID FileNameControlHost",
-        )
-        self.assert_control_ready(filename_host, dialog)
-        filename = choose_unique(
-            filename_host.children(control_type="Edit"),
-            lambda edit: edit.element_info.automation_id == "1001" and edit.is_visible(),
-            "filename Edit with automation ID 1001",
-        )
-        self.assert_control_ready(filename, dialog)
-        suggested = filename.get_value() or None
+
+        def filename_fields():
+            if self.user32.GetForegroundWindow() != dialog.handle:
+                raise NativeUIError("Focus moved away from the identified save dialog")
+            filename_host = choose_unique(
+                dialog.descendants(control_type="ComboBox"),
+                lambda combo: (
+                    combo.element_info.automation_id == "FileNameControlHost" and combo.is_visible()
+                ),
+                "filename ComboBox with automation ID FileNameControlHost",
+                pending_if_missing=not require_type,
+            )
+            if filename_host is None or (not require_type and not filename_host.is_enabled()):
+                return None
+            self.assert_control_ready(filename_host, dialog)
+            filename = choose_unique(
+                filename_host.children(control_type="Edit"),
+                lambda edit: edit.element_info.automation_id == "1001" and edit.is_visible(),
+                "filename Edit with automation ID 1001",
+                pending_if_missing=not require_type,
+            )
+            if filename is None or (not require_type and not filename.is_enabled()):
+                return None
+            self.assert_control_ready(filename, dialog)
+            suggested = filename.get_value() or None
+            if not require_type and not suggested:
+                return None
+            return filename_host, filename, suggested
+
+        if require_type:
+            filename_host, filename, suggested = filename_fields()
+        else:
+            self.stage = "save_dialog_filename"
+            filename_host, filename, suggested = self.wait_for(filename_fields)
         self.browser_suggested_filename = suggested
         type_control = None
         if (
@@ -811,6 +834,8 @@ class WindowsUI:
             and suggested
             and not PureWindowsPath(suggested).suffix
         ):
+            if not require_type:
+                self.stage = "save_dialog_type"
             controls = [
                 combo
                 for combo in dialog.descendants(control_type="ComboBox")
@@ -853,6 +878,7 @@ class WindowsUI:
         dialog, _, filename, suggested, type_control = self._image_dialog(
             resolve_extension=True, require_type=False
         )
+        self.stage = "save_dialog_cancel"
         cancel = choose_unique(
             dialog.descendants(control_type="Button"),
             lambda button: (
@@ -871,6 +897,7 @@ class WindowsUI:
                 raise NativeUIError("Selected image type changed before cancel")
         self.assert_control_ready(cancel, dialog)
         cancel.invoke()
+        self.stage = "save_dialog_close"
         self._wait_dialog_closed(dialog)
         return suggested
 

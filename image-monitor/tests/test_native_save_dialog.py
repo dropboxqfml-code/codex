@@ -477,3 +477,29 @@ def test_cancel_reads_hidden_extension_type_without_setting_filename():
     assert ui.browser_suggested_extension == ".png"
     ui.user32.SendMessageTimeoutW.assert_not_called()
     cancel.invoke.assert_called_once()
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_read_name_waits_for_one_ready_filename_control(ambiguous):
+    ui, _, edit, save = dialog_ui()
+    dialog = ui.desktop.window().wrapper_object()
+    (host,) = dialog.descendants(control_type="ComboBox")
+    hosts = iter([[], [host, host] if ambiguous else [host], [host], [host]])
+    dialog.descendants.side_effect = lambda control_type: next(hosts)
+    host.children.side_effect = [[], [edit], [edit]]
+    edit.get_value.side_effect = ["", "ready.png"]
+
+    def poll(lookup):
+        for _ in range(5):
+            if (found := lookup()) is not None:
+                return found
+        pytest.fail("Readiness check exceeded its fixture budget")
+
+    ui.wait_for = poll
+    if ambiguous:
+        with pytest.raises(NativeUIError, match="found 2"):
+            ui._image_dialog(resolve_extension=True, require_type=False)
+    else:
+        assert ui._image_dialog(resolve_extension=True, require_type=False)[3] == "ready.png"
+    save.invoke.assert_not_called()
+    ui.user32.SendMessageTimeoutW.assert_not_called()

@@ -1,8 +1,8 @@
-﻿보류한 글의 재시도와 본문 이미지 목록 재확인 (0.5.0-alpha.81)
+﻿이미지 10장 중 6장 저장 후 재시작 시험 (0.5.0-alpha.82)
 
-1. 이전 시험에 사용한 Windows PC에서 ZIP을 새 폴더에 풀고 image-monitor 폴더의 START_IMAGE_MONITOR.cmd를 실행하세요.
-2. Chrome · 만화 갤러리(comic_new6) · 제목+내용 · ai · 지금부터 새 글만을 선택하고 ‘이번 실행 후 작성된 글만 수집’은 해제하세요.
-3. 이전 결과 12574-27637에서 보류된 글의 재시도 가능 시각은 한국 시간 2026년 12월 1일 16시 10분 25초입니다. 이 시각이 지난 뒤 ‘두 회차 후 자동 종료’를 고르고 ‘연속 감시 시작’을 누르세요. 기존 대기열에서 재시도할 글을 고르므로 해당 글을 직접 열 필요가 없습니다.
-4. 종료 후 열린 WINDOWS_TEST_RESULT-…txt 한 개를 보내 주세요. 도중에 중단됐거나 이미 다른 실행에서 해당 글을 처리했어도 그 결과를 보내 주세요.
+1. 이전 시험에 사용한 Windows PC에서 ZIP을 새 폴더에 푸세요.
+2. Chrome이 설치된 상태에서 image-monitor 폴더의 TEST_PARTIAL_IMAGE_RECOVERY.cmd를 실행하세요. 갤러리나 키워드를 입력할 필요가 없습니다.
+3. 시험은 임시 폴더의 DB와 시험용 본문을 사용합니다. 처음에 6장을 저장하고 4장은 응답을 읽지 못하는 상황을 재현한 뒤 다음 글까지 처리합니다. 별도 프로세스에서 Chrome과 DB를 다시 열고 시험 시계를 재시도 가능 시각 이후로 옮깁니다.
+4. 완료 후 자동으로 열린 WINDOWS_TEST_RESULT-…txt 한 개를 보내 주세요. 실패로 끝난 경우에도 같은 TXT를 보내 주세요.
 
-due_retry_attempts는 재시도 시각이 지나 우선 확인한 수, due_retry_completed는 그중 본문 판정을 마친 수입니다. image_list_rechecks는 한 글을 열어 둔 채 이미지 목록을 다시 읽은 수, image_list_confirmations는 그중 확인에 성공한 수입니다. 처음부터 목록이 안정적이면 다시 읽은 수는 0입니다.
+성공하면 saved_before_restart=6, verified_after_restart=6, new_files_after_restart=4, final_files=10과 RESULT: PARTIAL_IMAGE_RECOVERY가 기록됩니다. 기존 6장의 한글 파일명, SHA-256, 수정 시각을 재시작 전후로 비교합니다. 실제 갤러리의 기존 저장 파일과 감시 대기열은 시험용 데이터와 별도로 유지됩니다.

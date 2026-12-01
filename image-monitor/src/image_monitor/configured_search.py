@@ -984,14 +984,16 @@ def _collect_candidates(
                         db.execute("DELETE FROM session_posts WHERE post=?", (post_id,))
             turn["status"] = checked
         if not batch:
+            if turn["status"] == "image_response_pending":
+                turn["status"] = "collection_retry"
             return result | turn
-        if turn["status"] in {"images_pending", "post_structure_unconfirmed"}:
+        field = {
+            "images_pending": "image_deferred_posts",
+            "post_structure_unconfirmed": "structure_deferred_posts",
+            "image_response_pending": "response_deferred_posts",
+        }.get(turn["status"])
+        if field:
             turn["post_retry_after_kst"] = _defer_post(db, profile.identity(), post_id, now())
-            field = (
-                "image_deferred_posts"
-                if turn["status"] == "images_pending"
-                else "structure_deferred_posts"
-            )
             result[field] = result.get(field, 0) + 1
             status = checked
         else:
@@ -1192,10 +1194,10 @@ def _inspect_candidate(
                     Counter(item["reason"] for item in post["pending_images"])
                 ),
             }
-    if any(
-        value in {"body_response_unavailable", "file_write_failed"} for value in outcomes.values()
-    ):
+    if "file_write_failed" in outcomes.values():
         return result | {"status": "collection_retry"}
+    if "body_response_unavailable" in outcomes.values():
+        return result | {"status": "image_response_pending"}
     images = post["images"] if decision == "in_range" else []
     observed = now().isoformat()
     hints = 0
@@ -1409,6 +1411,7 @@ def summary_ko(result):
         "list_requires_review": "검색 결과 목록을 식별할 수 없습니다.",
         "post_date_uncertain": "본문 작성 시각을 확정할 수 없습니다.",
         "post_structure_unconfirmed": "본문 구조를 확인하지 못해 이 글의 판정을 보류했습니다.",
+        "image_response_pending": "일부 본문 이미지의 응답 데이터를 읽지 못했습니다.",
         "images_pending": "로딩 또는 확인이 끝나지 않은 본문 이미지가 있습니다.",
         "inspection_failed": "페이지 확인 중 중단했습니다.",
         "no_recorded_image": "비교할 이미지가 없습니다. 먼저 첫 페이지 시험을 실행하세요.",
@@ -1521,11 +1524,18 @@ def summary_ko(result):
                 f" 재시도 시각이 지난 글 {count}건을 우선 확인했고 "
                 f"이 중 {result['due_retry_completed']}건의 본문 판정을 마쳤습니다."
             )
+            if "due_retry_saved_files" in result:
+                text += (
+                    f" 우선 재시도에서 기존 파일 {result['due_retry_verified_files']}장을 확인하고 "
+                    f"{result['due_retry_saved_files']}장을 새로 저장했습니다."
+                )
         if count := result.get("image_list_rechecks"):
             text += (
                 f" 열린 글에서 이미지 목록을 {count}회 다시 읽었고 "
                 f"그중 {result['image_list_confirmations']}회 목록을 확인했습니다."
             )
+        if count := result.get("response_deferred_posts"):
+            text += f" 이미지 응답을 읽지 못해 1시간 뒤로 미룬 글 {count}건(누적 시도 기준)."
         if count := result.get("structure_deferred_posts"):
             text += f" 본문 구조 확인을 1시간 뒤로 미룬 글 {count}건(누적 시도 기준)."
         if count := result.get("image_deferred_posts"):
@@ -1636,6 +1646,8 @@ def summary_ko(result):
             f"신규 후보 {result['new_candidates']}건, "
             f"남은 본문 후보 {result['pending_candidates']}건."
         )
+    if count := result.get("response_deferred_posts"):
+        parts.append(f"이미지 응답을 읽지 못한 글 {count}건은 1시간 후부터 다시 확인합니다.")
     if count := result.get("structure_deferred_posts"):
         parts.append(f"본문 구조를 확인하지 못한 글 {count}건은 1시간 후부터 다시 확인합니다.")
     if count := result.get("image_deferred_posts"):

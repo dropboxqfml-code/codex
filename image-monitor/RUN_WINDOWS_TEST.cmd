@@ -5,6 +5,7 @@ set "PYTHONUTF8=1"
 cd /d "%~dp0"
 if errorlevel 1 exit /b 1
 set "SEARCH_SETUP=0"
+set "PARTIAL_RECOVERY=0"
 set "TEST_BROWSER=edge"
 set "RECOVER_CLOSED=0"
 set "UV_LOOKUP_ONLY=0"
@@ -32,6 +33,7 @@ set "MONITOR_RESUME_ONCE=0"
 set "AUTO_COLLECT_ONCE=0"
 set "AUTO_MONITOR=0"
 set "AUTO_MONITOR_LIMIT="
+if /i "%~1"=="--partial-recovery" goto partial_recovery_arguments
 if /i "%~1"=="--search-setup" goto search_setup_arguments
 if /i "%~1"=="--auto-monitor" goto auto_monitor_arguments
 if /i "%~1"=="--test-auto-monitor" goto auto_monitor_arguments
@@ -64,6 +66,14 @@ if /i "%~1"=="--save-post" goto option_save_post
 if /i "%~1"=="--resume-preinput" goto option_resume_preinput
 >&2 echo Unsupported test launcher argument. Use the supplied CMD files.
 exit /b 2
+
+:partial_recovery_arguments
+if not "%~2"=="" exit /b 2
+set "CHECK_LABEL=Chrome partial image recovery test"
+set "PARTIAL_RECOVERY=1"
+set "WATCH_RESULT=PARTIAL_IMAGE_RECOVERY"
+set "WATCH_EXIT_CODE="
+goto new_log
 
 :search_setup_arguments
 if not "%~2"=="" exit /b 2
@@ -402,6 +412,7 @@ if exist "%LOG_FILE%" goto new_log
 >"%LOG_FILE%" echo Image Monitor - %CHECK_LABEL%
 if errorlevel 1 goto log_unavailable
 if "%AUTO_COLLECT_ONCE%"=="1" >>"%LOG_FILE%" echo Save the eligible body images of at most one monitored post. Keep dedicated Chrome in front during saving.
+if "%PARTIAL_RECOVERY%"=="1" goto check_project
 if "%SEARCH_SETUP%"=="1" goto check_project
 if "%AUTO_MONITOR%"=="1" goto check_project
 if "%AUTO_COLLECT_ONCE%"=="1" goto check_project
@@ -488,6 +499,7 @@ echo Installing locked project dependencies...
 >>"%LOG_FILE%" echo STAGE: install_dependencies
 "%UV_EXE%" --no-progress sync --locked --extra windows --python 3.12.14 --managed-python >>"%LOG_FILE%" 2>&1
 if errorlevel 1 goto failed
+if "%PARTIAL_RECOVERY%"=="1" goto start_partial_recovery
 if "%SEARCH_SETUP%"=="1" goto start_search_setup
 if "%AUTO_MONITOR%"=="1" goto start_auto_monitor
 if "%AUTO_COLLECT_ONCE%"=="1" goto start_auto_collect
@@ -693,6 +705,13 @@ if not defined WATCH_EXIT_CODE set "WATCH_EXIT_CODE=1"
 start "" notepad.exe "%LOG_FILE%"
 exit /b %WATCH_EXIT_CODE%
 
+:start_partial_recovery
+echo Testing recovery with ten local test images in Chrome...
+>>"%LOG_FILE%" echo STAGE: partial_image_recovery
+"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m pytest -q -s tests/test_partial_image_recovery.py >>"%LOG_FILE%" 2>&1
+set "WATCH_EXIT_CODE=%ERRORLEVEL%"
+goto finish_watch_result
+
 :start_search_setup
 echo Choose a search in the settings window. One result TXT opens when the trial ends.
 >>"%LOG_FILE%" echo STAGE: configured_search
@@ -811,6 +830,7 @@ goto failed
 >>"%LOG_FILE%" echo uv is not installed and WinGet is unavailable. Send this file for help.
 goto failed
 :failed
+if "%PARTIAL_RECOVERY%"=="1" goto watch_result_failed
 if "%SEARCH_SETUP%"=="1" goto watch_result_failed
 if "%AUTO_MONITOR%"=="1" goto watch_result_failed
 if "%AUTO_COLLECT_ONCE%"=="1" goto watch_result_failed

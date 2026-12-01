@@ -188,6 +188,8 @@ def monitor(
         missing_post_outcomes={},
         due_retry_attempts=0,
         due_retry_completed=0,
+        due_retry_saved_files=0,
+        due_retry_verified_files=0,
         image_list_rechecks=0,
         image_list_confirmations=0,
         gap_turns=0,
@@ -291,6 +293,10 @@ def monitor(
             if post.get("selection_reason") == "due_retry":
                 report["due_retry_attempts"] += 1
                 report["due_retry_completed"] += post.get("queue_completed", 0)
+                report["due_retry_saved_files"] += post["saved_files"]
+                report["due_retry_verified_files"] += post.get("image_save_counts", {}).get(
+                    "already_saved", 0
+                )
             if post.get("image_list_rechecked"):
                 report["image_list_rechecks"] += 1
                 report["image_list_confirmations"] += int(post.get("image_list_confirmed", False))
@@ -329,6 +335,8 @@ def monitor(
                 report["picture_priority_saved_files"] += post["saved_files"]
         if reasons := turn.get("excluded_image_reasons"):
             report.setdefault("excluded_image_reasons", Counter()).update(reasons)
+        if count := turn.get("response_deferred_posts"):
+            report["response_deferred_posts"] = report.get("response_deferred_posts", 0) + count
         if count := turn.get("image_deferred_posts"):
             report["image_deferred_posts"] = report.get("image_deferred_posts", 0) + count
         report["picture_marker_rows"] += turn.get("picture_marker_rows", 0)

@@ -4,6 +4,10 @@
 
 ZIP을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. ‘지정일부터 계속’에서 최신 목록 우선 확인, 과거 목록 중지·재개와 파일 보존을 시험합니다. [인수인계 문서](../image-monitor/docs/session-handoff.ko.md)
 
+alpha.105의 Windows 전체 회귀는 4,354건 통과, 8건 건너뜀, 실패 0건이었다. alpha.102에서 실패했던 부분 저장 시나리오를 포함한 전경 복구·실제 저장 시험도 10건 모두 통과했다. [Windows 검증 기록](https://github.com/dropboxqfml-code/codex/actions/runs/46647050300)
+
+같은 ZIP의 Linux 전체 재실행은 3,972건 통과, 390건 건너뜀이었다. 첫 실행에서 실패한 기존 본문 이미지 판독 시험 두 건은 단독 재시험과 전체 재실행에서 모두 통과했다.
+
 [0.5.0-alpha.104 Windows 빈 검색 구간 이동 시험](image-monitor-windows-test-0.5.0-alpha.104.zip?raw=1)
 
 [0.5.0-alpha.103 Windows 지정 기간 갤러리 페이지 이동 시험](image-monitor-windows-test-0.5.0-alpha.103.zip?raw=1)

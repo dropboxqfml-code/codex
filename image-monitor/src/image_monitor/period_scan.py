@@ -85,6 +85,31 @@ def _numbered_window_ended(listing):
     )
 
 
+def _date_window_end(listing):
+    if _numbered_window_ended(listing):
+        return "numbered"
+    navigation = listing["period_navigation"]
+    if (
+        navigation["source"] != "gallery_empty"
+        or listing["status"] != "empty"
+        or listing["page"] != 1
+        or listing["counts"]["pagination_excluded"]
+    ):
+        return None
+    # gallery_empty has only visible, labelled previous/next window controls.
+    # The parser marks next_search only for a single unambiguous destination.
+    links = listing["pagination_candidates"]
+    if any(
+        link["page"] != 1 or link["search_pos"] in {None, listing["search_pos"]} for link in links
+    ):
+        return None
+    if len(links) == 1 and navigation.get("previous_search_only"):
+        return "empty"
+    if len(links) in (1, 2) and sum(link.get("label_kind") == "next_search" for link in links) == 1:
+        return "empty"
+    return None
+
+
 def scan_date_pages(
     db,
     profile,
@@ -246,7 +271,7 @@ def scan_date_pages(
             # A stale window may still queue rows but cannot advance another active date.
             with db:
                 db.execute("DELETE FROM period_scan_progress WHERE scope=?", (progress_key,))
-                if lookup_day and _numbered_window_ended(listing):
+                if lookup_day and (end_reason := _date_window_end(listing)):
                     at_start = lookup_day == profile.start
                     next_day = (
                         profile.end
@@ -258,7 +283,11 @@ def scan_date_pages(
                         (next_day, scope, lookup_day),
                     )
                     if changed.rowcount:
-                        result.update(next_lookup_date=next_day, date_round_finished=at_start)
+                        result.update(
+                            next_lookup_date=next_day,
+                            date_round_finished=at_start,
+                            date_window_end=end_reason,
+                        )
             result["status"] = "period_unconfirmed"
             break
         progress = {"scoped_boundary": boundary, "next_url": next_url}

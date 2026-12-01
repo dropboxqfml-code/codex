@@ -1680,10 +1680,15 @@ def summary_ko(result):
                 text += "저장한 경계 글과 다음 링크를 다시 확인했습니다. "
             if checked := progress.get("confirmed_pages"):
                 text += "확인한 쪽 " + ", ".join(map(str, checked)) + ". "
-            if progress.get("date_round_finished"):
-                text += "시작일의 마지막 번호 쪽입니다. 다음 회차는 종료일부터 다시 조회합니다. "
-            elif next_day := progress.get("next_lookup_date"):
-                text += f"마지막 번호 쪽을 확인했습니다. 다음 조사일은 {next_day}입니다. "
+            if next_day := progress.get("next_lookup_date"):
+                if progress.get("date_window_end") == "empty":
+                    text += "조회한 검색 구간에 일반 글이 없습니다. "
+                else:
+                    text += "마지막 번호 쪽을 확인했습니다. "
+                if progress["date_round_finished"]:
+                    text += "시작일까지 조회해 다음 회차는 종료일부터 다시 시작합니다. "
+                else:
+                    text += f"다음 조사일은 {next_day}입니다. "
             else:
                 text += {
                     "period_restart": "경계가 달라져 다음에 같은 날짜의 첫 쪽부터 확인합니다. ",

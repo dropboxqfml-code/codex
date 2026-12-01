@@ -1,10 +1,16 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.112 Windows 빈 구간의 날짜별 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.112.zip?raw=1)
+
+ZIP을 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 갤러리가 명시한 빈 검색 구간에서 전날로 넘어가는 동작을 시험합니다. 105건이 모두 통과하면 종료 코드 0과 `RESULT: PERIOD_EMPTY_DATE_WALK`가 기록됩니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)
+
 [0.5.0-alpha.111 Windows 날짜별 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.111.zip?raw=1)
 
 ZIP을 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 갤러리의 마지막 번호 쪽을 판독해 다음 실행에서 하루 전 날짜를 조회합니다. 90건이 모두 통과하면 종료 코드 0과 `RESULT: PERIOD_DATE_WALK`가 기록됩니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)
 
 alpha.111 ZIP의 Linux Chromium 인수 시험은 331.38초에 90건이 모두 통과했고 종료 코드는 0이었다. 목록·링크·배포 관련 추가 회귀 255건도 통과했다. alpha.110 DB의 종료일 재개 위치와 재시도 후보가 새 버전에서 보존됐다. GitHub Windows CMD의 결과 판정 회귀도 통과했다. [Windows 검증](https://github.com/dropboxqfml-code/codex/actions/runs/46696198270/job/142816829585#step:6:1)
+
+사용자 Windows의 alpha.111 인수 시험은 90건이 모두 통과했다. GitHub의 별도 Windows 전체 회귀는 40분 실행 제한으로 중단돼 alpha.112부터 이 작업의 제한을 60분으로 조정했다. [alpha.111 Windows 실행 기록](https://github.com/dropboxqfml-code/codex/actions/runs/46696198270)
 
 [0.5.0-alpha.110 Windows 지정 기간 시험 결과 판정 수정판 다운로드](image-monitor-windows-test-0.5.0-alpha.110.zip?raw=1)
 

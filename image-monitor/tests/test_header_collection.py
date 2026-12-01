@@ -1,3 +1,4 @@
+import errno
 from contextlib import closing
 from urllib.parse import quote
 
@@ -206,3 +207,31 @@ def test_batch_reads_list_once_and_resumes_queue(browser, tmp_path, interrupted)
         empty = run()
         assert empty["status"] == "page_checked" and empty["post_results"] == []
         assert empty["list_pages"] == 1 and empty["detail_pages"] == 0
+
+
+@pytest.mark.parametrize(
+    ("winerror", "expected"), [(39, "disk_full"), (112, "disk_full"), (5, "file_write_failed")]
+)
+def test_windows_write_error_controls_remaining_images(tmp_path, monkeypatch, winerror, expected):
+    profile = SearchProfile.parse(DEFAULTS | {"gallery": "fixture"})
+    images = [
+        dict(stable_key=str(n), body_order=n, display_url=str(n), natural_width=8, natural_height=8)
+        for n in (1, 2)
+    ]
+
+    def fail(*args):
+        error = OSError(errno.EACCES, "simulated write failure")
+        error.winerror = winerror
+        raise error
+
+    monkeypatch.setattr(recorded_save, "publish_response", fail)
+    result = {"saved_files": 0}
+    outcomes = recorded_save.collect_images(
+        profile, "22", images, lambda _: (b"data", "test.png"), tmp_path, result
+    )
+    if expected == "disk_full":
+        assert outcomes == {"1": expected}
+        assert result["storage_unattempted_images"] == 1
+    else:
+        assert outcomes == {"1": expected, "2": expected}
+        assert "storage_unattempted_images" not in result

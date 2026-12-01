@@ -1173,7 +1173,23 @@ def _inspect_candidate(
             record_failure(result, error)
             return result
         finally:
-            set_due(db, result, now() + INTERVAL)
+            finished = now()
+            disk_full = "disk_full" in outcomes.values()
+            try:
+                if disk_full:
+                    # set_due commits this marker together with the request cooldown.
+                    db.execute(
+                        "UPDATE search_candidates SET retry_after_utc=? WHERE scope=? AND post=?",
+                        (finished.astimezone(UTC).isoformat(), key, post_id),
+                    )
+                set_due(db, result, finished + INTERVAL)
+            except sqlite3.Error as error:
+                if not disk_full:
+                    raise
+                db.rollback()
+                result["storage_checkpoint_error"] = (
+                    getattr(error, "sqlite_errorname", None) or type(error).__name__
+                )
     result["post_date_decision"] = decision
     if decision == "unknown":
         return result | {"status": "post_date_uncertain"}
@@ -1194,6 +1210,8 @@ def _inspect_candidate(
                     Counter(item["reason"] for item in post["pending_images"])
                 ),
             }
+    if "disk_full" in outcomes.values():
+        return result | {"status": "disk_full"}
     if "file_write_failed" in outcomes.values():
         return result | {"status": "collection_retry"}
     if "body_response_unavailable" in outcomes.values():
@@ -1402,6 +1420,7 @@ def summary_ko(result):
         "no_connected_gap": "이 검색에서 양쪽 기준 글을 확인한 구간이 아직 없습니다.",
         "queue_empty": "이 검색에 본문 확인을 기다리는 글이 없습니다.",
         "queue_deferred": "남은 대기 글은 모두 재시도 대기 중입니다.",
+        "disk_full": "저장 공간이 부족합니다. 공간을 확보한 뒤 수집을 다시 시작하세요.",
         "collection_retry": "응답 읽기나 파일 쓰기를 마치지 못해 글을 재시도 목록에 남겼습니다.",
         "partial_page": "검색 목록에 식별하지 못한 행이 남았습니다.",
         "cancelled": "설정 창을 닫았습니다.",

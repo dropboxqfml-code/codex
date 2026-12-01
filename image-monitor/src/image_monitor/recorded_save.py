@@ -1,6 +1,7 @@
 """Save displayed body images under observed native dialog or response filenames."""
 
 import base64
+import errno
 import hashlib
 import time
 from contextlib import contextmanager
@@ -202,7 +203,7 @@ def collect_images(profile, post_id, images, read, root, result):
 
     outcomes = {}
     counts = result["image_save_counts"] = {}
-    for image in images:
+    for index, image in enumerate(images):
         try:
             payload = read(image["display_url"])
             if payload is None:
@@ -229,10 +230,19 @@ def collect_images(profile, post_id, images, read, root, result):
             status = "invalid_image_bytes"
         except BrowserError:
             status = "body_response_unavailable"
-        except (OSError, ArtifactError):
+        except OSError as error:
+            if error.errno == errno.ENOSPC or getattr(error, "winerror", None) in {39, 112}:
+                status = "disk_full"
+                result["storage_stop_image_order"] = image["body_order"]
+                result["storage_unattempted_images"] = len(images) - index - 1
+            else:
+                status = "file_write_failed"
+        except ArtifactError:
             status = "file_write_failed"
         outcomes[image["stable_key"]] = status
         counts[status] = counts.get(status, 0) + 1
+        if status == "disk_full":
+            break
     return outcomes
 
 

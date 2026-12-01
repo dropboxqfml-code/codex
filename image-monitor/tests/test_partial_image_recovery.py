@@ -1,5 +1,6 @@
 """Reopen a temporary search database in a fresh process after six of ten saves."""
 
+import errno
 import hashlib
 import json
 import shutil
@@ -11,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import quote
 
+import pytest
 from PIL import Image
 from test_configured_search import Clock
 from test_search_backlog import Panel
@@ -21,20 +23,31 @@ from image_monitor.native_probe import browser_executable
 from image_monitor.search_monitor import monitor
 
 
-def run_phase(root, phase):
+def run_phase(root, phase, fault):
     from playwright.sync_api import sync_playwright
 
     clock = Clock()
     start = clock.now()
     if phase == "resume":
-        clock.sleep(7200)
+        clock.sleep(120 if fault == "disk_full" else 7200)
     profile = SearchProfile.parse(DEFAULTS | {"gallery": "fixture"})
     base = "https://gall.dcinside.com/board/view/?id=fixture&no="
     sources = [f"https://images.example/body-{n}.png" for n in range(1, 11)]
-    withheld = set(sources[6:]) if phase == "partial" else set()
+    withheld = set(sources[6:]) if (phase, fault) == ("partial", "response") else set()
     original = recorded_save.displayed_responses
     stamp = "2026.11.29 09:00:01"
     visits = []
+    writes = 0
+    original_write = Path.write_bytes
+
+    def write_bytes(path, data):
+        nonlocal writes
+        if (phase, fault) == ("partial", "disk_full") and path.name == "body-image":
+            writes += 1
+            if writes == 7:
+                original_write(path, data[:8])
+                raise OSError(errno.ENOSPC, "simulated full image storage")
+        return original_write(path, data)
 
     @contextmanager
     def responses(page):
@@ -89,28 +102,38 @@ def run_phase(root, phase):
         with (
             browser.new_context(service_workers="block") as ctx,
             patch.object(recorded_save, "displayed_responses", responses),
+            patch.object(Path, "write_bytes", write_bytes),
         ):
             ctx.route("**/*", serve)
             report = monitor(
                 db, profile, ctx.new_page(), root, start, Panel(clock), now=clock.now, cycle_limit=1
             )
         browser.close()
+    if (phase, fault) == ("partial", "disk_full"):
+        assert report["status"] == "disk_full" and visits == ["22"] and writes == 7
+        item = report["last_cycle"]["post_results"][0]
+        assert item["storage_stop_image_order"] == 7 and item["storage_unattempted_images"] == 3
+        assert "storage_checkpoint_error" not in item
+        assert report["image_save_counts"] == {"body_saved": 6, "disk_full": 1}
+        assert report["pending_candidates"] == 2 and report["queue_change"]["completed"] == 0
+        assert not list((root / "saved-images").rglob("body-image"))
+        return
     assert report["status"] == "monitor_completed", report["status"]
     if phase == "partial":
         assert visits == ["22", "21"] and report["response_deferred_posts"] == 1
         assert report["queue_change"]["retry_waiting"] == 1
         assert report["image_save_counts"] == {"body_saved": 6, "body_response_unavailable": 4}
     else:
-        assert visits == ["22"] and report["due_retry_completed"] == 1
+        assert visits == (["22", "21"] if fault == "disk_full" else ["22"])
+        assert report["due_retry_completed"] == 1
         assert report["due_retry_verified_files"] == 6 and report["due_retry_saved_files"] == 4
         assert report["image_save_counts"] == {"already_saved": 6, "body_saved": 4}
         assert report["pending_candidates"] == 0
 
 
-def test_partial_image_recovery(tmp_path):
+@pytest.mark.parametrize("fault", ["response", "disk_full"])
+def test_partial_image_recovery(tmp_path, fault):
     if sys.platform != "win32":
-        import pytest
-
         pytest.importorskip("playwright.sync_api")
         if not (shutil.which("chromium") or shutil.which("google-chrome")):
             pytest.skip("Installed browser unavailable")
@@ -127,7 +150,7 @@ def test_partial_image_recovery(tmp_path):
 
     def run(phase):
         subprocess.run(
-            [sys.executable, str(Path(__file__).resolve()), phase, str(tmp_path)],
+            [sys.executable, str(Path(__file__).resolve()), phase, str(tmp_path), fault],
             check=True,
             timeout=120,
         )
@@ -143,6 +166,7 @@ def test_partial_image_recovery(tmp_path):
         json.dumps(
             dict(
                 version=PUBLIC_VERSION,
+                fault=fault,
                 saved_before_restart=6,
                 verified_after_restart=6,
                 new_files_after_restart=4,
@@ -153,4 +177,4 @@ def test_partial_image_recovery(tmp_path):
 
 
 if __name__ == "__main__":
-    run_phase(Path(sys.argv[2]), sys.argv[1])
+    run_phase(Path(sys.argv[2]), sys.argv[1], sys.argv[3])

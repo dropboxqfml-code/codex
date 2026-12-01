@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.107 Windows 마이너·미니 갤러리 검색 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.107.zip?raw=1)
+
+ZIP을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 말머리로 표시된 설문·광고, 빈 검색 구간 왕복, 최신 글과 재시도 본문을 확인합니다. alpha.106 시험 40건을 포함해 총 52건입니다. [인수인계 문서](../image-monitor/docs/session-handoff.ko.md)
+
 [0.5.0-alpha.106 Windows 빈 과거 구간 재확인 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.106.zip?raw=1)
 
 ZIP을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 과거 목록 재확인 전의 중복 요청, 대기 본문과 최신 글 처리, 변경된 경로 재조사를 확인합니다. [인수인계 문서](../image-monitor/docs/session-handoff.ko.md)

@@ -68,7 +68,7 @@ def recognized_special_row(value, *, require_role_flags=True):
         return not require_role_flags or value.get("role_flags", {}).get(flag) is True
     fields = value.get("field_counts", {})
     return (
-        value.get("number_kind") == "survey_label"
+        (value.get("number_kind") == "survey_label" or value.get("subject_role") == "survey")
         and value.get("link_schemes") == {"javascript": 1}
         and fields.get("number") == 1
         and fields.get("title_links") == 1
@@ -304,6 +304,11 @@ def _row_evidence(raw, row_order, reason):
         "row_order": row_order,
         "reason": reason,
         "number_kind": number_kind,
+        **(
+            {"subject_role": raw["subject_role"]}
+            if raw.get("subject_role") in ("ad", "survey")
+            else {}
+        ),
         "link_schemes": schemes,
         "field_counts": counts,
         "role_flags": {key: raw[key] for key in ("is_ad", "is_pinned")},
@@ -338,7 +343,7 @@ def _ordinary_row(raw, target, row_order, *, expected_date_cells=1):
         links = raw.get("links")
         all_links = raw.get("all_links")
         if (
-            number == "설문"
+            (number == "설문" or (number == "-" and raw.get("subject_role") == "survey"))
             and isinstance(links, list)
             and len(links) == 1
             and type(raw.get("link_total")) is int
@@ -1044,6 +1049,23 @@ LIST_DOM_JS = r"""(options) => {
   .filter(node=>node.closest('tr')===row&&node.closest('table')===root);
  const unique=(row,selector)=>{const nodes=rowOwned(row,selector);
   return {count:nodes.length,node:nodes.length===1?nodes[0]:null};};
+ // In minor and mini empty tables the role can occupy the subject cell beside a dash.
+ const emptySubjectRole=(row,number,numberText,links,allLinks)=>{
+  if(!options.periodSubjectRoles || !selected.periodEmpty || numberText!=='-' ||
+     number?.parentElement!==row || links.length!==1 || allLinks.length!==1)return null;
+  const subject=unique(row,':scope > td.gall_subject').node;
+  const link=links[0];
+  if(!visible(subject) || !visible(link) || link.parentElement?.parentElement!==row)return null;
+  const icons=link.querySelectorAll(':scope > em.icon_img');
+  if(icons.length!==1)return null;
+  const label=text(subject,32);
+  if(label==='설문' && icons[0].matches('.icon_n_survey'))return 'survey';
+  if(label==='AD' && icons[0].matches('.icon_ad') &&
+     ((link.hasAttribute('data-dcads-link') && link.getAttribute('href')==='#') ||
+      (/^https?:$/.test(link.protocol) && !/(^|\.)dcinside\.com\.?$/i.test(link.hostname))))
+   return 'ad';
+  return null;
+ };
  let galleryName=null;
  if(options.galleryHome){
   const links=document.querySelectorAll('header .page_head h2 > a[href]');
@@ -1064,9 +1086,11 @@ LIST_DOM_JS = r"""(options) => {
    const links=rowOwned(row,selectors.title_links);
    const allLinks=rowOwned(row,'a');
    const picture=links.length===1 && visible(links[0].querySelector(':scope > .icon_pic'));
+   const subjectRole=emptySubjectRole(row,number.node,numberText,links,allLinks);
    return {number_raw:numberText, picture_marker:picture,
+    ...(subjectRole?{subject_role:subjectRole}:{}),
     is_ad:row.matches('.ad,.ad-row,.ad_row,.ub-ad,.gall_ad,[data-ad]')||
-     /^(AD|광고)$/i.test(numberText||''),
+     /^(AD|광고)$/i.test(numberText||'')||subjectRole==='ad',
     is_pinned:row.matches('.notice,.ub-notice,.notice_row')||numberText==='공지',
     field_counts:{number:number.count,author:author.count,date:date.count},
     author_raw:text(author.node,500),
@@ -1130,6 +1154,8 @@ def inspect_list(
                 "fullDates": full_dates,
                 "periodPagination": period_pagination,
                 "expectedPage": target["page"],
+                "periodSubjectRoles": period_pagination
+                and target["gallery_type"] in {"minor", "mini"},
                 "galleryHome": (
                     f"https://{HOST}{LIST_PATHS[target['gallery_type']]}?id={target['gallery_id']}"
                     if capture_gallery_name

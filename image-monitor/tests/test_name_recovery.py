@@ -661,3 +661,133 @@ def test_legacy_held_image_exclusions(browser, tmp_path, monkeypatch, case):
                 }
             )
         )
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["resume", "resume_timeout", "lost_again", "native_input_started", "desktop_unavailable"],
+)
+def test_recovery_focus_between_images(browser, tmp_path, monkeypatch, case):
+    from types import SimpleNamespace
+
+    from image_monitor import name_trial
+    from image_monitor.native_ui import NativeFocusError
+
+    clock = Clock()
+    profile = SearchProfile.parse(DEFAULTS)
+    url = "https://gall.dcinside.com/board/view/?id=comic_new6&no=17"
+    assets = fixture_assets("Focus during recovery")
+    path = tmp_path / "db"
+    names = ["첫째.PNG", "둘째.jpg", "셋째.GIF"]
+    reads = []
+    clicks = []
+    prompts = []
+    restarting = False
+    with serve_fixtures(assets) as (origin, hits):
+
+        @contextmanager
+        def session(*args):
+            with browser.new_context() as context:
+                page = context.new_page()
+                page.add_init_script("""document.addEventListener('contextmenu', e => {
+                    e.preventDefault(); window.lastPhoto = e.target.getAttribute('src');
+                })""")
+                ui = MagicMock(spec=WindowsUI)
+                ui.stage = "desktop_guard"
+                prepare_checks = 0
+
+                def ready():
+                    nonlocal prepare_checks
+                    if restarting or reads != [names[0]] or ui.stage != "image_load":
+                        return
+                    prepare_checks += 1
+                    # Last guard before the second photo's right click. At this point
+                    # resuming can repeat inspection without repeating any menu input.
+                    if prepare_checks == 2:
+                        if case == "desktop_unavailable":
+                            ui.user32 = MagicMock()
+                            ui.user32.OpenInputDesktop.return_value = 0
+                            WindowsUI._assert_bound_desktop(ui)
+                        elif case != "native_input_started":
+                            raise NativeFocusError("focus left before right click")
+                    if case == "lost_again" and prepare_checks == 5:
+                        raise NativeFocusError("focus left after resume")
+
+                def menu():
+                    ui.stage = "context_menu"
+                    leaf = page.evaluate("window.lastPhoto")
+                    clicks.append(leaf)
+                    if (
+                        case == "native_input_started"
+                        and not restarting
+                        and leaf == "/render-photo.jpg"
+                    ):
+                        raise NativeFocusError("focus left after right click")
+
+                def read():
+                    ui.stage = "save_dialog"
+                    name = names[len(reads)]
+                    reads.append(name)
+                    return name
+
+                def approve(_):
+                    prompts.append(True)
+                    page.get_by_role("button", name="저장명 복구 계속").click()
+
+                ui.assert_target_ready.side_effect = ready
+                ui.click_save_image_menu.side_effect = menu
+                ui.read_image_name.side_effect = read
+                monkeypatch.setattr(page, "wait_for_timeout", approve)
+                yield LocalPage(page, url, origin), lambda: ui
+                ui.save_dialog.assert_not_called()
+
+        monkeypatch.setattr(name_recovery, "reference_browser", session)
+        if case == "resume_timeout":
+            monotonic = iter([0, 121])
+            monkeypatch.setattr(
+                name_trial, "time", SimpleNamespace(monotonic=lambda: next(monotonic))
+            )
+
+        def run():
+            with closing(open_profiles(path)) as db:
+                return name_recovery.recover_names(
+                    db, profile, None, tmp_path, now=clock.now, sleep=clock.sleep
+                )
+
+        with closing(open_profiles(path)) as db, db:
+            seed_name_holds(db, origin, profile.identity(), url, clock, "name_unresolved")
+        first = run()
+        assert len(prompts) == int(case in {"resume", "lost_again"}), first
+        if case == "resume":
+            assert first["status"] == "recovery_checked" and first["saved_files"] == 3, first
+            assert first["focus_resumptions"] == 1 and first["remaining_name_holds"] == 0
+            assert "1회 재개" in summary_ko(first)
+        else:
+            assert first["status"] == "recovery_focus_interrupted", first
+            assert first["focus_stop_reason"] == case and first["focus_stop_image_order"] == 2
+            assert first["focus_unattempted_images"] == 1 and first["remaining_name_holds"] == 2
+            assert first["saved_files"] == 1 and reads == names[:1]
+            assert len(clicks) == 1 + int(case == "native_input_started")
+            assert "글 17의 본문 2번째" in summary_ko(first)
+            photo = (
+                tmp_path / "saved-images" / "normal-comic_new6" / "post-17" / "image-1" / names[0]
+            )
+            stamp = photo.stat().st_mtime_ns
+            restarting = True
+            after = run()
+            assert after["status"] == "recovery_checked" and after["saved_files"] == 2, after
+            assert after["remaining_name_holds"] == 0 and photo.stat().st_mtime_ns == stamp
+            assert photo.read_bytes() == assets["/render-first.png"][1]
+        assert reads == names and clicks.count("/render-first.png") == 1
+        assert hits.count("/post") == 1 + int(restarting)
+        assert run()["status"] == "no_deferred_names"
+        print(
+            json.dumps(
+                {
+                    "focus_case": case,
+                    "saved_before_restart": first["saved_files"],
+                    "resume_button_clicks": len(prompts),
+                    "final_images": len(reads),
+                }
+            )
+        )

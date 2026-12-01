@@ -26,6 +26,10 @@ class NativeUIError(RuntimeError):
     """Stop the probe for manual inspection; never automatically retry UI input."""
 
 
+class NativeDesktopUnavailable(NativeUIError):
+    """The interactive Windows input desktop cannot be confirmed."""
+
+
 class NativeFocusError(NativeUIError):
     """The bound browser exists, but the required foreground window lost focus."""
 
@@ -461,7 +465,9 @@ class WindowsUI:
     def _assert_bound_desktop(self) -> None:
         handle = self.user32.OpenInputDesktop(0, False, 0x0001)  # DESKTOP_READOBJECTS
         if not handle:
-            raise NativeUIError("Input desktop unavailable: pause until user checks session")
+            raise NativeDesktopUnavailable(
+                "Input desktop unavailable: pause until user checks session"
+            )
         try:
             name = self.ctypes.create_unicode_buffer(256)
             needed = self.wintypes.DWORD()
@@ -471,7 +477,7 @@ class WindowsUI:
                 )
                 or name.value.casefold() != "default"
             ):
-                raise NativeUIError("Interactive Default desktop is not active")
+                raise NativeDesktopUnavailable("Interactive Default desktop is not active")
         finally:
             self.user32.CloseDesktop(handle)
         self._assert_target_exists()

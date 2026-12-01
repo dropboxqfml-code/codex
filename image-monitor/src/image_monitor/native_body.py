@@ -258,10 +258,10 @@ def _body_image_dialog(page, ui, post_url, image, staging_directory, before_nati
         if not selected.evaluate(_DECODE_JS, _LOAD_TIMEOUT_MS):
             raise NativeUIError("Exact body image did not decode within the native save budget")
         same_image()
-        ui.stage = "right_click"
         ui.assert_target_ready()
         same_image()
         focused_source()
+        ui.stage = "right_click"
         selected.click(button="right", timeout=_LOAD_TIMEOUT_MS)
         ui.click_save_image_menu()
         if staging_directory is None:

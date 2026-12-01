@@ -1457,6 +1457,7 @@ def summary_ko(result):
         "recorded_save_failed": "확인한 이름으로 이미지 저장을 완료하지 못했습니다.",
         "no_deferred_names": "이 검색 조건과 브라우저에 복구할 이름 보류 이미지가 없습니다.",
         "recovery_checked": "한 글의 이름 보류 이미지 확인을 마쳤습니다.",
+        "recovery_focus_interrupted": "전용 브라우저에서 저장명 확인을 중단했습니다.",
         "recovery_failed": "저장명 복구 도중 중단했습니다.",
         "no_saved_reference": "이 검색과 브라우저에 수집 완료로 기록된 본문 이미지가 없습니다.",
         "saved_references_deferred": "이 검색의 저장 글이 모두 파일명 대조 보류 중입니다.",
@@ -1496,6 +1497,21 @@ def summary_ko(result):
     if "remaining_name_holds" in result:
         counts = result["recovery_counts"]
         stop = ""
+        if result["status"] == "recovery_focus_interrupted":
+            reason = {
+                "desktop_unavailable": "Windows 입력 화면을 확인할 수 없습니다.",
+                "resume_timeout": "2분 안에 복구 재개를 확인하지 못했습니다.",
+                "native_input_started": "우클릭 입력을 시작한 뒤 전용 창이 전경을 벗어났습니다.",
+                "lost_again": "재개 후 전용 창이 다시 전경을 벗어났습니다.",
+            }.get(result.get("focus_stop_reason"), "전용 창의 전경을 확인할 수 없습니다.")
+            stop = (
+                f" {reason} 글 {result['focus_stop_post']}의 본문"
+                f" {result['focus_stop_image_order']}번째에서 중단했고"
+                f" 이후 {result['focus_unattempted_images']}장은 시도하지 않았습니다."
+                " Windows 화면으로 돌아온 뒤 ‘보류 이미지 저장명 복구’를 다시 실행하세요."
+            )
+        elif result.get("focus_resumptions"):
+            stop = f" 전용 창에서 저장명 복구를 {result['focus_resumptions']}회 재개했습니다."
         if result.get("status") == "disk_full":
             messages["disk_full"] = "저장 공간이 부족합니다."
             stop = " 공간 확보 후 같은 설정에서 ‘보류 이미지 저장명 복구’를 다시 실행하세요."

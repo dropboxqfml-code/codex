@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.91 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.91.zip?raw=1)
+[0.5.0-alpha.92 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.92.zip?raw=1)
 
-이번 Windows 시험은 ZIP을 풀고 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`를 실행하세요. 광고·디시콘·링크 미리보기 등을 과거 보류 목록에서 정리하고 같은 주소의 일반 본문 사진은 한 번 저장하는지 확인합니다.
+이번 Windows 시험은 ZIP을 풀고 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`를 실행하세요. 보류 이미지의 저장명을 확인하던 중 창 전환이나 입력 화면 확인 실패로 멈췄을 때, 재개 후 남은 사진만 저장하는지 확인합니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

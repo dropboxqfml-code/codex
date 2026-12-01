@@ -201,12 +201,13 @@ def _wait_for_name_focus(page, ui, bound_url, title, result):
             title,
             should_stop=lambda: time.monotonic() >= deadline,
             notice="이 글의 이미지 저장명을 확인하려면 ",
-            label="파일명 비교 계속",
+            label="저장명 복구 계속" if "remaining_name_holds" in result else "파일명 비교 계속",
         )
     except NativeFocusError:
         result["focus_resume"] = "timed_out"
         raise
     result["focus_resume"] = "resumed"
+    result["focus_resumptions"] = result.get("focus_resumptions", 0) + 1
 
 
 def measure_name(page, ui, target, responses, result, now, expected_order=None, *, waits=None):
@@ -218,6 +219,7 @@ def measure_name(page, ui, target, responses, result, now, expected_order=None, 
             # Retry only before input to the native menu.
             pre_click = result["stage"] == "image_inspection" or ui.stage == "image_load"
             if attempt or not pre_click:
+                result["focus_stop_reason"] = "lost_again" if pre_click else "native_input_started"
                 raise
             _wait_for_name_focus(page, ui, bound_url, title, result)
 

@@ -16,6 +16,7 @@ from image_monitor.image_responses import (
     observe_image_responses,
 )
 from image_monitor.name_trial import measure_name, reference_browser
+from image_monitor.native_ui import NativeDesktopUnavailable, NativeFocusError
 from image_monitor.recorded_save import (
     displayed_responses,
     file_write_status,
@@ -194,21 +195,31 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                         else f"excluded_{reason}"
                     )
                 else:
-                    if ui is None:
-                        ui = bind()
-                    outcome = _recover_image(
-                        page,
-                        ui,
-                        target,
-                        current_order,
-                        responses,
-                        waits,
-                        read,
-                        result,
-                        profile,
-                        root,
-                        now,
-                    )
+                    try:
+                        if ui is None:
+                            ui = bind()
+                        outcome = _recover_image(
+                            page,
+                            ui,
+                            target,
+                            current_order,
+                            responses,
+                            waits,
+                            read,
+                            result,
+                            profile,
+                            root,
+                            now,
+                        )
+                    except (NativeDesktopUnavailable, NativeFocusError) as error:
+                        if isinstance(error, NativeDesktopUnavailable):
+                            result["focus_stop_reason"] = "desktop_unavailable"
+                        elif result.get("focus_resume") == "timed_out":
+                            result["focus_stop_reason"] = "resume_timeout"
+                        result["focus_stop_post"] = post_id
+                        result["focus_stop_image_order"] = current_order or order
+                        result["focus_unattempted_images"] = len(targets) - index - 1
+                        return "recovery_focus_interrupted"
                 if outcome in {"body_saved", "already_saved"} or outcome.startswith("excluded_"):
                     try:
                         _finish_hold(db, scope, post_id, target[2], order, current_order, outcome)

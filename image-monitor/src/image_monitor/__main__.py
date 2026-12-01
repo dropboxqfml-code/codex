@@ -209,6 +209,7 @@ def main() -> int:
                 "no_name_reference",
                 "no_deferred_names",
                 "recovery_checked",
+                "recovery_focus_interrupted",
                 "no_recorded_image",
             }
             else 2

@@ -624,6 +624,7 @@ def preview(
     prefer_fresh=False,
     session_only=False,
     reserve_gap_turn=False,
+    reserve_retry_turn=False,
     post_timer=time.monotonic,
     yield_after_slow_post=False,
     balance_followup_pages=False,
@@ -726,9 +727,18 @@ def preview(
         candidates = _queued_candidates(db, key, eligible_at, limit)
     if prefer_fresh and not session_only:
         priority = {}
+        if reserve_retry_turn:
+            due = db.execute(
+                """SELECT post FROM search_candidates WHERE scope=? AND unavailable=0
+                   AND retry_after_utc<>'' AND retry_after_utc<=?
+                   ORDER BY retry_after_utc, first_seen, rowid LIMIT 1""",
+                (key, eligible_at),
+            ).fetchone()
+            if due:
+                priority[due[0]] = "due_retry"
         newest = max(fresh, key=int) if fresh else ""
-        if newest:
-            priority[newest] = "new"
+        if newest and len(priority) < limit:
+            priority.setdefault(newest, "new")
         marked = db.execute(
             """SELECT post FROM search_candidates WHERE scope=? AND unavailable=0
                AND picture_marker=1 AND attempts=0 AND post<>? AND retry_after_utc<=?
@@ -736,7 +746,7 @@ def preview(
             (key, newest, eligible_at),
         ).fetchone()
         if marked and len(priority) < limit:
-            priority[marked[0]] = "picture"
+            priority.setdefault(marked[0], "picture")
         if len(priority) < limit:
             oldest = db.execute(
                 """SELECT post FROM search_candidates WHERE scope=? AND unavailable=0
@@ -1033,6 +1043,18 @@ def _defer_post(db, key, post_id, observed):
     return retry.astimezone(SEOUL).isoformat()
 
 
+def _read_candidate_snapshot(page, expected, now, result):
+    try:
+        return inspect_post(page, expected_url=expected, observed_at=now(), include_dccon=False)
+    except DCSnapshotError as error:
+        if error.structure_issue != "images_changed" or page.is_closed():
+            raise
+        if validate_post_url(page.url)["canonical_url"] != expected:
+            raise
+    result["image_list_rechecked"] = True
+    return inspect_post(page, expected_url=expected, observed_at=now(), include_dccon=False)
+
+
 def _inspect_candidate(
     db,
     profile,
@@ -1113,9 +1135,7 @@ def _inspect_candidate(
                     return result
             if decision == "in_range":
                 try:
-                    post = inspect_post(
-                        page, expected_url=expected, observed_at=now(), include_dccon=False
-                    )
+                    post = _read_candidate_snapshot(page, expected, now, result)
                 except DCSnapshotError as error:
                     record_failure(result, error)
                     if cause := error.__cause__:
@@ -1139,6 +1159,8 @@ def _inspect_candidate(
                 counts = post["image_counts"]
             if validate_post_url(page.url)["canonical_url"] != expected:
                 raise ValueError("Post identity changed")
+            if result.get("image_list_rechecked"):
+                result["image_list_confirmed"] = True
             if session_started_at is not None and decision == "in_range" and not session_only:
                 result["session_date_decision"] = classify(stamp, (session_started_at, None))
             if read is not None and decision == "in_range" and not counts["pending"]:
@@ -1493,6 +1515,16 @@ def summary_ko(result):
             text += (
                 f" 본문 404·410 또는 삭제 안내로 대기에서 제외 {counts.get('unavailable', 0)}건, "
                 f"대상 불명으로 1시간 보류 {counts.get('deferred', 0)}건."
+            )
+        if count := result.get("due_retry_attempts"):
+            text += (
+                f" 재시도 시각이 지난 글 {count}건을 우선 확인했고 "
+                f"이 중 {result['due_retry_completed']}건의 본문 판정을 마쳤습니다."
+            )
+        if count := result.get("image_list_rechecks"):
+            text += (
+                f" 열린 글에서 이미지 목록을 {count}회 다시 읽었고 "
+                f"그중 {result['image_list_confirmations']}회 목록을 확인했습니다."
             )
         if count := result.get("structure_deferred_posts"):
             text += f" 본문 구조 확인을 1시간 뒤로 미룬 글 {count}건(누적 시도 기준)."

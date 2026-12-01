@@ -186,6 +186,10 @@ def monitor(
         image_save_counts={},
         head_checks={},
         missing_post_outcomes={},
+        due_retry_attempts=0,
+        due_retry_completed=0,
+        image_list_rechecks=0,
+        image_list_confirmations=0,
         gap_turns=0,
         gap_pages=0,
         gaps_connected=0,
@@ -247,6 +251,7 @@ def monitor(
             yield_after_slow_post=prioritize_next_list,
             balance_followup_pages=prioritize_next_list,
             reserve_gap_turn=not session_only and cycle_number % 3 == 0,
+            reserve_retry_turn=not session_only and cycle_number % 3 == 1,
             now=now,
             sleep=panel.wait,
             stop_requested=panel.stopped,
@@ -283,6 +288,12 @@ def monitor(
                 report["session_skipped_posts"] += 1
             if post.get("session_date_decision") == "in_range":
                 report["session_post_saved_files"] += post["saved_files"]
+            if post.get("selection_reason") == "due_retry":
+                report["due_retry_attempts"] += 1
+                report["due_retry_completed"] += post.get("queue_completed", 0)
+            if post.get("image_list_rechecked"):
+                report["image_list_rechecks"] += 1
+                report["image_list_confirmations"] += int(post.get("image_list_confirmed", False))
             if post["status"] == "post_structure_unconfirmed":
                 report["structure_deferred_posts"] = report.get("structure_deferred_posts", 0) + 1
                 report["last_structure_deferral"] = {

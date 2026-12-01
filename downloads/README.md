@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.80 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.80.zip?raw=1)
+[0.5.0-alpha.81 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.81.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 연속 감시에서 원래 글의 본문 구조를 확인하지 못한 경우 해당 글을 한 시간 뒤 재시도하도록 기록하고 다음 후보를 처리합니다.
+ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 본문 이미지 목록이 바뀌면 열린 글에서 한 번 다시 읽습니다. 일반 감시에서는 예약 시각이 지난 글에도 처리 차례를 배정합니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

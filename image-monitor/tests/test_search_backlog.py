@@ -372,7 +372,15 @@ def test_pending_image_defers_one_post_and_resumes(browser, tmp_path, mode):
 
 
 @pytest.mark.parametrize(
-    "fault", ["body_count", "body_missing", "images_changed", "other_identity", "browser_failure"]
+    "fault",
+    [
+        "body_count",
+        "body_missing",
+        "images_changed",
+        "stabilizes",
+        "other_identity",
+        "browser_failure",
+    ],
 )
 def test_snapshot_failure_only_defers_confirmed_post_structure(
     browser, tmp_path, monkeypatch, fault
@@ -425,9 +433,19 @@ def test_snapshot_failure_only_defers_confirmed_post_structure(
         route.fulfill(content_type="text/html; charset=utf-8", body=html)
 
     original = configured_search.inspect_post
+    snapshot_reads = 0
 
     def inspect(page, **options):
+        nonlocal snapshot_reads
         if page.url == prefix + "2" and not recovered:
+            snapshot_reads += 1
+            if fault == "stabilizes" and snapshot_reads == 1:
+
+                def insert_preview():
+                    page.evaluate("""document.querySelector('.write_div').insertAdjacentHTML(
+                        'beforeend', '<a class="og-wrap" href="?id=comic_new6&no=7"><img></a>')""")
+
+                return original(page, before_interaction=insert_preview, **options)
             if fault == "body_missing":
                 return original(page, timeout_ms=100, **options)
             if fault == "browser_failure":
@@ -451,6 +469,21 @@ def test_snapshot_failure_only_defers_confirmed_post_structure(
                 db, profile, page, tmp_path, start, Panel(clock), cycle_limit=1, now=clock.now
             )
             failure = report["last_cycle"]["post_results"][1]
+            assert snapshot_reads == (2 if fault in {"stabilizes", "images_changed"} else 1)
+            if fault == "stabilizes":
+                assert report["status"] == "monitor_completed" and seen == [1, 2, 3]
+                assert report["image_list_rechecks"] == report["image_list_confirmations"] == 1
+                assert failure["queue_completed"] == failure["saved_files"] == 1
+                assert failure["excluded_image_reasons"] == {"post_link_preview": 1}
+                assert (
+                    report["pending_candidates"] == 0 and "structure_deferred_posts" not in report
+                )
+                assert len(list(tmp_path.rglob("body.PNG"))) == report["saved_files"] == 3
+                return
+            if fault == "images_changed":
+                assert (
+                    report["image_list_rechecks"] == 1 and report["image_list_confirmations"] == 0
+                )
             assert failure["error_type"] == "DCSnapshotError" and failure["http_status"] == 200
             assert failure["snapshot_target_confirmed"] == (fault != "other_identity")
             retry, available = db.execute(
@@ -483,6 +516,32 @@ def test_snapshot_failure_only_defers_confirmed_post_structure(
             early = collect_backlog(db, profile, page, tmp_path, Panel(clock), now=clock.now)
             assert early["status"] == "queue_deferred" and seen == [1, 2, 3]
             clock.sleep(1)
+            if fault == "images_changed":
+                with db:
+                    db.executemany(
+                        "INSERT INTO search_candidates(scope,post,first_seen,uncertain) "
+                        "VALUES(?,?,?,0)",
+                        [(scope, str(n), start.isoformat()) for n in (4, 5, 6, 7)],
+                    )
+                    db.execute(
+                        "UPDATE search_candidates SET retry_after_utc=? WHERE post='4'",
+                        ((clock.now() + timedelta(days=1)).isoformat(),),
+                    )
+                final = monitor(
+                    db,
+                    profile,
+                    page,
+                    tmp_path,
+                    clock.now(),
+                    Panel(clock),
+                    cycle_limit=1,
+                    now=clock.now,
+                )
+                assert final["due_retry_attempts"] == final["due_retry_completed"] == 1
+                assert final["last_cycle"]["post_results"][0]["selection_reason"] == "due_retry"
+                assert seen[3] == 2 and 4 not in seen
+                assert final["pending_candidates"] == 2
+                return
             final = collect_backlog(db, profile, page, tmp_path, Panel(clock), now=clock.now)
             assert seen == [1, 2, 3, 2] and final["pending_candidates"] == 0
             assert final["saved_files"] == 1

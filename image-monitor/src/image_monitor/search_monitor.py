@@ -120,6 +120,7 @@ def _queue_change(db, scope, initial, completed, unavailable, finished):
 
 def _run_gap_turn(db, profile, page, panel, report, now):
     gap = recover_gap(db, profile, page, panel, max_pages=2, now=now)
+    gap["cycle_number"] = report["monitor_cycles"]
     report["last_gap_turn"] = gap
     report["gap_turns"] += 1
     report["gap_pages"] += gap["list_pages"]
@@ -189,6 +190,8 @@ def monitor(
         gap_pages=0,
         gaps_connected=0,
         gap_new_candidates=0,
+        followup_limited_cycles=0,
+        followup_deferred_picks=0,
         followup_pages=0,
         third_pages=0,
         third_new_candidates=0,
@@ -221,7 +224,9 @@ def monitor(
         else:
             count = report.get("pending_candidates")
             pending = f" · 남은 대기 글 {count}건" if count is not None else ""
-        cycle = str(report["monitor_cycles"] + 1)
+        cycle_number = report["monitor_cycles"] + 1
+        prioritize_next_list = not until_session_save and cycle_number != cycle_limit
+        cycle = str(cycle_number)
         if cycle_limit is not None:
             cycle += f"/{cycle_limit}"
         panel.update(
@@ -239,9 +244,9 @@ def monitor(
             prefer_fresh=True,
             session_only=session_only,
             post_timer=post_timer,
-            yield_after_slow_post=not until_session_save
-            and report["monitor_cycles"] + 1 != cycle_limit,
-            reserve_gap_turn=not session_only and (report["monitor_cycles"] + 1) % 3 == 0,
+            yield_after_slow_post=prioritize_next_list,
+            balance_followup_pages=prioritize_next_list,
+            reserve_gap_turn=not session_only and cycle_number % 3 == 0,
             now=now,
             sleep=panel.wait,
             stop_requested=panel.stopped,
@@ -251,10 +256,19 @@ def monitor(
             report["first_list_requests"] += 1
             if previous_first_request is not None:
                 elapsed = (current - previous_first_request).total_seconds()
-                if elapsed >= 0:
-                    report["max_first_list_interval_seconds"] = max(
-                        elapsed, report["max_first_list_interval_seconds"] or 0
-                    )
+                longest = report["max_first_list_interval_seconds"]
+                if elapsed >= 0 and (longest is None or elapsed > longest):
+                    previous = report["last_cycle"]
+                    gap = report.get("last_gap_turn", {})
+                    report["max_first_list_interval_seconds"] = elapsed
+                    report["longest_interval_cycle"] = {
+                        "cycle_number": cycle_number - 1,
+                        "list_pages": previous["list_pages"],
+                        "detail_pages": previous["detail_pages"],
+                        "gap_pages": gap["list_pages"]
+                        if gap.get("cycle_number") == cycle_number - 1
+                        else 0,
+                    }
             previous_first_request = current
         if session_only:
             report["session_filtered_rows"] += turn.get("session_filtered_rows", 0)
@@ -306,6 +320,9 @@ def monitor(
             status = turn["head_check"]
             checks = report["head_checks"]
             checks[status] = checks.get(status, 0) + 1
+        if deferred := turn.get("followup_deferred_picks"):
+            report["followup_limited_cycles"] += 1
+            report["followup_deferred_picks"] += deferred
         report["followup_pages"] += int(turn["list_pages"] >= 2)
         report["third_pages"] += int(turn["list_pages"] >= 3)
         report["third_new_candidates"] += turn.get("third_page", {}).get("new_candidates", 0)

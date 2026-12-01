@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.78 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.78.zip?raw=1)
+[0.5.0-alpha.79 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.79.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 연속 감시 중 한 글의 처리에 60초 이상 걸리면 남은 작업을 보존하고 다음 회차의 최신 목록을 먼저 확인합니다.
+ZIP을 풀고 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. 연속 감시에서 검색 목록을 2~3쪽 읽으면 그 회차의 본문 확인 수를 줄여 다음 최신 목록을 먼저 읽습니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

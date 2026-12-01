@@ -114,6 +114,7 @@ def test_revisit_saved_gap(browser, tmp_path, scenario):
         assert url == profile.url().replace("page=1", f"page={n}")
         hits.append(n)
         if scenario == "monitor_continuous" and n == 2 and 99 not in pages[1]:
+            clock.sleep(1)
             pages[1].insert(0, 99)
         if not failed and (
             (scenario == "monitor_rate_limit" and n == 2)
@@ -185,7 +186,13 @@ def test_revisit_saved_gap(browser, tmp_path, scenario):
                 assert result["gap_pages"] == 6 and result["list_pages"] == 16
                 assert result["gaps_connected"] == 1 and result["remaining_gaps"] == 0
                 assert result["gap_new_candidates"] == 4
-                assert result["max_first_list_interval_seconds"] == 240
+                assert result["max_first_list_interval_seconds"] == 241
+                assert result["longest_interval_cycle"] == {
+                    "cycle_number": 3,
+                    "list_pages": 1,
+                    "detail_pages": 1,
+                    "gap_pages": 2,
+                }
                 assert docs[7] == 99 and docs.count(99) == 1
                 assert result["session_post_saved_files"] >= 1
                 assert hits == [1, 1, 1, 1, 2, 1, 1, 1, 2, 3, 1, 1, 1, 3, 4, 1]

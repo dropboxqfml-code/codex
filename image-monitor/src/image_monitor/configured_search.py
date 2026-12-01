@@ -620,6 +620,7 @@ def preview(
     reserve_gap_turn=False,
     post_timer=time.monotonic,
     yield_after_slow_post=False,
+    balance_followup_pages=False,
     stop_requested=None,
 ):
     """Read the current search under its lease, then collect a bounded set of queued posts."""
@@ -746,6 +747,20 @@ def preview(
                 break
             priority.setdefault(post_id, "queue")
         candidates = priority
+    if balance_followup_pages and result["list_pages"] > 1:
+        # A head check and its follow-ups share four request slots with post visits.
+        post_slots = max(1, 4 - result["list_pages"])
+        if len(candidates) > post_slots:
+            picks = list(candidates.items())[:post_slots]
+            if reserve_gap_turn:
+                # Preserve the oldest-post turn even when follow-ups use the gap slots.
+                oldest_pick = next(
+                    (item for item in candidates.items() if item[1] == "oldest"), None
+                )
+                if oldest_pick and oldest_pick not in picks:
+                    picks[-1] = oldest_pick
+            result["followup_deferred_picks"] = len(candidates) - post_slots
+            candidates = dict(picks)
     return _collect_candidates(
         db,
         profile,
@@ -1415,6 +1430,11 @@ def summary_ko(result):
         if (interval := result.get("max_first_list_interval_seconds")) is not None:
             minutes, seconds = divmod(int(interval), 60)
             text += f" 연속한 첫 쪽 요청 사이 최장 간격은 {minutes}분 {seconds}초였습니다."
+            if cycle := result.get("longest_interval_cycle"):
+                text += (
+                    f" 해당 {cycle['cycle_number']}회차에서 검색 목록 {cycle['list_pages']}쪽, "
+                    f"본문 {cycle['detail_pages']}건, 구간 재확인 {cycle['gap_pages']}쪽입니다."
+                )
         if (work := result.get("max_post_work_seconds")) is not None:
             text += (
                 f" 본문 한 건의 최장 처리 시간은 {work:.1f}초였고, "
@@ -1464,6 +1484,12 @@ def summary_ko(result):
             text += (
                 f" 둘째 쪽 확인 {result['followup_pages']}회, "
                 f"그 쪽에서 새로 등록한 글 {result['followup_new_candidates']}건."
+            )
+        if result.get("followup_limited_cycles"):
+            text += (
+                f" 추가 목록 확인으로 {result['followup_limited_cycles']}회차에서 "
+                f"본문 확인 {result['followup_deferred_picks']}건을 대기열에 남겼습니다"
+                " (회차별 누적)."
             )
         if result.get("third_pages"):
             text += (

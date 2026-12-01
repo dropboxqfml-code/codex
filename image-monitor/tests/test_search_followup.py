@@ -254,6 +254,7 @@ def test_monitor_reaches_third_page_only_through_verified_link(browser, tmp_path
                     Panel(),
                     now=clock.now,
                     session_only=end == "session_collect",
+                    cycle_limit=1 if collecting else None,
                 )
 
         if interrupted:
@@ -381,3 +382,95 @@ def test_session_baseline_preserves_history_and_recovers_real_gaps(browser, tmp_
         assert len(recorded) == out["remaining_gaps"] == 1 + separated
         if separated:
             assert list(map(json.loads, recorded[1])) == [["29", "30"], ["32", "33"]]
+
+
+@pytest.mark.parametrize("session_only", [False, True])
+def test_monitor_shares_post_slots_with_followup_pages(browser, tmp_path, session_only):
+    from datetime import timedelta
+
+    from test_search_backlog import Panel, seed
+
+    from image_monitor.configured_search import summary_ko
+    from image_monitor.search_monitor import monitor
+
+    clock = Clock()
+    start = clock.now()
+    clock.sleep(10)
+    profile = SearchProfile.parse(DEFAULTS)
+    scope = profile.identity()
+    base = "https://gall.dcinside.com/board/view/?id=comic_new6&no="
+    urls = [profile.url().replace("page=1", f"page={n}") for n in range(1, 4)]
+    cycles = [
+        [[20, 19], [18, 10]],
+        [[30], [29], [28, 20]],
+        [[40], [39], [38, 30]],
+        [[50], [49], [48, 40]],
+    ]
+    heads, visits = [], []
+    stamp = "2026.11.29 09:00:01"
+
+    def serve(route):
+        url = route.request.url
+        if url.startswith(base):
+            visits.append((len(heads), int(url.removeprefix(base))))
+            html = (
+                f'<div class="gallview_head"><span class="gall_writer" data-nick="닉"></span>'
+                f'<span class="gall_date" title="{stamp}"></span>'
+                '<span class="title_subject">글</span></div><div class="write_div">본문</div>'
+            )
+        else:
+            index = urls.index(url)
+            if index == 0:
+                heads.append(clock.now())
+            rows = "".join(
+                f'<tr class="ub-content"><td class="gall_num">{post}</td><td class="gall_tit">'
+                f'<a href="{base}{post}">글</a></td><td class="gall_writer">닉</td>'
+                f'<td class="gall_date" title="{stamp}">09:00</td></tr>'
+                for post in cycles[len(heads) - 1][index]
+            )
+            html = f'<table class="gall_list">{rows}</table>'
+            if index < 2:
+                link = f'<a href="{urls[index + 1]}">{index + 2}</a>'
+                html += f'<div class="bottom_paging_box">{link}</div>'
+        route.fulfill(content_type="text/html; charset=utf-8", body=html)
+
+    path = tmp_path / "db"
+    with browser.new_context() as ctx, closing(open_profiles(path)) as db:
+        seed(db, profile, start - timedelta(days=1), [1, 2, 3])
+        with db:
+            db.execute("INSERT INTO search_list_heads VALUES(?,?,0)", (scope, '["10"]'))
+        ctx.route("**/*", serve)
+        report = monitor(
+            db,
+            profile,
+            ctx.new_page(),
+            tmp_path,
+            start,
+            Panel(clock),
+            now=clock.now,
+            session_only=session_only,
+            cycle_limit=4,
+        )
+    assert report["status"] == "monitor_completed" and report["list_pages"] == 11
+    assert report["followup_limited_cycles"] == 3 and report["followup_deferred_picks"] == 5
+    assert "본문 확인 5건을 대기열에" in summary_ko(report)
+    assert [cycle for cycle, _ in visits] == [1, 1, 2, 3, 4, 4, 4]
+    assert report["longest_interval_cycle"] == {
+        "cycle_number": 1,
+        "list_pages": 2,
+        "detail_pages": 2,
+        "gap_pages": 0,
+    }
+    assert report["max_first_list_interval_seconds"] == 240
+    assert [(time - heads[0]).total_seconds() for time in heads] == [0, 240, 480, 720]
+    assert visits[3][1] == (40 if session_only else 2)
+    processed = {post for _, post in visits}
+    assert len(processed) == len(visits)
+    with closing(open_profiles(path)) as db:
+        pending = {
+            int(row[0])
+            for row in db.execute("SELECT post FROM search_candidates WHERE scope=?", (scope,))
+        }
+        expected = {1, 2, 3} | {post for pages in cycles for page in pages for post in page}
+        assert pending == expected - processed
+        assert report["pending_candidates"] == len(pending)

@@ -21,6 +21,13 @@ def _next_page(listing, previous_windows):
     # inspect_list supplies canonical links from this exact gallery, query and filters.
     position = listing["search_pos"]
     links = listing["pagination_candidates"]
+    excluded = listing["counts"]["pagination_excluded"]
+    if listing.get("period_navigation", {}).get("source") == "gallery_empty" and (
+        listing["status"] != "empty"
+        or excluded
+        or any(link["page"] != 1 or link["search_pos"] == position for link in links)
+    ):
+        return None
     later = [
         link for link in links if link["search_pos"] == position and link["page"] > listing["page"]
     ]
@@ -29,7 +36,7 @@ def _next_page(listing, previous_windows):
         return adjacent[0] if len(adjacent) == 1 else None
     # Ignore an unlabelled cursor, a link back to a previous window, or a jump
     # over an adjacent link whose identity could not be validated.
-    if set(listing["counts"]["pagination_excluded"]) - {"current_document", "duplicate"}:
+    if set(excluded) - {"current_document", "duplicate"}:
         return None
     forward = [
         link
@@ -57,6 +64,7 @@ def scan_period(db, profile, page, root, accepted_at, panel, *, now=lambda: date
         detail_pages=0,
         saved_files=0,
         visited_pages=[],
+        empty_pages=0,
         new_candidates=0,
         in_range=0,
         outside=0,
@@ -103,6 +111,8 @@ def scan_period(db, profile, page, root, accepted_at, panel, *, now=lambda: date
             return result | {"status": "list_requires_review"}
         if not listing["rows_complete"]:
             return result | {"status": "partial_page"}
+        if listing["status"] == "empty":
+            result["empty_pages"] += 1
         rows = listing["rows"]
         successor = _next_page(listing, previous_windows)
         boundary = sorted(row["post_id"] for row in rows)

@@ -1,8 +1,10 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.103 Windows 지정 기간 갤러리 페이지 이동 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.103.zip?raw=1)
+[0.5.0-alpha.104 Windows 빈 검색 구간 이동 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.104.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 갤러리 안의 ‘다음 검색’ 이동, 별도 검색 링크 제외와 재개·파일 보존을 확인합니다. [인수인계 문서](../image-monitor/docs/session-handoff.ko.md)
+ZIP을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 빈 갤러리 검색 구간을 지나 다음 구간의 이미지 저장, 중지 후 링크 변경과 새 글 발견을 확인합니다. [인수인계 문서](../image-monitor/docs/session-handoff.ko.md)
+
+[0.5.0-alpha.103 Windows 지정 기간 갤러리 페이지 이동 시험](image-monitor-windows-test-0.5.0-alpha.103.zip?raw=1)
 
 [0.5.0-alpha.102 Windows 지정 기간 목록 수집 시험](image-monitor-windows-test-0.5.0-alpha.102.zip?raw=1)
 

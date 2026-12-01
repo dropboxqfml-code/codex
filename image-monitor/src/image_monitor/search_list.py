@@ -588,6 +588,7 @@ def parse_list_snapshot(
     expected_url: str,
     observed_at: datetime,
     layout_status: str = "unverified",
+    period_pagination=False,
     _capture_date_rows=None,
     search_type=SEARCH_TYPE,
 ) -> dict:
@@ -735,7 +736,17 @@ def parse_list_snapshot(
     elif list_count != 1:
         status = "ambiguous_list"
     elif row_total and empty_count:
-        status = "conflicting_empty_marker"
+        # The gallery renders surveys and ads inside its explicitly empty result table.
+        if (
+            period_pagination
+            and raw.get("period_empty_table") is True
+            and empty_count == 1
+            and not rows
+            and all(recognized_special_row(row) for row in excluded)
+        ):
+            status = "empty"
+        else:
+            status = "conflicting_empty_marker"
     elif row_total:
         status = "observed"
     elif empty_count == 1:
@@ -936,9 +947,14 @@ LIST_DOM_JS = r"""(options) => {
  const candidates=containers.map(table=>{
   budget();
   const tableRows=ownedRows(table);
-  const rows=tableRows.filter(row=>row.matches('tr.ub-content'));
   const empty=table.matches('table.gall_list')?owned(table,'.no_data, .no_result'):[];
-  return {table,tableRows,rows,empty,qualifies:rows.length>0||empty.length>0};
+  const galleryEmpty=options.periodPagination && empty.length===0 &&
+   table.matches('article > .gall_listwrap.list > table.gall_list.empty') && visible(table) &&
+   table.tBodies.length===1 && table.tBodies[0].matches('tbody.listwrap2');
+  const rows=galleryEmpty?tableRows:tableRows.filter(row=>row.matches('tr.ub-content'));
+  const periodEmpty=galleryEmpty && rows.every(row=>row.matches('tr.ub-content.empty_list'));
+  if(galleryEmpty)empty.push(table);
+  return {table,tableRows,rows,empty,periodEmpty,qualifies:rows.length>0||empty.length>0};
  });
  const qualified=candidates.filter(candidate=>candidate.qualifies);
  const selected=qualified.length===1?qualified[0]:null;
@@ -995,10 +1011,19 @@ LIST_DOM_JS = r"""(options) => {
   const current=pager?[...pager.group.querySelectorAll(':scope > em')]:[];
   const pageMatches=current.length===1 && text(current[0],32)===String(options.expectedPage);
   const ownedLinks=pager?[...pager.group.querySelectorAll('a')]:[];
+  // A gallery window without matches omits the current number. Its only
+  // navigation may be the explicit search-window controls on page one.
+  const rangeOnly=pager?.source==='gallery' && selected.periodEmpty &&
+   options.expectedPage===1 && current.length===0 && ownedLinks.length>0 && ownedLinks.length<=2 &&
+   [...pager.group.childNodes].every(n=>n.nodeType===Node.COMMENT_NODE ||
+    (n.nodeType===Node.TEXT_NODE && !n.textContent.trim()) || ownedLinks.includes(n)) &&
+   ownedLinks.every(a=>a.parentElement===pager.group &&
+    ((a.matches('.search_next') && text(a,32)==='다음 검색') ||
+     (a.matches('.search_prev') && text(a,32)==='이전 검색')));
   const verified=pager && visible(pager.group) && ownedLinks.every(visible) &&
-   (pageMatches || (pager.source==='table_sibling' && current.length===0));
+   (pageMatches || rangeOnly || (pager.source==='table_sibling' && current.length===0));
   pageLinks=verified?ownedLinks:[];
-  periodNavigation={source:verified?pager.source:'unverified',
+  periodNavigation={source:verified?(rangeOnly?'gallery_empty':pager.source):'unverified',
    other_links:verified?total-ownedLinks.length:null};
  }
  const navigationKind=link=>{
@@ -1026,6 +1051,7 @@ LIST_DOM_JS = r"""(options) => {
  }
  return {...(galleryName?{gallery_name:galleryName}:{}),
   ...(periodNavigation?{period_navigation:periodNavigation}:{}),
+  ...(selected?.periodEmpty?{period_empty_table:true}:{}),
   document_url:document.URL,list_count:qualified.length,
   list_container_count:containers.length,row_total:allRows.length,
   empty_marker_count:emptyNodes.length,pagination_total:pageLinks.length,diagnostics,
@@ -1134,6 +1160,7 @@ def inspect_list(
             expected_url=expected_url,
             observed_at=observed_at,
             _capture_date_rows=_capture_date_rows,
+            period_pagination=period_pagination,
             search_type=search_type,
         )
         if (

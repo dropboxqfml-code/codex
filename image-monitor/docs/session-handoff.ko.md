@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.103**이다. alpha.102는 사용자 Windows Chrome 인수를 통과했다. alpha.103의 갤러리 페이지 이동은 Windows 결과 대기 중이다. [alpha.103 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.103.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.104**이다. alpha.103은 사용자 Windows Chrome 인수를 통과했다. 빈 검색 구간을 지나는 alpha.104의 Windows 결과를 기다리고 있다. [alpha.104 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.104.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.103 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.104 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -31,6 +31,7 @@
 | alpha.101 | 지정 기간의 묶음 수집에서 본문 작성 시각을 확정할 수 없는 후보를 한 시간 뒤 재시도로 넘긴다. Windows Chrome에서 중지 후 종료일 경계와 남은 후보 처리를 두 경로로 확인했다. |
 | alpha.102 | 지정 기간의 검색 목록에서 인접한 다음 쪽과 ‘다음 검색’ 링크를 따라간다. 마지막으로 확인한 목록 위치를 SQLite에 보관하고, 재개 시 경계가 달라지면 첫 쪽부터 다시 조사한다. |
 | alpha.103 | 실제 갤러리 14쪽에서 별도 검색 영역의 링크 16개가 ‘다음 검색’ 이동을 막는 현상을 재현했다. 지정 기간 수집이 갤러리 검색의 페이지 표시와 이동 링크를 확인하도록 수정했다. |
+| alpha.104 | 빈 결과 표 안에 설문이 있고 현재 쪽 번호 없이 ‘다음 검색’이 나오는 갤러리에서 다음 구간으로 이어간다. 실제 연속 두 구간의 HTML로 이동 방향을 확인했다. |
 
 표에서 실사이트로 명시한 결과와 Windows의 로컬 시험 게시글 결과는 시험 대상이 다르다. 특히 Chrome·Edge의 로컬 이미지 이름 일치만으로 모든 갤러리 이미지의 실사이트 일치를 보장할 수 없다.
 
@@ -46,12 +47,12 @@
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 현재 Windows 인수 시험은 임시 DB와 로컬 시험 글을 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
 
-## alpha.103 시험과 새 세션의 첫 작업
+## alpha.104 시험과 새 세션의 첫 작업
 
-1. **alpha.102 Windows 결과.** `WINDOWS_TEST_RESULT-10266-28713.txt`에서 Chrome 시험 4건이 29.33초에 통과했다. 중지 후 재개한 경우에는 5장, 목록 경계가 바뀐 경우에는 6장을 저장했다. 두 경우 모두 기존 파일을 보존했고 남은 후보는 0건이다. [검증 기록](validation.md)
-2. **alpha.103 변경.** 별도 검색 영역이 함께 있는 페이지에서 갤러리 목록과 같은 영역에 속한 쪽 번호와 ‘다음 검색’을 확인한다. 이전 버전의 조사 위치는 첫 쪽에서 다시 검증하며 저장 파일과 대기 글을 유지한다. 마지막 쪽에서 이동을 검증할 수 없으면 시작일 이전 글 수와 남은 미확인 구간을 표시한다.
-3. **Windows 인수.** ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 새 `gallery` 사례는 2구간 1쪽까지 이동한다. 갤러리 링크 오류, 현재 쪽 불일치, 이동 영역 중복, 숨은 링크 사례는 첫 쪽에서 멈춘다. 새 다섯 사례 모두 남은 본문 후보 1건과 미확인 구간 1개를 보존한다. 성공 표시는 `9 passed`와 `RESULT: PERIOD_PAGER`다.
-4. **다음 조사.** 실제 사이트에서 기간의 시작 또는 전체 결과의 끝을 입증할 수 있는 표시를 확인한다. 날짜가 섞인 페이지, 글 이동, 다음 링크 부재, 남은 미확인 구간, 재시도 예정 후보가 있는 경우를 포함한다. ‘지정일부터 계속’은 과거 조사와 새 글 감시의 재개를 함께 검증해야 한다.
+1. **alpha.103 Windows 결과.** `WINDOWS_TEST_RESULT-17901-25431.txt`에서 36.47초에 9건이 통과했다. 정상 갤러리에서 두 번째 검색 구간에 도달했고, 링크나 쪽 번호를 확인할 수 없는 네 경우에는 첫 쪽에서 멈췄다. 다섯 사례 모두 대기 후보 1건과 미확인 구간 1개가 보존됐다. [검증 기록](validation.md)
+2. **alpha.104 변경.** 갤러리 검색의 빈 결과 표와 그 목록의 페이지 이동 영역을 함께 확인한다. 표 안에 일반 글이 없고 ‘다음 검색’의 주소와 방향이 명확할 때 다음 구간을 읽는다. 같은 구간에 글이 생기거나 재개 시 다음 주소가 달라지면 첫 쪽부터 다시 확인한다. 빈 검색 구간의 수는 실행 결과에 표시한다.
+3. **Windows 인수.** ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 새 `resume`과 `changed_link`는 빈 구간 두 쪽을 지나고, `new_post`는 새 글을 대기열에 보존한 뒤 첫 쪽부터 재개한다. 세 경우 모두 최종 저장 1장과 대기 0건이 기준이다. 모호한 경우 열 가지는 첫 쪽에서 멈춘다. 성공 표시는 `22 passed`와 `RESULT: PERIOD_EMPTY_WINDOWS`다.
+4. **다음 조사.** 빈 결과 표는 현재 검색 구간에 대한 근거다. 전체 기간의 자동 완료에는 사이트가 마지막 구간이나 시작일 경계를 명시하는 독립적인 근거가 필요하다. 이후 ‘지정일부터 계속’의 과거 조사와 새 글 감시 재개도 함께 검증한다.
 
 alpha.102의 GitHub Windows 전체 회귀에는 `partial_post` 실패 한 건이 남아 있다. 게시글 일부를 저장한 뒤 전경이 바뀌는 시험에서 본문 이미지 판정이 보류됐다. [Windows 회귀 기록](https://github.com/dropboxqfml-code/codex/actions/runs/46633869979)
 

@@ -1549,6 +1549,8 @@ def summary_ko(result):
         if visited := result["visited_pages"]:
             route = " → ".join(f"{item['window']}구간 {item['page']}쪽" for item in visited)
             text += f" 확인한 목록 {route}."
+        if empty_pages := result.get("empty_pages"):
+            text += f" 일반 글이 없는 검색 목록 {empty_pages}쪽을 확인했습니다."
         if status == "period_unconfirmed" and "last_page_evidence" in result:
             evidence = result["last_page_evidence"]
             if evidence["navigation"]["source"] == "unverified":

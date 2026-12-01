@@ -90,9 +90,9 @@ goto new_log
 
 :period_resume_arguments
 if not "%~2"=="" exit /b 2
-set "CHECK_LABEL=Chrome fixed-period gallery pagination, date boundaries and queue resume"
+set "CHECK_LABEL=Chrome fixed-period empty search windows, gallery pagination and resume"
 set "PERIOD_RESUME=1"
-set "WATCH_RESULT=PERIOD_PAGER"
+set "WATCH_RESULT=PERIOD_EMPTY_WINDOWS"
 set "WATCH_EXIT_CODE="
 goto new_log
 
@@ -768,11 +768,11 @@ goto finish_watch_result
 
 :start_period_resume
 echo Checking fixed-period page traversal and queue resume in background Chrome...
->>"%LOG_FILE%" echo STAGE: period_pager
-"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m pytest -v -s tests/test_period_resume.py tests/test_period_scan.py::test_period_search_pages tests/test_period_scan.py::test_period_gallery_pager >>"%LOG_FILE%" 2>&1
+>>"%LOG_FILE%" echo STAGE: period_empty_windows
+"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m pytest -v -s tests/test_period_resume.py tests/test_period_scan.py::test_period_search_pages tests/test_period_scan.py::test_period_gallery_pager tests/test_period_empty.py >>"%LOG_FILE%" 2>&1
 set "WATCH_EXIT_CODE=%ERRORLEVEL%"
 if not "%WATCH_EXIT_CODE%"=="0" goto finish_watch_result
-findstr /c:"9 passed" "%LOG_FILE%" >nul
+findstr /c:"22 passed" "%LOG_FILE%" >nul
 if errorlevel 1 set "WATCH_EXIT_CODE=1"
 goto finish_watch_result
 

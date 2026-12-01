@@ -33,7 +33,7 @@ PENDING = """FROM image_collection_results c
 
 
 def _body_snapshot(page, url, now):
-    """Read the card positions before binding the native UI or scrolling any image."""
+    """Read body positions and exclusion evidence before native UI binding or scrolling."""
     if validate_post_url(page.url)["canonical_url"] != url:
         return {}
     raw = page.locator(".write_div").evaluate(RAW_JS, timeout=15000)
@@ -42,17 +42,18 @@ def _body_snapshot(page, url, now):
     return parse_snapshot(raw, expected_url=url, observed_at=now())
 
 
-def _preview_references(post):
+def _excluded_references(post):
     # No decode was requested. Regular occurrences are pending in this snapshot.
     regular_orders = {}
     for image in post.get("pending_images", ()):
         regular_orders.setdefault(image["display_url"], image["body_order"])
     return {
-        (post["published_at"], image["body_order"], image["display_url"]): regular_orders.get(
-            image["display_url"]
+        (post["published_at"], image["body_order"], image["display_url"]): (
+            image["reason"],
+            regular_orders.get(image["display_url"]),
         )
         for image in post.get("excluded_images", ())
-        if image["reason"] == "post_link_preview" and post["published_at"] and image["display_url"]
+        if post["published_at"] and image["display_url"]
     }
 
 
@@ -178,15 +179,20 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
         try:
             result["stage"] = "image_inspection"
             post = _body_snapshot(page, url, now)
-            previews = _preview_references(post)
+            exclusions = _excluded_references(post)
             ui = None
             for index, (*target, order) in enumerate(targets):
                 check_body_server_wait(post, waits)
                 # If the same source also appears as a regular photo, revalidate
                 # that occurrence before saving it with the normal filename rules.
-                current_order = previews.get((target[6], order, target[3]), order)
-                if current_order is None and order is not None:
-                    outcome = "excluded_link_preview"
+                reason, current_order = exclusions.get((target[6], order, target[3]), (None, order))
+                if reason and current_order is None:
+                    # Preserve the outcome already recorded for post link cards in older DBs.
+                    outcome = (
+                        "excluded_link_preview"
+                        if reason == "post_link_preview"
+                        else f"excluded_{reason}"
+                    )
                 else:
                     if ui is None:
                         ui = bind()
@@ -203,7 +209,7 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                         root,
                         now,
                     )
-                if outcome in {"body_saved", "already_saved", "excluded_link_preview"}:
+                if outcome in {"body_saved", "already_saved"} or outcome.startswith("excluded_"):
                     try:
                         _finish_hold(db, scope, post_id, target[2], order, current_order, outcome)
                     except sqlite3.Error as error:

@@ -552,3 +552,112 @@ def test_name_recovery_image_server_wait(browser, tmp_path, monkeypatch, case):
                 }
             )
         )
+
+
+@pytest.mark.parametrize(
+    "case", ["ads_icons_links", "videos_comments_cards", "regular_copy", "changed_post"]
+)
+def test_legacy_held_image_exclusions(browser, tmp_path, monkeypatch, case):
+    from image_monitor.name_trial import run_name_trial
+    from image_monitor.recorded_save import run_recorded_save
+
+    clock = Clock()
+    profile = SearchProfile.parse(DEFAULTS)
+    url = "https://gall.dcinside.com/board/view/?id=comic_new6&no=17"
+    assets = fixture_assets("Excluded held images")
+    mime, html = assets["/post"]
+    leaves = ["render-first.png", "render-photo.jpg", "render-animation.gif"]
+    if case == "videos_comments_cards":
+        wrappers = ['div class="video_wrap"', 'div class="comment_wrap"', 'a class="og-wrap"']
+        reasons = ["excluded_video_content", "excluded_comment_content", "excluded_link_preview"]
+        labels = ["동영상 영역", "댓글 영역", "게시글 링크 미리보기"]
+    else:
+        wrappers = ["div data-ad", 'span class="written_dccon"', 'a href="https://youtu.be/video"']
+        reasons = [
+            "excluded_irrelevant_body_content",
+            "excluded_body_dccon",
+            "excluded_external_link_preview",
+        ]
+        labels = ["광고·프로필 등", "디시콘", "외부 링크 미리보기"]
+    pictures = "".join(
+        f'<{wrapper}><img src="/{leaf}"></{wrapper.split()[0]}>'
+        for wrapper, leaf in zip(wrappers, leaves, strict=True)
+    )
+    if case == "regular_copy":
+        pictures += '<img src="/render-first.png">'
+    assets["/post"] = (
+        mime,
+        html.partition(b'<div class="write_div">')[0]
+        + ('<div class="write_div">' + pictures + "</div></html>").encode(),
+    )
+    ui = MagicMock(spec=WindowsUI)
+    ui.read_image_name.return_value = "같은 본문 사진.PNG"
+    bind = MagicMock(return_value=ui)
+    path = tmp_path / "db"
+    with serve_fixtures(assets) as (origin, hits), browser.new_context() as ctx:
+        page = ctx.new_page()
+        page.add_init_script("document.addEventListener('contextmenu', e=>e.preventDefault())")
+        monkeypatch.setattr(
+            name_recovery,
+            "reference_browser",
+            lambda *_: nullcontext((LocalPage(page, url, origin), bind)),
+        )
+
+        def run(db):
+            return name_recovery.recover_names(
+                db, profile, None, tmp_path, now=clock.now, sleep=clock.sleep
+            )
+
+        with closing(open_profiles(path)) as db:
+            with db:
+                seed_name_holds(db, origin, profile.identity(), url, clock, "name_unresolved")
+                if case == "changed_post":
+                    db.execute("UPDATE inspected_posts SET published='2026-11-13T10:20:30+09:00'")
+            result = run(db)
+            assert result["status"] == "recovery_checked", result
+            if case == "changed_post":
+                assert result["recovery_counts"] == {"reference_changed": 3}
+                assert result["remaining_name_holds"] == 3 and result["saved_files"] == 0
+                ui.read_image_name.assert_not_called()
+                return
+            if case == "regular_copy":
+                ui.read_image_name.assert_called_once()
+                reasons[0] = "body_saved"
+                labels = labels[1:]
+                photo = (
+                    tmp_path
+                    / "saved-images"
+                    / "normal-comic_new6"
+                    / "post-17"
+                    / "image-4"
+                    / "같은 본문 사진.PNG"
+                )
+                assert photo.read_bytes() == assets["/render-first.png"][1]
+            else:
+                bind.assert_not_called()
+                assert not (tmp_path / "saved-images").exists()
+            assert all(label in summary_ko(result) for label in labels)
+            assert result["remaining_name_holds"] == 0
+            assert result["recovery_counts"] == dict.fromkeys(reasons, 1)
+        with closing(open_profiles(path)) as db:
+            assert run(db)["status"] == "no_deferred_names"
+            if case != "regular_copy":
+                assert run_name_trial(db, profile, None, tmp_path)["status"] == "no_recorded_image"
+                with db:
+                    db.execute("""INSERT INTO image_name_checks
+                        SELECT scope,post,stable_key,browser,observed,
+                               '옛 이름.png',NULL,'{}','match'
+                        FROM search_body_images""")
+                assert (
+                    run_recorded_save(db, profile, None, tmp_path)["status"] == "no_name_reference"
+                )
+            assert hits.count("/post") == 1
+        print(
+            json.dumps(
+                {
+                    "case": case,
+                    "saved": result["saved_files"],
+                    "outcomes": result["recovery_counts"],
+                }
+            )
+        )

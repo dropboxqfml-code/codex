@@ -1506,6 +1506,16 @@ def summary_ko(result):
                 )
         if result["status"] in {"waiting", "server_wait"} and result.get("next_request_kst"):
             stop = f" 다음 요청 가능 시각 {result['next_request_kst']} (한국 시간)."
+        exclusions = {
+            (
+                "post_link_preview"
+                if key == "excluded_link_preview"
+                else key.removeprefix("excluded_")
+            ): count
+            for key, count in counts.items()
+            if key.startswith("excluded_")
+        }
+        excluded = " " + _excluded_summary(exclusions) if exclusions else ""
         missing = (
             f"원문을 열 수 없는 글 {result['unavailable_posts']}건에서 "
             f"이름 보류 {counts['post_unavailable']}장 제외, "
@@ -1515,8 +1525,7 @@ def summary_ko(result):
         return (
             f"{messages[result['status']]} 이번에 새로 저장 {result['saved_files']}장, "
             f"기존 파일 확인 {counts.get('already_saved', 0)}장, "
-            f"게시글 링크 미리보기 제외 {counts.get('excluded_link_preview', 0)}장, "
-            f"{missing}이 검색에 남은 이름 보류 {result['remaining_name_holds']}장.{stop}"
+            f"{missing}이 검색에 남은 이름 보류 {result['remaining_name_holds']}장.{excluded}{stop}"
         )
     if "monitor_cycles" in result:
         reason = (

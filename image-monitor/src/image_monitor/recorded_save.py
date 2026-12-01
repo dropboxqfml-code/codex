@@ -281,7 +281,9 @@ def run_recorded_save(
                   p.published, i.body_order, n.dialog_text, n.filter_extension
            FROM image_name_checks n JOIN search_body_images i USING(scope,post,stable_key,browser)
            JOIN inspected_posts p USING(scope,post)
+           LEFT JOIN image_collection_results c USING(scope,post,stable_key,browser)
            WHERE n.scope=? AND n.browser=? AND p.decision='in_range'
+             AND COALESCE(c.outcome,'') NOT GLOB 'excluded_*'
            ORDER BY n.checked DESC,i.post,i.body_order LIMIT 1""",
         (profile.identity(), profile.browser),
     ).fetchone()

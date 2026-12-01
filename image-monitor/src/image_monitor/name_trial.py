@@ -243,7 +243,7 @@ def _reference_row(db, scope, browser, saved_file, now):
            FROM search_body_images i JOIN inspected_posts p USING(scope,post)
            LEFT JOIN image_collection_results c USING(scope,post,stable_key,browser)
            WHERE i.scope=? AND i.browser=? AND p.decision='in_range'
-             AND COALESCE(c.outcome,'') <> 'excluded_link_preview' AND NOT EXISTS (
+             AND COALESCE(c.outcome,'') NOT GLOB 'excluded_*' AND NOT EXISTS (
              SELECT 1 FROM image_name_checks n WHERE n.scope=i.scope AND n.post=i.post
              AND n.stable_key=i.stable_key AND n.browser=i.browser)
            ORDER BY CASE WHEN c.outcome IN ('name_unresolved','name_format_mismatch') THEN 0

@@ -4,11 +4,13 @@
 
 ZIP을 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 여러 쪽의 겹친 결과, 중지 후 재개와 검색 위치 변경을 시험합니다. 통과 표시는 `76 passed`와 `RESULT: PERIOD_DATE_RESUME`입니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)
 
+alpha.109 배포 ZIP의 Linux Chromium 인수 시험 76건이 223.61초에 통과했다. 설정 화면·대기열·목록 이동·배포 관련 추가 회귀 161건도 통과했다. 중지 후 재개 사례에서는 3쪽을 대조해 4·5쪽으로 이어갔고 기존 파일을 보존했다. 실제 coffee 갤러리의 두 쪽 HTML을 재생하면 목록 40건 중 5건이 겹쳐 고유 후보 35건을 등록했다. DB를 다시 열어 2쪽을 대조했을 때 추가 등록은 0건이었다. alpha.108의 DB를 새 버전으로 동시에 세 번 열었을 때 기존 대기 글·재시도 시각·순차 조사 위치가 보존됐다.
+
 [0.5.0-alpha.108 Windows 종료일 빠른 이동 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.108.zip?raw=1)
 
 ZIP을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 종료일의 검색 위치 조회, 해당 쪽의 본문·이미지 수집과 기존 위치 보존을 시험합니다. 통과 표시는 `67 passed`와 `RESULT: PERIOD_DATE_POSITION`입니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)
 
-배포 ZIP을 새 폴더에 풀어 Linux Chromium에서 인수 시험 67건을 실행했고 181.22초에 모두 통과했다. 목록 주소, 감시 계획, 요청 대기와 대기열 관련 회귀 137건도 통과했다. [Windows 전체 회귀](https://github.com/dropboxqfml-code/codex/actions/runs/46681537602)
+배포 ZIP을 새 폴더에 풀어 Linux Chromium에서 인수 시험 67건을 실행했고 181.22초에 모두 통과했다. 목록 주소, 감시 계획, 요청 대기와 대기열 관련 회귀 137건도 통과했다. GitHub Windows 전체 회귀는 4,389건 통과·8건 건너뜀이었고 Chrome 전경·저장 시험은 10건 통과했다. [Windows 전체 회귀](https://github.com/dropboxqfml-code/codex/actions/runs/46681537602)
 
 [0.5.0-alpha.107 Windows 마이너·미니 갤러리 검색 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.107.zip?raw=1)
 

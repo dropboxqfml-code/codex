@@ -104,6 +104,7 @@ class Clock:
         ("저장된 대기 글만 최대 10건 수집", "collect_gap_retries"),
         ("보류 이미지 저장명 복구", "recover_names"),
         ("최대 3개 글의 저장명 복구", "recover_names_batch"),
+        ("지정 기간 목록 이어서 수집", "scan_period"),
     ],
 )
 def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, button, count):
@@ -142,6 +143,8 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
             )
             page.locator("[name=keyword]").fill("테스트")
             page.locator("[name=search]").select_option("search_name")
+            if count == "scan_period":
+                expect(page.locator("#period-scan")).to_be_hidden()
             page.locator("[name=mode]").select_option("period")
             page.locator("[name=start]").fill("2026-11-25")
             page.locator("[name=end]").fill("2026-11-29")
@@ -554,6 +557,19 @@ def test_upgrade_requeues_only_pre_inventory_positive_posts_once(tmp_path):
         ({"status": "saved_bytes_changed"}, 2),
         ({"status": "saved_file_missing"}, 2),
         ({"status": "setup_failed"}, 2),
+    ]
+    + [
+        (
+            dict(
+                status=status,
+                stage="period_list",
+                visited_pages=[{"window": 1, "page": 2}],
+                new_candidates=1,
+                pending_candidates=1,
+            ),
+            0,
+        )
+        for status in ("period_page_limit", "period_restart", "period_unconfirmed")
     ],
 )
 def test_search_setup_exit_code_matches_report(result, expected, tmp_path, monkeypatch, capsys):

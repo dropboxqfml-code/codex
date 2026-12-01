@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.101**이다. **alpha.100 Windows Chrome 인수 통과**, alpha.101의 지정 기간 재개 시험은 **Windows 결과 대기**다. [alpha.101 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.101.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.102**이다. alpha.101은 사용자 Windows Chrome 시험을 통과했고, alpha.102의 여러 쪽 목록 수집은 Windows 결과 대기 중이다. [alpha.102 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.102.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.101 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.102 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -28,7 +28,8 @@
 | alpha.96~97 | 서로 다른 글을 한 브라우저에서 최대 세 건 복구한다. Windows에서 네 글을 3+1건으로 처리했고 기존 파일을 보존했다. 두 검색에 이미 보류돼 있던 이미지가 일치하면 함께 완료한다. alpha.97에서는 겹친 17·20번 글에 두 검색의 발견 기록 네 건이 남았고, 우클릭은 글마다 한 번이었다. |
 | alpha.98~99 | 첫 검색에서 저장을 마친 뒤 다른 검색어가 같은 글을 발견하는 경로를 추가했다. 브라우저 종류·버전, 원문·본문 이미지 정보, 확인한 파일명, 현재 응답과 디스크 파일의 SHA-256을 대조한다. alpha.98 ZIP 로컬 회귀는 213건 통과·3건 건너뜀이다. alpha.98 Windows에서는 첫 복구가 중단됐다. alpha.99에서 저장 창 준비 대기와 중단 진단을 보강했고, 사용자 Windows에서 정상 재사용 세 장을 확인했다. |
 | alpha.100 | 같은 주소의 응답 내용 변경·저장 파일 누락 등 기존 파일 재사용 보류 사유를 표시한다. Windows Chrome에서 응답 변경·파일 누락 각각 재사용 2장·보류 1장·추가 저장 0장을 확인했다. |
-| alpha.101 | 지정 기간의 묶음 수집에서 본문 작성 시각을 확정할 수 없는 후보를 한 시간 뒤 재시도로 넘긴다. 중지 후 종료일 경계와 남은 후보 처리를 두 경로로 시험한다. |
+| alpha.101 | 지정 기간의 묶음 수집에서 본문 작성 시각을 확정할 수 없는 후보를 한 시간 뒤 재시도로 넘긴다. Windows Chrome에서 중지 후 종료일 경계와 남은 후보 처리를 두 경로로 확인했다. |
+| alpha.102 | 지정 기간의 검색 목록에서 인접한 다음 쪽과 ‘다음 검색’ 링크를 따라간다. 마지막으로 확인한 목록 위치를 SQLite에 보관하고, 재개 시 경계가 달라지면 첫 쪽부터 다시 조사한다. |
 
 표에서 실사이트로 명시한 결과와 Windows의 로컬 시험 게시글 결과는 시험 대상이 다르다. 특히 Chrome·Edge의 로컬 이미지 이름 일치만으로 모든 갤러리 이미지의 실사이트 일치를 보장할 수 없다.
 
@@ -40,16 +41,16 @@
 | 새 글 감시, 공통 요청 간격·서버 대기, 구간 재개 | [감시 실행기](../src/image_monitor/search_monitor.py), [미확인 구간](../src/image_monitor/search_gap.py) |
 | 본문 이미지 선별, 응답 바이트와 파일 검증 | [본문 검사](../src/image_monitor/dcinside.py), [응답 관찰](../src/image_monitor/image_responses.py), [파일 저장](../src/image_monitor/recorded_save.py) |
 | 저장명 보류, 실제 메뉴·저장 창, Windows 인수 | [보류 복구](../src/image_monitor/name_recovery.py), [본문 우클릭](../src/image_monitor/native_body.py), [Windows UI](../src/image_monitor/native_ui.py), [재사용 시험](../tests/test_late_name_reuse.py) |
-| 지정 기간·재개 인수 | [날짜와 대기열](../src/image_monitor/configured_search.py), [중지·재개 시험](../tests/test_period_resume.py) |
+| 지정 기간·재개 인수 | [날짜와 대기열](../src/image_monitor/configured_search.py), [중지·재개 시험](../tests/test_period_resume.py), [여러 쪽 수집](../src/image_monitor/period_scan.py), [목록 재개 시험](../tests/test_period_scan.py) |
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 현재 Windows 인수 시험은 임시 DB와 로컬 시험 글을 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
 
-## alpha.101 시험과 새 세션의 첫 작업
+## alpha.102 시험과 새 세션의 첫 작업
 
-1. **alpha.100 인수 결과.** 사용자 TXT `WINDOWS_TEST_RESULT-5126-19010.txt`에서 버전과 두 사례를 확인했다. 각 첫 검색에서 PNG·JPEG·GIF 세 장을 우클릭으로 저장했다. 두 번째 검색은 재사용 2장·추가 저장 0장·보류 1장·발견 기록 6건이었다. 보류 사유는 각각 `response_changed`와 `saved_file_missing`이었다. Windows Chrome에서 43.32초에 `2 passed, 1 warning`과 `RESULT: LATE_NAME_REUSE_HOLDS`가 기록됐다. [이전 실험과 상세 수치](validation.md)
-2. **alpha.101 인수 대기.** ZIP의 `TEST_PERIOD_RESUME.cmd`를 한 번 실행한다. 한국 시간 11월 27~28일로 설정한 감시에서 글 다섯 건을 발견하고 첫 저장 후 중지한다. DB와 브라우저를 다시 열어 연속 감시(`monitor`)와 대기 글 수집(`backlog`)으로 각각 재개한다. 목록의 시각은 다섯 건 모두 기간 안이며, 최종 판정에는 원문 시각을 사용한다.
-3. **새 TXT에서 확인할 값.** 각 사례에서 중지 직후 대기 4건, 재개 후 날짜 미확정 1건만 대기, 이른 재시도에서 본문 요청 0건, 예약 시각 이후 대기 0건이어야 한다. 102번(시작일 자정), 105번(종료일 마지막 초), 103번(재시도 후 기간 내)의 파일 세 장과 첫 파일 보존을 확인한다. 101번(시작 직전)과 104번(종료일 다음 자정)은 기간 밖이다. 성공 표시는 `2 passed`와 `RESULT: PERIOD_RESUME`다. 실패 시 마지막 phase, 방문 순서, 남은 후보 수와 pytest 단언을 확인한다.
-4. **이후 과제.** 이번 인수는 이미 발견한 후보의 재개와 날짜 경계를 다룬다. 지정 기간 전체의 자동 완료에는 실제 다음 쪽 링크, 재시작 후 경계 글의 겹침, 미확인 구간과 남은 후보를 함께 확인하는 인수가 남아 있다. 이어서 ‘지정일부터 계속’의 과거 조사와 새 글 감시 동시 재개, 단일 갤러리 장시간 운용, 공통 장애 복구, Edge 실사이트 저장 비교를 진행한다.
+1. **alpha.101 사용자 인수.** `WINDOWS_TEST_RESULT-7915-23109.txt`는 Windows Chrome에서 16.24초에 `2 passed`와 `RESULT: PERIOD_RESUME`로 끝났다. 연속 감시와 대기 글 수집 모두 대기 4→1→0건, 총 3장 저장, 첫 파일 보존을 확인했다. 날짜가 불분명한 103번은 예약 전에는 다시 열지 않았고, 재시도 후 기간 안으로 확정했다. [검증 기록](validation.md)
+2. **alpha.102 시작 방법.** 사용자 시험은 ZIP의 `TEST_PERIOD_RESUME.cmd` 한 번으로 실행한다. 기존 날짜 경계 두 사례와 여러 쪽 목록 두 사례를 실행한다. 일반 설정 화면에서는 ‘지정 기간만’에서 **지정 기간 목록 이어서 수집**을 누른다. 한 번에 재개 위치 확인을 포함해 최대 3쪽을 읽고, 같은 검색에서 이미 발견한 본문 후보를 최대 10건 처리한다.
+3. **새 TXT의 기준.** `interrupted`는 첫 구간 2쪽에서 멈추고 같은 쪽을 다시 확인한 뒤 3쪽과 ‘다음 검색’ 구간으로 이어진다. 최종 저장 5장이다. `changed`는 저장해 둔 3쪽의 경계 글이 달라 `period_restart`를 남기고 새 후보를 보존한다. 첫 쪽부터 재개한 뒤 최종 저장 6장이다. 두 사례 모두 대기 0건, 기존 파일 보존, `period_unconfirmed`가 기준이다. 마지막 시험 페이지에는 신뢰할 수 있는 다음 링크가 없다. 성공 표시는 `4 passed`와 `RESULT: PERIOD_SCAN`이다.
+4. **다음 인수 과제.** 지정 기간 전체의 자동 완료에 필요한 목록 끝 또는 시작일 이전 경계의 근거를 확인한다. 날짜가 섞인 페이지, 중지 후 달라진 목록, 기존 미확인 구간, 미처리·재시도 후보를 함께 다룬다. 이후 ‘지정일부터 계속’의 과거 조사와 새 글 감시 동시 재개를 검증한다.
 
 새 세션에 전달할 문장 — **“dropboxqfml-code/codex의 artifacts/image-monitor-native-probe-20261114 브랜치에서 image-monitor/docs/session-handoff.ko.md를 먼저 읽고, 첨부한 최신 Windows TXT를 대조해 이어서 개발해.”**
 

@@ -90,9 +90,9 @@ goto new_log
 
 :period_resume_arguments
 if not "%~2"=="" exit /b 2
-set "CHECK_LABEL=Chrome fixed-period date boundaries and queue resume"
+set "CHECK_LABEL=Chrome fixed-period page traversal, date boundaries and queue resume"
 set "PERIOD_RESUME=1"
-set "WATCH_RESULT=PERIOD_RESUME"
+set "WATCH_RESULT=PERIOD_SCAN"
 set "WATCH_EXIT_CODE="
 goto new_log
 
@@ -767,12 +767,12 @@ goto finish_watch_result
 
 
 :start_period_resume
-echo Checking fixed-period queue resume in background Chrome...
->>"%LOG_FILE%" echo STAGE: period_resume
-"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m pytest -v -s tests/test_period_resume.py >>"%LOG_FILE%" 2>&1
+echo Checking fixed-period page traversal and queue resume in background Chrome...
+>>"%LOG_FILE%" echo STAGE: period_scan
+"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m pytest -v -s tests/test_period_resume.py tests/test_period_scan.py::test_period_search_pages >>"%LOG_FILE%" 2>&1
 set "WATCH_EXIT_CODE=%ERRORLEVEL%"
 if not "%WATCH_EXIT_CODE%"=="0" goto finish_watch_result
-findstr /c:"2 passed" "%LOG_FILE%" >nul
+findstr /c:"4 passed" "%LOG_FILE%" >nul
 if errorlevel 1 set "WATCH_EXIT_CODE=1"
 goto finish_watch_result
 

@@ -172,6 +172,10 @@ def open_profiles(path):
             scope TEXT NOT NULL, browser TEXT NOT NULL, post TEXT NOT NULL,
             retry_after_utc TEXT NOT NULL, PRIMARY KEY(scope,browser,post)
         );
+        CREATE TABLE IF NOT EXISTS period_scan_progress (
+            scope TEXT PRIMARY KEY, page INTEGER NOT NULL, search_pos TEXT,
+            boundary TEXT NOT NULL, previous_windows TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS search_list_heads (
             scope TEXT PRIMARY KEY, posts TEXT NOT NULL, unresolved INTEGER NOT NULL DEFAULT 0
         );
@@ -620,6 +624,21 @@ def _check_head(
     return True
 
 
+def start_search(db, profile, accepted_at):
+    key = profile.identity()
+    with db:
+        db.execute(
+            "INSERT OR IGNORE INTO search_profiles VALUES (?,?)", (key, accepted_at.isoformat())
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO preferences VALUES ('last',?)",
+            (json.dumps(asdict(profile), ensure_ascii=False),),
+        )
+    return datetime.fromisoformat(
+        db.execute("SELECT started FROM search_profiles WHERE scope=?", (key,)).fetchone()[0]
+    )
+
+
 def preview(
     db,
     profile,
@@ -643,16 +662,7 @@ def preview(
     if batch and collect_root is None:
         raise ValueError("Batch collection requires an output directory")
     key = profile.identity()
-    started = accepted_at or now()
-    with db:
-        db.execute("INSERT OR IGNORE INTO search_profiles VALUES (?,?)", (key, started.isoformat()))
-        db.execute(
-            "INSERT OR REPLACE INTO preferences VALUES ('last',?)",
-            (json.dumps(asdict(profile), ensure_ascii=False),),
-        )
-    started = datetime.fromisoformat(
-        db.execute("SELECT started FROM search_profiles WHERE scope=?", (key,)).fetchone()[0]
-    )
+    started = start_search(db, profile, accepted_at or now())
     bounds = profile.bounds(started)
     result = dict(
         version=PUBLIC_VERSION,
@@ -1384,12 +1394,17 @@ def run_setup(work_root: Path):
                 if cycles in backlog_actions or cycles in {
                     *MONITOR_LIMITS,
                     "recover_gap",
+                    "scan_period",
                 }:
                     from image_monitor.search_monitor import monitor, status_window
 
                     with status_window(
                         driver, executables[profile.browser], activity=cycles
                     ) as panel:
+                        if cycles == "scan_period":
+                            from image_monitor.period_scan import scan_period
+
+                            return scan_period(db, profile, page, work_root, accepted_at, panel)
                         if cycles == "recover_gap":
                             from image_monitor.search_gap import recover_gap
 
@@ -1519,6 +1534,26 @@ def summary_ko(result):
         messages["server_wait"] = (
             f"본문 이미지 서버의 HTTP {result['image_http_status']} 응답으로 대기합니다."
         )
+    if result.get("stage") == "period_list":
+        scan_messages = {
+            "period_page_limit": "목록 확인 한도에 도달했습니다. 같은 설정으로 이어갈 수 있습니다.",
+            "period_unconfirmed": "다음 쪽을 확인하지 못했습니다. 기간은 부분 확인 상태입니다.",
+            "period_restart": "지난 경계 글이 달라졌습니다. 다음 조사는 첫 쪽에서 시작합니다.",
+            "cancelled": "지정 기간 조사를 중지했습니다.",
+        }
+        status = result.get("scan_status", result["status"])
+        text = scan_messages.get(status) or messages[status]
+        if visited := result["visited_pages"]:
+            route = " → ".join(f"{item['window']}구간 {item['page']}쪽" for item in visited)
+            text += f" 확인한 목록 {route}."
+        text += f" 신규 후보 {result['new_candidates']}건."
+        if result.get("resumed"):
+            text += " 저장한 목록 위치를 재확인했습니다."
+        if "collection" in result:
+            return text + " " + summary_ko(result["collection"])
+        if status in {"waiting", "server_wait"} and "next_request_kst" in result:
+            text += f" 다음 요청 가능 시각 {result['next_request_kst']} (한국 시간)."
+        return text + f" 남은 본문 후보 {result['pending_candidates']}건."
     if result.get("stage") == "gap_list":
         gap_messages = {
             "no_open_gap": "이 검색에는 재확인할 구간이 없습니다.",

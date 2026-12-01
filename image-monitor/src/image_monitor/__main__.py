@@ -50,7 +50,7 @@ def main() -> int:
         "watch-demo", help="Create a local synthetic watch demo; no network or native UI"
     )
     watch_demo_parser.add_argument("--db", type=Path, required=True)
-    setup = commands.add_parser("search-setup", help="Configure a bounded first-page search")
+    setup = commands.add_parser("search-setup", help="Configure gallery image collection")
     setup.add_argument("--work-root", type=Path, required=True)
     monitor = commands.add_parser(
         "monitor", help="Open the local list-monitoring screen; start watching explicitly"
@@ -196,6 +196,9 @@ def main() -> int:
                 "gap_seeking",
                 "gap_unconfirmed",
                 "gap_restart",
+                "period_page_limit",
+                "period_restart",
+                "period_unconfirmed",
                 "no_connected_gap",
                 "queue_empty",
                 "queue_deferred",

@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.83 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.83.zip?raw=1)
+[0.5.0-alpha.84 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.84.zip?raw=1)
 
-이번 Windows 시험은 ZIP을 풀고 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`를 실행하세요. 이미지 10장의 응답 읽기 실패와 저장 공간 부족을 각각 재현해 재시작 후 남은 파일이 저장되는지 확인합니다.
+이번 Windows 시험은 ZIP을 풀고 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`를 실행하세요. 응답 읽기 실패, 저장 공간 부족, 시험 프로세스 강제 종료 후 각각 기존 6장을 보존하고 남은 4장만 쓰는지 확인합니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

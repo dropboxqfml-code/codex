@@ -3,6 +3,7 @@
 import errno
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,8 @@ from image_monitor import PUBLIC_VERSION, recorded_save
 from image_monitor.configured_search import DEFAULTS, SearchProfile, open_profiles
 from image_monitor.native_probe import browser_executable
 from image_monitor.search_monitor import monitor
+
+INTERRUPTED_EXIT = 86
 
 
 def run_phase(root, phase, fault):
@@ -42,12 +45,20 @@ def run_phase(root, phase, fault):
 
     def write_bytes(path, data):
         nonlocal writes
-        if (phase, fault) == ("partial", "disk_full") and path.name == "body-image":
+        if path.name == "body-image":
             writes += 1
-            if writes == 7:
+            if (phase, fault, writes) == ("partial", "disk_full", 7):
                 original_write(path, data[:8])
                 raise OSError(errno.ENOSPC, "simulated full image storage")
         return original_write(path, data)
+
+    publish = recorded_save.publish_response
+
+    def publish_then_interrupt(*args):
+        status = publish(*args)
+        if (phase, fault, writes, status) == ("partial", "process_exit", 6, "body_saved"):
+            os._exit(INTERRUPTED_EXIT)
+        return status
 
     @contextmanager
     def responses(page):
@@ -103,6 +114,7 @@ def run_phase(root, phase, fault):
             browser.new_context(service_workers="block") as ctx,
             patch.object(recorded_save, "displayed_responses", responses),
             patch.object(Path, "write_bytes", write_bytes),
+            patch.object(recorded_save, "publish_response", publish_then_interrupt),
         ):
             ctx.route("**/*", serve)
             report = monitor(
@@ -124,14 +136,18 @@ def run_phase(root, phase, fault):
         assert report["queue_change"]["retry_waiting"] == 1
         assert report["image_save_counts"] == {"body_saved": 6, "body_response_unavailable": 4}
     else:
-        assert visits == (["22", "21"] if fault == "disk_full" else ["22"])
-        assert report["due_retry_completed"] == 1
-        assert report["due_retry_verified_files"] == 6 and report["due_retry_saved_files"] == 4
+        assert writes == 4, f"Expected staging writes only for the four new images, got {writes}"
+        if fault == "process_exit":
+            assert sorted(visits) == ["21", "22"]
+        else:
+            assert visits == (["22", "21"] if fault == "disk_full" else ["22"])
+            assert report["due_retry_completed"] == 1
+            assert report["due_retry_verified_files"] == 6 and report["due_retry_saved_files"] == 4
         assert report["image_save_counts"] == {"already_saved": 6, "body_saved": 4}
         assert report["pending_candidates"] == 0
 
 
-@pytest.mark.parametrize("fault", ["response", "disk_full"])
+@pytest.mark.parametrize("fault", ["response", "disk_full", "process_exit"])
 def test_partial_image_recovery(tmp_path, fault):
     if sys.platform != "win32":
         pytest.importorskip("playwright.sync_api")
@@ -149,11 +165,12 @@ def test_partial_image_recovery(tmp_path, fault):
         }
 
     def run(phase):
-        subprocess.run(
+        child = subprocess.run(
             [sys.executable, str(Path(__file__).resolve()), phase, str(tmp_path), fault],
-            check=True,
             timeout=120,
         )
+        expected = INTERRUPTED_EXIT if (phase, fault) == ("partial", "process_exit") else 0
+        assert child.returncode == expected
 
     run("partial")
     before = files()
@@ -170,6 +187,7 @@ def test_partial_image_recovery(tmp_path, fault):
                 saved_before_restart=6,
                 verified_after_restart=6,
                 new_files_after_restart=4,
+                staging_writes_after_restart=4,
                 final_files=10,
             )
         )

@@ -31,6 +31,21 @@ def test_recorded_filename(text, extension, expected):
     assert recorded_filename(text, extension) == expected
 
 
+def test_existing_response_requires_matching_bytes_dimensions_and_format(tmp_path):
+    png = fixture_assets("trial")["/render-first.png"][1]
+    folder = tmp_path / "post"
+    folder.mkdir()
+    for name in ("a.png", "a.jpg"):
+        (folder / name).write_bytes(png + b"A")
+    assert publish_response(tmp_path, "post", "a.png", png + b"A", 4, 3, {}) == "already_saved"
+    assert publish_response(tmp_path, "post", "a.png", png + b"B", 4, 3, {}) == "save_name_conflict"
+    assert (folder / "a.png").read_bytes() == png + b"A"
+    assert publish_response(tmp_path, "post", "a.png", png + b"A", 5, 3, {}) == "reference_changed"
+    assert (
+        publish_response(tmp_path, "post", "a.jpg", png + b"A", 4, 3, {}) == "name_format_mismatch"
+    )
+
+
 def test_save_publication_preserves_conflict_and_checks_format(tmp_path):
     png = fixture_assets("trial")["/render-first.png"][1]
     assert publish_response(tmp_path, "post", "a.jpg", png, 4, 3, {}) == "name_format_mismatch"

@@ -120,31 +120,45 @@ def displayed_responses(page, only_source=None):
         session.detach()
 
 
+def _matching_saved_image(target, data):
+    if (
+        not target.is_file()
+        or target.stat().st_size != len(data)
+        or not any(entry.name == target.name for entry in target.parent.iterdir())
+    ):
+        return None
+    try:
+        existing = verify_image(target, writer_finished=True, max_bytes=MAX_BYTES)
+    except VerificationError:
+        return None
+    return existing if existing.sha256 == hashlib.sha256(data).hexdigest() else None
+
+
+def _response_mismatch(verified, name, width, height, result):
+    result["detected_format"] = verified.detected_format
+    if (verified.width, verified.height) != (width, height):
+        return "reference_changed"
+    if SUFFIX_FORMAT[PureWindowsPath(name).suffix.lower()] != verified.detected_format:
+        return "name_format_mismatch"
+    return None
+
+
 def publish_response(root, folder, name, data, width, height, result):
     root = _plain_path(root)
     root.mkdir(exist_ok=True)
+    target = _plain_path(root / folder / name)
+    existing = _matching_saved_image(target, data)
+    if existing is not None:
+        return _response_mismatch(existing, name, width, height, result) or "already_saved"
     with TemporaryDirectory(dir=root) as temporary:
         staged = Path(temporary) / "body-image"
         staged.write_bytes(data)
         verified = verify_image(staged, writer_finished=True, max_bytes=MAX_BYTES)
-        result["detected_format"] = verified.detected_format
-        if (verified.width, verified.height) != (width, height):
-            return "reference_changed"
-        if SUFFIX_FORMAT[PureWindowsPath(name).suffix.lower()] != verified.detected_format:
-            return "name_format_mismatch"
-        target = _plain_path(root / folder / name)
-        if target.exists():
-            if (
-                not target.is_file()
-                or target.stat().st_size != verified.file_size
-                or not any(entry.name == name for entry in target.parent.iterdir())
-            ):
-                return "save_name_conflict"
-            try:
-                existing = verify_image(target, writer_finished=True, max_bytes=MAX_BYTES)
-            except VerificationError:
-                return "save_name_conflict"
-            return "already_saved" if existing.sha256 == verified.sha256 else "save_name_conflict"
+        if mismatch := _response_mismatch(verified, name, width, height, result):
+            return mismatch
+        if _plain_path(target).exists():
+            # A second collector may have published the same response during staging.
+            return "already_saved" if _matching_saved_image(target, data) else "save_name_conflict"
         _publish(staged, target, verified.to_dict())
         result["saved_files"] = result.get("saved_files", 0) + 1
         return "body_saved"

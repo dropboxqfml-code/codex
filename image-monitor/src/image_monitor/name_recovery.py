@@ -81,6 +81,112 @@ def _recover_image(page, ui, target, order, responses, read, result, profile, ro
         return "file_write_failed"
 
 
+def _next_targets(db, scope):
+    selected = db.execute(
+        "SELECT i.post,i.post_url "
+        + PENDING
+        + """
+        GROUP BY i.post,i.post_url ORDER BY COALESCE(
+            (SELECT v.attempted FROM name_recovery_visits v WHERE v.scope=i.scope
+             AND v.browser=i.browser AND v.post=i.post),''),
+            MAX(i.observed) DESC,i.post LIMIT 1""",
+        scope,
+    ).fetchone()
+    if selected is None:
+        return []
+    post_id, url = selected
+    return db.execute(
+        "SELECT i.post,i.post_url,i.stable_key,i.display_url,i.width,i.height,"
+        "p.published,i.body_order "
+        + PENDING
+        + " AND i.post=? AND i.post_url=? ORDER BY i.body_order",
+        (*scope, post_id, url),
+    ).fetchall()
+
+
+def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sleep):
+    post_id, url = targets[0][:2]
+    counts = result["recovery_counts"]
+    result["selected_images"] += len(targets)
+    identity = validate_post_url(url)
+    if (
+        identity["gallery_type"],
+        identity["gallery_id"],
+        identity["post_id"],
+        identity["canonical_url"],
+    ) != (profile.kind, profile.gallery, post_id, url):
+        return "reference_changed"
+    result.update(stage="post", status="waiting")
+    result.pop("missing_response_target", None)
+    with displayed_responses(page) as read, observe_image_responses(page) as responses:
+        ok = visit(
+            db, result, page, url, now=now, sleep=sleep, wait_for_slot=True, identify_missing=True
+        )
+        missing = result.get("missing_response_target") == "same_post"
+        if result["status"] != "waiting" or ok:
+            with db:
+                db.execute(
+                    "INSERT OR REPLACE INTO name_recovery_visits VALUES (?,?,?,?)",
+                    (*scope, post_id, now().isoformat()),
+                )
+                if missing:
+                    changed = db.executemany(
+                        """UPDATE image_collection_results SET outcome='post_unavailable'
+                           WHERE scope=? AND browser=? AND post=? AND stable_key=?
+                           AND outcome IN ('name_unresolved','name_format_mismatch')""",
+                        [(*scope, post_id, row[2]) for row in targets],
+                    ).rowcount
+                    result["remaining_name_holds"] -= changed
+                    result["unavailable_posts"] += 1
+                    counts["post_unavailable"] = counts.get("post_unavailable", 0) + changed
+        if not ok:
+            return "recovery_post_unavailable" if missing else result["status"]
+        result["detail_pages"] += 1
+        try:
+            result["stage"] = "image_inspection"
+            previews = _preview_references(page, url, now)
+            ui = None
+            for *target, order in targets:
+                # If the same source also appears as a regular photo, revalidate
+                # that occurrence before saving it with the normal filename rules.
+                current_order = previews.get((target[6], order, target[3]), order)
+                if current_order is None and order is not None:
+                    outcome = "excluded_link_preview"
+                else:
+                    if ui is None:
+                        ui = bind()
+                    outcome = _recover_image(
+                        page,
+                        ui,
+                        target,
+                        current_order,
+                        responses,
+                        read,
+                        result,
+                        profile,
+                        root,
+                        now,
+                    )
+                counts[outcome] = counts.get(outcome, 0) + 1
+                if outcome in {"body_saved", "already_saved", "excluded_link_preview"}:
+                    with db:
+                        if current_order is not None and current_order != order:
+                            db.execute(
+                                """UPDATE search_body_images SET body_order=?
+                                WHERE scope=? AND browser=? AND post=? AND stable_key=?""",
+                                (current_order, *scope, post_id, target[2]),
+                            )
+                        db.execute(
+                            """UPDATE image_collection_results SET outcome=?
+                        WHERE scope=? AND browser=? AND post=? AND stable_key=?""",
+                            (outcome, *scope, post_id, target[2]),
+                        )
+                    result["remaining_name_holds"] -= 1
+        finally:
+            set_due(db, result, now() + INTERVAL)
+    return "recovery_checked"
+
+
 def recover_names(db, profile, driver, root, *, now=lambda: datetime.now(UTC), sleep=time.sleep):
     scope = (profile.identity(), profile.browser)
     result = dict(
@@ -92,96 +198,28 @@ def recover_names(db, profile, driver, root, *, now=lambda: datetime.now(UTC), s
         list_pages=0,
         detail_pages=0,
         recovery_counts={},
+        selected_images=0,
+        unavailable_posts=0,
     )
-    counts = result["recovery_counts"]
     pending = db.execute("SELECT count(*) " + PENDING, scope).fetchone()[0]
     result["remaining_name_holds"] = pending
     if not pending:
         return result | {"status": "no_deferred_names"}
-    post_id, url = db.execute(
-        "SELECT i.post,i.post_url "
-        + PENDING
-        + """
-        GROUP BY i.post,i.post_url ORDER BY COALESCE(
-            (SELECT v.attempted FROM name_recovery_visits v WHERE v.scope=i.scope
-             AND v.browser=i.browser AND v.post=i.post),''),
-            MAX(i.observed) DESC,i.post LIMIT 1""",
-        scope,
-    ).fetchone()
-    targets = db.execute(
-        "SELECT i.post,i.post_url,i.stable_key,i.display_url,i.width,i.height,"
-        "p.published,i.body_order "
-        + PENDING
-        + " AND i.post=? AND i.post_url=? ORDER BY i.body_order",
-        (*scope, post_id, url),
-    ).fetchall()
-    result["selected_images"] = len(targets)
     try:
-        identity = validate_post_url(url)
-        if (
-            identity["gallery_type"],
-            identity["gallery_id"],
-            identity["post_id"],
-            identity["canonical_url"],
-        ) != (profile.kind, profile.gallery, post_id, url):
-            return result | {"status": "reference_changed"}
         result["stage"] = "browser_launch"
         with reference_browser(driver, root, profile.browser) as (page, bind):
-            result["stage"] = "post"
-            with displayed_responses(page) as read, observe_image_responses(page) as responses:
-                ok = visit(db, result, page, url, now=now, sleep=sleep, wait_for_slot=True)
-                if result["status"] != "waiting" or ok:
-                    with db:
-                        db.execute(
-                            "INSERT OR REPLACE INTO name_recovery_visits VALUES (?,?,?,?)",
-                            (*scope, post_id, now().isoformat()),
-                        )
-                if not ok:
-                    return result
-                result["detail_pages"] = 1
-                try:
-                    result["stage"] = "image_inspection"
-                    previews = _preview_references(page, url, now)
-                    ui = None
-                    for *target, order in targets:
-                        # If the same source also appears as a regular photo, revalidate
-                        # that occurrence before saving it with the normal filename rules.
-                        current_order = previews.get((target[6], order, target[3]), order)
-                        if current_order is None and order is not None:
-                            outcome = "excluded_link_preview"
-                        else:
-                            if ui is None:
-                                ui = bind()
-                            outcome = _recover_image(
-                                page,
-                                ui,
-                                target,
-                                current_order,
-                                responses,
-                                read,
-                                result,
-                                profile,
-                                root,
-                                now,
-                            )
-                        counts[outcome] = counts.get(outcome, 0) + 1
-                        if outcome in {"body_saved", "already_saved", "excluded_link_preview"}:
-                            with db:
-                                if current_order is not None and current_order != order:
-                                    db.execute(
-                                        """UPDATE search_body_images SET body_order=?
-                                        WHERE scope=? AND browser=? AND post=? AND stable_key=?""",
-                                        (current_order, *scope, post_id, target[2]),
-                                    )
-                                db.execute(
-                                    """UPDATE image_collection_results SET outcome=?
-                                WHERE scope=? AND browser=? AND post=? AND stable_key=?""",
-                                    (outcome, *scope, post_id, target[2]),
-                                )
-                            result["remaining_name_holds"] -= 1
-                finally:
-                    set_due(db, result, now() + INTERVAL)
-            result["stage"] = "browser_close"
-        return result | {"status": "recovery_checked", "stage": "complete"}
+            for _ in range(2):
+                targets = _next_targets(db, scope)
+                if not targets:
+                    break
+                status = _recover_post(
+                    db, profile, page, bind, root, scope, targets, result, now, sleep
+                )
+                result["status"] = status
+                if status != "recovery_post_unavailable" or not result["remaining_name_holds"]:
+                    break
+            if result["status"] in {"recovery_checked", "recovery_post_unavailable"}:
+                result["stage"] = "complete"
+        return result
     except Exception as error:
         return result | {"status": "recovery_failed", "error_type": type(error).__name__}

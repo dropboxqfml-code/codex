@@ -1420,6 +1420,7 @@ def summary_ko(result):
         "no_connected_gap": "이 검색에서 양쪽 기준 글을 확인한 구간이 아직 없습니다.",
         "queue_empty": "이 검색에 본문 확인을 기다리는 글이 없습니다.",
         "queue_deferred": "남은 대기 글은 모두 재시도 대기 중입니다.",
+        "recovery_post_unavailable": "원문을 열 수 없어 이 글의 저장명 복구를 마쳤습니다.",
         "disk_full": "저장 공간이 부족합니다. 공간을 확보한 뒤 수집을 다시 시작하세요.",
         "collection_retry": "응답 읽기나 파일 쓰기를 마치지 못해 글을 재시도 목록에 남겼습니다.",
         "partial_page": "검색 목록에 식별하지 못한 행이 남았습니다.",
@@ -1480,11 +1481,17 @@ def summary_ko(result):
         )
     if "remaining_name_holds" in result:
         counts = result["recovery_counts"]
+        missing = (
+            f"원문을 열 수 없는 글 {result['unavailable_posts']}건에서 "
+            f"이름 보류 {counts['post_unavailable']}장 제외, "
+            if result.get("unavailable_posts")
+            else ""
+        )
         return (
             f"{messages[result['status']]} 이번에 새로 저장 {result['saved_files']}장, "
             f"기존 파일 확인 {counts.get('already_saved', 0)}장, "
             f"게시글 링크 미리보기 제외 {counts.get('excluded_link_preview', 0)}장, "
-            f"이 검색에 남은 이름 보류 {result['remaining_name_holds']}장."
+            f"{missing}이 검색에 남은 이름 보류 {result['remaining_name_holds']}장."
         )
     if "monitor_cycles" in result:
         reason = (

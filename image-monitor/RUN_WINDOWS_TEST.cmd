@@ -706,9 +706,9 @@ start "" notepad.exe "%LOG_FILE%"
 exit /b %WATCH_EXIT_CODE%
 
 :start_partial_recovery
-echo Testing recovery with ten local test images in Chrome...
+echo Testing partial image recovery and missing posts in Chrome...
 >>"%LOG_FILE%" echo STAGE: partial_image_recovery
-"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m pytest -q -s tests/test_partial_image_recovery.py >>"%LOG_FILE%" 2>&1
+"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m pytest -q -s tests/test_partial_image_recovery.py tests/test_name_recovery.py::test_recover_names_after_missing_post >>"%LOG_FILE%" 2>&1
 set "WATCH_EXIT_CODE=%ERRORLEVEL%"
 goto finish_watch_result
 

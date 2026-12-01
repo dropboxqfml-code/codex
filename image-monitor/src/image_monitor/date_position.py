@@ -95,6 +95,19 @@ def scan_date_position(
     if profile.end > now().astimezone(SEOUL).date().isoformat():
         return result | {"status": "date_position_future"}
 
+    target_day = profile.end
+    if continue_pages:
+        scope = profile.identity()
+        with db:
+            db.execute(
+                "INSERT OR IGNORE INTO period_lookup_days(scope,lookup_day) VALUES(?,?)",
+                (scope, profile.end),
+            )
+            (target_day,) = db.execute(
+                "SELECT lookup_day FROM period_lookup_days WHERE scope=?", (scope,)
+            ).fetchone()
+        result.update(target_date=target_day, prior_date=target_day != profile.end)
+
     def read_list(url):
         listing = _read_list(
             db, profile, page, url, result, now, panel.wait, panel.stopped, scoped_pagination=True
@@ -114,7 +127,7 @@ def scan_date_position(
         return result
     args = {
         "document": page.url,
-        "date": profile.end,
+        "date": target_day,
         "gallery": profile.gallery,
         "search": profile.search,
         "keyword": profile.keyword,
@@ -123,7 +136,7 @@ def scan_date_position(
     try:
         if not page.evaluate(DATE_LOOKUP, args):
             return result | {"status": "date_form_unavailable"}
-        panel.update(f"{profile.end} 작성일의 검색 위치를 확인 중")
+        panel.update(f"{target_day} 작성일의 검색 위치를 확인 중")
         if panel.stopped():
             return result | {"status": "cancelled"}
         if not _start_request(db, result, now, panel.wait, True, panel.stopped):
@@ -150,6 +163,7 @@ def scan_date_position(
             now,
             page_limit=PAGE_LIMIT,
             date_position=str(int(lookup["position"])),
+            lookup_day=target_day,
         )
         result["progress"] = progress
         result["list_pages"] += progress["list_pages"]

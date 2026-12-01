@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.111 Windows 날짜별 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.111.zip?raw=1)
+
+ZIP을 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 갤러리의 마지막 번호 쪽을 판독해 다음 실행에서 하루 전 날짜를 조회합니다. 90건이 모두 통과하면 종료 코드 0과 `RESULT: PERIOD_DATE_WALK`가 기록됩니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)
+
 [0.5.0-alpha.110 Windows 지정 기간 시험 결과 판정 수정판 다운로드](image-monitor-windows-test-0.5.0-alpha.110.zip?raw=1)
 
 ZIP을 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. alpha.109에서는 76건이 통과해도 CMD가 이전 버전의 ‘67 passed’를 찾아 STOPPED로 기록했다. alpha.110은 실제 시험 결과를 집계한다. 이번 판의 성공 표시는 `76/76 passed, 0 skipped, 0 deselected`, 종료 코드 0, 마지막 줄 `RESULT: PERIOD_DATE_RESUME`다. [인수인계](../image-monitor/docs/session-handoff.ko.md)

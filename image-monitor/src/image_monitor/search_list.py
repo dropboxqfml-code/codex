@@ -1030,6 +1030,27 @@ LIST_DOM_JS = r"""(options) => {
   pageLinks=verified?ownedLinks:[];
   periodNavigation={source:verified?(rangeOnly?'gallery_empty':pager.source):'unverified',
    other_links:verified?total-ownedLinks.length:null};
+  // A numbered gallery window can end with a separate "next search" control.
+  // Keep the shape as evidence; URL scope and direction are checked after parsing.
+  if(verified && pager.source==='gallery' && pageMatches){
+   const marker=current[0],end=marker.nextElementSibling,back=marker.previousElementSibling;
+   const n=options.expectedPage;
+   const allowedNode=node=>node.nodeType===Node.COMMENT_NODE ||
+    (node.nodeType===Node.TEXT_NODE && !node.textContent.trim()) ||
+    node===marker || ownedLinks.includes(node);
+   const backLabel=a=>{
+    // The site's first/previous sprites give their text a zero-width range.
+    if(a.matches('a.sp_pagingicon.page_first') && a.textContent.trim()==='처음')return true;
+    if(a.matches('a.sp_pagingicon.page_prev') && a.textContent.trim()==='이전')return true;
+    const label=text(a,32);
+    return /^[0-9]+$/.test(label) && Number(label)<n;
+   };
+   if(end?.matches('a.search_next') && end===pager.group.lastElementChild &&
+      text(end,32)==='다음 검색' && [...pager.group.childNodes].every(allowedNode) &&
+      ownedLinks.every(a=>a.parentElement===pager.group && (a===end || backLabel(a))) &&
+      (n===1 ? !back : back?.matches('a') && text(back,32)===String(n-1)))
+    periodNavigation.numbered_end=true;
+  }
   if(verified && rangeOnly && ownedLinks.length===1 && text(ownedLinks[0],32)==='이전 검색')
    periodNavigation.previous_search_only=true;
  }

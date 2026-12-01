@@ -178,6 +178,9 @@ def open_profiles(path):
             scope TEXT PRIMARY KEY, page INTEGER NOT NULL, search_pos TEXT,
             boundary TEXT NOT NULL, previous_windows TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS period_lookup_days (
+            scope TEXT PRIMARY KEY, lookup_day TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS search_list_heads (
             scope TEXT PRIMARY KEY, posts TEXT NOT NULL, unresolved INTEGER NOT NULL DEFAULT 0
         );
@@ -1667,20 +1670,26 @@ def summary_ko(result):
             f"본문 이미지 서버의 HTTP {result['image_http_status']} 응답으로 대기합니다."
         )
     if result.get("stage") == "date_position":
-        text = f"종료일 {result['target_date']}의 빠른 이동. "
+        label = "조사일" if result.get("prior_date") else "종료일"
+        text = f"{label} {result['target_date']}의 빠른 이동. "
         progress = result.get("progress")
         if progress:
             if progress.get("date_position_changed"):
-                text += "사이트의 종료일 위치가 바뀌어 새 위치의 첫 쪽부터 조사했습니다. "
+                text += "사이트가 알려 준 검색 위치가 바뀌어 새 위치의 첫 쪽부터 조사했습니다. "
             elif progress.get("resumed"):
                 text += "저장한 경계 글과 다음 링크를 다시 확인했습니다. "
             if checked := progress.get("confirmed_pages"):
                 text += "확인한 쪽 " + ", ".join(map(str, checked)) + ". "
-            text += {
-                "period_restart": "경계가 달라져 다음 실행은 종료일 위치의 첫 쪽부터 시작합니다. ",
-                "period_unconfirmed": "같은 위치의 다음 쪽을 확인하지 못했습니다. ",
-                "period_page_limit": "다음 실행에서 마지막 쪽을 대조한 뒤 이어갑니다. ",
-            }.get(progress["status"], "")
+            if progress.get("date_round_finished"):
+                text += "시작일의 마지막 번호 쪽입니다. 다음 회차는 종료일부터 다시 조회합니다. "
+            elif next_day := progress.get("next_lookup_date"):
+                text += f"마지막 번호 쪽을 확인했습니다. 다음 조사일은 {next_day}입니다. "
+            else:
+                text += {
+                    "period_restart": "경계가 달라져 다음에 같은 날짜의 첫 쪽부터 확인합니다. ",
+                    "period_unconfirmed": "같은 위치의 다음 쪽을 확인하지 못했습니다. ",
+                    "period_page_limit": "다음 실행에서 마지막 쪽을 대조한 뒤 이어갑니다. ",
+                }.get(progress["status"], "")
         if "collection" in result or (progress and progress.get("confirmed_pages")):
             text += (
                 f"목록 날짜 기준 시작일 이전 {result['before_start']}건,"

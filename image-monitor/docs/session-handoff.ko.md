@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.110**이다. alpha.109 사용자 Windows 시험은 76건이 통과했고, CMD의 오래된 통과 건수 검사로 마지막 줄이 STOPPED였다. alpha.110은 실제 pytest 결과와 종료 코드로 판정한다. [alpha.110 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.110.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.111**이다. alpha.110은 사용자 Windows에서 76건 통과·종료 코드 0이었다. alpha.111은 날짜 조회 위치의 마지막 번호 쪽을 확인하고 다음 실행에서 하루 전 날짜를 조회한다. [alpha.111 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.111.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.110 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.111 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -38,6 +38,7 @@
 | alpha.108 | 선택한 종료일에 대해 갤러리가 반환한 위치를 열고 같은 쪽의 후보만 본문 판정·저장한다. 순차 조사 위치를 유지하고 서버 대기와 본문 재시도 시각을 적용한다. |
 | alpha.109 | 종료일 검색 위치의 인접한 번호 링크를 따라 최대 세 쪽을 확인한다. 다시 실행하면 마지막 쪽의 글번호와 다음 링크를 대조하며, 이 경로에서 발견한 대기 본문을 최대 열 건 처리한다. |
 | alpha.110 | 기간 시험 CMD가 이전 버전의 통과 건수를 검색하던 오류를 수정했다. 시험 실행기가 선택·통과·건너뜀을 집계하고 TXT에 종료 코드를 기록한다. |
+| alpha.111 | 마지막 번호 쪽을 확인하면 다음 실행의 조사일을 하루 전으로 기록한다. 시작일에서는 종료일로 돌아간다. 이전 버전의 종료일 재개 위치를 이어 쓴다. |
 
 표에서 실사이트로 명시한 결과와 Windows의 로컬 시험 게시글 결과는 시험 대상이 다르다. 특히 Chrome·Edge의 로컬 이미지 이름 일치만으로 모든 갤러리 이미지의 실사이트 일치를 보장할 수 없다.
 
@@ -53,12 +54,13 @@
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 현재 Windows 인수 시험은 임시 DB와 로컬 시험 글을 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
 
-## alpha.110 시험과 새 세션의 첫 작업
+## alpha.111 시험과 새 세션의 첫 작업
 
-1. **사용자 Windows 결과.** `WINDOWS_TEST_RESULT-5304-7623.txt`는 alpha.109에서 `76 passed in 165.76s`였지만, 마지막 줄은 `RESULT: STOPPED - PERIOD_DATE_RESUME`였다. CMD에 alpha.108의 `findstr /c:"67 passed"`가 남아 있었다. 재개 사례는 3·4·5쪽, 이미지 18장, 기존 파일 보존을 기록했다. 경계 글 변경 사례는 19장이었다.
-2. **판정 수정.** 기간 시험 전용 실행기가 선택한 각 시험의 실행과 정리가 성공했는지 확인한다. 실패·건너뜀·수집 오류·선택 해제 등이 있으면 중단을 기록한다. CMD는 실행기 종료 코드를 TXT와 호출자에게 전달한다. [시험 실행기](../scripts/period_acceptance.py) · [판정 회귀 시험](../tests/test_period_acceptance.py)
-3. **다음 Windows 인수.** alpha.110 ZIP을 새 폴더에 풀어 `TEST_PERIOD_RESUME.cmd`를 실행한다. 이번 76건이 통과하면 TXT에는 `Period acceptance: 76/76 passed, 0 skipped, 0 deselected`, `Period acceptance exit code: 0`, `RESULT: PERIOD_DATE_RESUME` 순서로 기록된다.
-4. **남은 수집 개발.** 종료일 위치에서 읽을 수 있는 인접 번호 링크가 끝난 뒤 이전 날짜로 넘어가는 경로와 시작일까지의 연속성을 실제 검색 결과로 대조한다. 현재 수집 화면은 기간을 ‘부분 확인’으로 표시한다. [이전 현장 검증](validation.md)
+1. **사용자 Windows 결과.** `WINDOWS_TEST_RESULT-8631-15737.txt`는 alpha.110에서 187.69초에 76건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_DATE_RESUME`였다. 중지 후 3·4·5쪽으로 이어간 시험은 이미지 18장과 기존 파일 보존을 기록했다.
+2. **날짜 이동.** ‘지정 기간만’ → ‘종료일 위치부터 이어서 수집’에서 사이트가 알려 준 한 날짜의 인접 번호 쪽을 조사한다. 마지막 번호 쪽과 별도의 ‘다음 검색’ 표시를 확인하면 다음 실행에 하루 전 날짜를 새로 조회한다. 시작일의 마지막 번호 쪽 이후에는 종료일로 돌아간다. 날짜가 달라도 같은 검색의 대기 글과 저장 기록은 공유한다.
+3. **실사이트 표본.** coffee 갤러리 11월 28일 위치의 70→71쪽에서 71이 마지막 번호였다. 그 뒤 ‘다음 검색’의 목적지는 -772606이었고, 사이트의 11월 27일 날짜 조회 위치는 -781059였다. 11월 27일 첫 쪽의 일반 글 20건은 모두 당일이었다. [검증 기록](validation.md)
+4. **다음 Windows 인수.** 새 ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 성공 표시는 `90/90 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_DATE_WALK`다. walk 사례는 11월 1일부터 10월 30일까지 세 날짜를 거치며 고유 이미지 6장을 저장한다. [시험 코드](../tests/test_date_position_days.py)
+5. **남은 조사.** 빈 결과 또는 ‘다음 검색’ 표시가 없는 마지막 쪽에서는 같은 날짜를 다시 확인한다. 이런 실사이트 사례의 끝 표시와 날짜별로 겹치거나 비는 범위를 추가 대조한다. 기간 전체의 상태는 ‘부분 확인’이다.
 
 새 세션에 전달할 문장 — **“dropboxqfml-code/codex의 artifacts/image-monitor-native-probe-20261114 브랜치에서 image-monitor/docs/session-handoff.ko.md를 먼저 읽고, 첨부한 최신 Windows TXT를 대조해 이어서 개발해.”**
 

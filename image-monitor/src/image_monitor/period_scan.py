@@ -1,7 +1,7 @@
 """Follow verified search links and persist dated-search progress between turns."""
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from image_monitor import PUBLIC_VERSION
 from image_monitor.configured_search import (
@@ -65,6 +65,26 @@ def _next_page(listing, previous_windows, *, same_window_only=False):
     return forward[0] if len(forward) == 1 else None
 
 
+def _numbered_window_ended(listing):
+    if not listing["period_navigation"].get("numbered_end"):
+        return False
+    if listing["counts"]["pagination_excluded"]:
+        return False
+    links = listing["pagination_candidates"]
+    position, page = listing["search_pos"], listing["page"]
+    if not links:
+        return False
+    back, forward = links[:-1], links[-1]
+    previous_page = back[-1]["page"] if back else 0
+    return (
+        forward.get("label_kind") == "next_search"
+        and forward["page"] == 1
+        and forward["search_pos"] not in {position, None}
+        and all(link["search_pos"] == position and link["page"] < page for link in back)
+        and previous_page == page - 1
+    )
+
+
 def scan_date_pages(
     db,
     profile,
@@ -77,11 +97,14 @@ def scan_date_pages(
     head=None,
     latest_due=None,
     date_position=None,
+    lookup_day=None,
 ):
     """Queue dated rows. A supplied current head is already counted by the monitor."""
     scope = profile.identity()
     # The sequential scan and the fast-move scan share candidates but own different checkpoints.
     progress_key = scope if date_position is None else json.dumps(["date_position", scope])
+    if lookup_day and lookup_day != profile.end:
+        progress_key = json.dumps(["date_position", scope, lookup_day])
     result = dict(
         version=PUBLIC_VERSION,
         browser=profile.browser,
@@ -155,7 +178,7 @@ def scan_date_pages(
                     break
             label = "과거" if profile.mode == "since" else "지정 기간"
             if date_position is not None:
-                label = "종료일 위치"
+                label = f"{lookup_day} 위치" if lookup_day else "종료일 위치"
             panel.update(f"{label} 목록 {index + 1}/{page_limit}쪽 확인 중")
             listing = _read_list(db, profile, page, url, result, now, panel.wait, panel.stopped)
             if listing is None:
@@ -219,9 +242,23 @@ def scan_date_pages(
             result["resumed"] = True
             anchor = None
         if date_position is not None and successor is None:
-            # Revisit the site's landing page on the next run; queued bodies remain eligible.
+            # Reset this day's page and advance the lookup date in the same commit.
+            # A stale window may still queue rows but cannot advance another active date.
             with db:
                 db.execute("DELETE FROM period_scan_progress WHERE scope=?", (progress_key,))
+                if lookup_day and _numbered_window_ended(listing):
+                    at_start = lookup_day == profile.start
+                    next_day = (
+                        profile.end
+                        if at_start
+                        else (date.fromisoformat(lookup_day) - timedelta(days=1)).isoformat()
+                    )
+                    changed = db.execute(
+                        "UPDATE period_lookup_days SET lookup_day=? WHERE scope=? AND lookup_day=?",
+                        (next_day, scope, lookup_day),
+                    )
+                    if changed.rowcount:
+                        result.update(next_lookup_date=next_day, date_round_finished=at_start)
             result["status"] = "period_unconfirmed"
             break
         progress = {"scoped_boundary": boundary, "next_url": next_url}

@@ -1699,7 +1699,12 @@ def summary_ko(result):
                     "period_unconfirmed": "같은 위치의 다음 쪽을 확인하지 못했습니다. ",
                     "period_page_limit": "다음 실행에서 마지막 쪽을 대조한 뒤 이어갑니다. ",
                 }.get(progress["status"], "")
-        if progress.get("date_window_end") != "unlisted_day" and (
+        if progress.get("status") == "date_position_unconfirmed":
+            text += (
+                "검색 위치를 확인할 수 없어 이번에는 조사일을 넘기지 않았습니다. "
+                "이전 날짜 조회에서 발견한 글이 수집 대상입니다. "
+            )
+        elif progress.get("date_window_end") != "unlisted_day" and (
             "collection" in result or progress.get("confirmed_pages")
         ):
             text += (

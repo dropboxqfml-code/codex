@@ -164,9 +164,10 @@ def scan_date_position(
         if panel.stopped():
             return result | {"status": "cancelled"}
         advancement = advance_unlisted_day(db, profile, target_day, lookup_head)
-        if not advancement:
-            return result | {"status": "date_position_unconfirmed"}
-        result["progress"] = dict(status="period_unconfirmed", list_pages=0, **advancement)
+        if advancement:
+            result["progress"] = dict(status="period_unconfirmed", list_pages=0, **advancement)
+        else:
+            result["status"] = "date_position_unconfirmed"
     elif continue_pages:
         progress = scan_date_pages(
             db,
@@ -202,6 +203,10 @@ def scan_date_position(
         collection = collect_backlog(
             db, profile, page, root, panel, date_position_only=True, now=now
         )
+        if result["status"] == "date_position_unconfirmed":
+            if not collection["initial_pending"]:
+                return result
+            result["progress"] = dict(status="date_position_unconfirmed", list_pages=0)
     else:
         url = build_list_url(
             profile.kind,
@@ -230,4 +235,7 @@ def scan_date_position(
         detail_pages=collection["detail_pages"],
         status=collection["status"],
     )
+    for key in ("http_status", "image_http_status", "next_request_kst"):
+        if key in collection:
+            result[key] = collection[key]
     return result

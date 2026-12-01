@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.114**이다. alpha.113 사용자 Windows 시험은 118건 모두 통과했다. alpha.114는 검색 위치가 빈 날짜를 최신 한 쪽에 있는 일반 글의 작성일과 대조해 날짜별 재개를 이어간다. [alpha.114 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.114.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.115**이다. alpha.114 사용자 Windows 시험은 135건 모두 통과했다. alpha.115는 날짜 조회 위치가 비어 같은 날짜에 머물 때도 해당 검색의 날짜 조회로 확보한 대기 본문을 처리한다. [alpha.115 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.115.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.114 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.115 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -42,6 +42,7 @@
 | alpha.112 | 날짜 조회로 연 첫 쪽이 명시적인 빈 표이고 같은 검색의 구간 이동 링크만 확인되면 다음 조사일로 넘어간다. 남은 대기 본문은 계속 처리한다. |
 | alpha.113 | 최신 목록과 날짜 조회 목록에 같은 일반 글이 있고 둘 다 한 쪽이면 다음 조사일을 기록한다. |
 | alpha.114 | 날짜 조회의 빈 위치와 최신 한 쪽의 작성일을 대조해 다음 조사일을 기록한다. 미완료 쪽이 있으면 조사일을 유지한다. |
+| alpha.115 | 날짜 조회가 빈 위치를 반환해 조사일을 유지할 때, 이전 날짜 조회에서 확보한 대기 본문을 최대 10건 처리한다. |
 
 표에서 실사이트로 명시한 결과와 Windows의 로컬 시험 게시글 결과는 시험 대상이 다르다. 특히 Chrome·Edge의 로컬 이미지 이름 일치만으로 모든 갤러리 이미지의 실사이트 일치를 보장할 수 없다.
 
@@ -57,12 +58,12 @@
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 현재 Windows 인수 시험은 임시 DB와 로컬 시험 글을 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
 
-## alpha.114 시험과 새 세션의 첫 작업
+## alpha.115 시험과 새 세션의 첫 작업
 
-1. **alpha.113 사용자 Windows 결과.** `WINDOWS_TEST_RESULT-3007-30923.txt`는 249.22초에 118건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_SINGLE_PAGE_WALK`로 끝났다. 두 날짜가 같은 검색 위치를 반환한 시험에서 본문 한 건을 열어 사진 한 장을 저장했다.
-2. **검색 위치가 빈 날짜.** ‘지정 기간만’ → ‘종료일 위치부터 이어서 수집’에서 성공 응답의 위치가 명시적으로 비었으면 갤러리 자체의 결과 없음 안내와 쪽 번호 1만 있는 최신 목록을 확인한다. 모든 일반 글의 작성일을 읽었고, 조사일 전후의 글은 있으나 당일 글과 미완료 쪽이 없으면 전날로 넘어간다. 시작일에서는 종료일로 돌아간다. [실사이트 대조와 시험](validation.md)
-3. **Windows 인수.** 새 ZIP의 `TEST_PERIOD_RESUME.cmd`에서 `135/135 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_UNLISTED_DATE_WALK`를 확인한다. 새 시험은 17건이다. [브라우저 시험](../tests/test_date_position_unlisted.py)
-4. **남은 조사.** 최신 목록이 여러 쪽이고 날짜 조회가 위치를 주지 않는 경우에는 같은 날짜를 유지한다. 이때 이미 확보한 날짜 조회 후보가 장기간 대기하는지와, 조사일을 유지하면서 그 후보를 처리할 수 있는지 점검한다. 기간 전체 상태는 ‘부분 확인’이다.
+1. **alpha.114 사용자 Windows 결과.** `WINDOWS_TEST_RESULT-7706-31384.txt`는 259.85초에 135건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_UNLISTED_DATE_WALK`로 끝났다. 날짜 위치가 빈 정상 사례에서 사진 한 장을 저장했고 날짜 조회로 발견하지 않은 대기 글 한 건이 남았다.
+2. **조사일을 유지할 때의 대기 글.** ‘지정 기간만’ → ‘종료일 위치부터 이어서 수집’에서 날짜 조회가 성공하면서 빈 위치를 주고 갤러리의 결과 없음 안내를 확인했지만 전날로 넘어갈 근거가 부족하면, 같은 검색의 기존 날짜 조회 후보를 한 번에 최대 10건 처리한다. 최신 목록의 글을 새 후보로 추가하지 않는다. 날짜가 다시 위치를 반환하면 저장된 쪽을 대조해 이어간다. [현장 자료 재생](validation.md)
+3. **Windows 인수.** 새 ZIP의 `TEST_PERIOD_RESUME.cmd`에서 `142/142 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_HELD_DATE_BACKLOG`를 확인한다. 새 시험 7건에는 서버 대기와 재개, 이전 파일 보존, 저장한 쪽에서 수집 재개가 포함된다. [대기 글 시험](../tests/test_date_position_backlog.py)
+4. **다음 조사.** Maru 마이너 갤러리의 7월 17일 자료는 날짜 조회 목록 11건이 최신 목록 12건에 전부 포함되고, 최신 목록에만 있는 한 건은 조사일 이후에 작성됐다. 이런 한 쪽짜리 목록에서 작성일과 글번호를 함께 비교해 다음 조사일로 넘어갈 근거가 있는지 검증한다. [현장 기록](../../downloads/README.md)
 
 새 세션에 전달할 문장 — **“dropboxqfml-code/codex의 artifacts/image-monitor-native-probe-20261114 브랜치에서 image-monitor/docs/session-handoff.ko.md를 먼저 읽고, 첨부한 최신 Windows TXT를 대조해 이어서 개발해.”**
 

@@ -1,5 +1,13 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.115 Windows 조사일 유지 시 대기 글 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.115.zip?raw=1)
+
+새 폴더에 압축을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 여러 쪽인 검색에서 날짜 조회 위치가 비어도 기존 대기 글을 처리하고, 위치를 다시 받으면 저장한 쪽에서 이어가는지 확인합니다. 정상 완료 표시는 142건 통과, 종료 코드 0, `RESULT: PERIOD_HELD_DATE_BACKLOG`입니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)
+
+alpha.115 배포 ZIP에서 Linux Chromium 인수 시험 142건이 390.90초에 모두 통과했다. 목록·링크·대기열·배포·시험 실행기 관련 추가 회귀 280건이 통과했고, Windows CMD 전용 3건은 Linux에서 건너뛰었다.
+
+alpha.114 사용자 Windows 시험은 259.85초에 135건 모두 통과했다. 건너뜀과 선택 해제는 0건, 종료 코드는 0이었다.
+
 [0.5.0-alpha.114 Windows 빈 날짜 위치의 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.114.zip?raw=1)
 
 새 폴더에 압축을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 갤러리 날짜 조회가 빈 위치를 반환한 날에 최신 한 쪽의 작성일을 대조하는 시험입니다. 정상 완료 표시는 135건 통과, 종료 코드 0, `RESULT: PERIOD_UNLISTED_DATE_WALK`입니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)

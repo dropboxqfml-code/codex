@@ -28,6 +28,7 @@ def main():
         "RUN_WINDOWS_TEST.cmd",
         "START_IMAGE_MONITOR.cmd",
         "TEST_PARTIAL_IMAGE_RECOVERY.cmd",
+        "TEST_WINDOWS_LOCK_RECOVERY.cmd",
         "TEST_SAVE_AS_COMPARE.cmd",
         "TEST_EDGE_SAVE_AS_COMPARE.cmd",
         "RETRY_WINDOWS_TEST.cmd",

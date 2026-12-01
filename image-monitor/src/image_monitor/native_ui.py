@@ -462,7 +462,8 @@ class WindowsUI:
             snapshot["diagnostic_error_type"] = type(error).__name__
         return snapshot
 
-    def _assert_bound_desktop(self) -> None:
+    def assert_input_desktop(self) -> None:
+        """Check the current input desktop without inspecting or activating any window."""
         handle = self.user32.OpenInputDesktop(0, False, 0x0001)  # DESKTOP_READOBJECTS
         if not handle:
             raise NativeDesktopUnavailable(
@@ -480,6 +481,9 @@ class WindowsUI:
                 raise NativeDesktopUnavailable("Interactive Default desktop is not active")
         finally:
             self.user32.CloseDesktop(handle)
+
+    def _assert_bound_desktop(self) -> None:
+        self.assert_input_desktop()
         self._assert_target_exists()
 
     def assert_ready(self) -> None:

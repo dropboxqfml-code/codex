@@ -707,7 +707,7 @@ def test_recovery_focus_between_images(browser, tmp_path, monkeypatch, case):
                         if case == "desktop_unavailable":
                             ui.user32 = MagicMock()
                             ui.user32.OpenInputDesktop.return_value = 0
-                            WindowsUI._assert_bound_desktop(ui)
+                            WindowsUI.assert_input_desktop(ui)
                         elif case != "native_input_started":
                             raise NativeFocusError("focus left before right click")
                     if case == "lost_again" and prepare_checks == 5:

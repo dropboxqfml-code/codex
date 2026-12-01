@@ -235,3 +235,114 @@ def test_windows_write_error_controls_remaining_images(tmp_path, monkeypatch, wi
     else:
         assert outcomes == {"1": expected, "2": expected}
         assert "storage_unattempted_images" not in result
+
+
+@pytest.mark.parametrize(
+    ("case", "wait_seconds", "expected_status"),
+    [("429", 600, 429), ("multiple", 900, 503), ("bare429", 60, 429), ("ad_only", 0, None)],
+)
+def test_body_image_server_wait_across_restart(
+    browser, tmp_path, case, wait_seconds, expected_status
+):
+    from datetime import datetime, timedelta
+    from email.utils import format_datetime
+
+    from test_search_backlog import Panel
+
+    from image_monitor.search_monitor import monitor
+
+    clock = Clock()
+    start = clock.now()
+    profile = SearchProfile.parse(DEFAULTS | {"gallery": "fixture"})
+    base = "https://gall.dcinside.com/board/view/?id=fixture&no="
+    image_url = "https://images.example/"
+    png = fixture_assets("trial")["/render-first.png"][1]
+    recovering = False
+    requests = []
+    posts = []
+
+    def serve(route):
+        url = route.request.url
+        requests.append((url, clock.now()))
+        if url == profile.url():
+            rows = "".join(
+                f'<tr class="ub-content"><td class="gall_num">{n}</td><td class="gall_tit">'
+                f'<a href="{base}{n}">글</a></td><td class="gall_writer">닉</td>'
+                '<td class="gall_date" title="2026.11.29 09:00:01">09:00</td></tr>'
+                for n in ("22", "21")
+            )
+            html = f'<table class="gall_list">{rows}</table>'
+        elif url.startswith(base):
+            post = url.removeprefix(base)
+            posts.append(post)
+            pictures = (
+                (
+                    f'<img src="{image_url}a"><img src="{image_url}b">'
+                    f'<div data-ad><img src="{image_url}ad"></div>'
+                )
+                if post == "22"
+                else ""
+            )
+            html = (
+                '<div class="gallview_head"><span class="gall_writer" data-nick="닉"></span>'
+                '<span class="gall_date" title="2026.11.29 09:00:01">09:00</span>'
+                '<span class="title_subject">글</span></div>'
+                f'<div class="write_div">{pictures}</div>'
+            )
+        elif url.startswith(image_url):
+            name = url.removeprefix(image_url)
+            if name == "ad":
+                route.fulfill(status=429, headers={"Retry-After": "3600"}, body="wait")
+            elif not recovering and name == "a" and case != "ad_only":
+                headers = {} if case == "bare429" else {"Retry-After": "600"}
+                route.fulfill(status=429, headers=headers, body="wait")
+            elif not recovering and name == "b" and case == "multiple":
+                due = format_datetime(clock.now() + timedelta(seconds=900), usegmt=True)
+                route.fulfill(status=503, headers={"Retry-After": due}, body="wait")
+            else:
+                route.fulfill(
+                    content_type="image/png",
+                    body=png,
+                    headers={"Content-Disposition": f'inline; filename="{name}.png"'},
+                )
+            return
+        else:
+            route.abort()
+            return
+        route.fulfill(content_type="text/html; charset=utf-8", body=html)
+
+    def run():
+        with closing(open_profiles(tmp_path / "db")) as db, browser.new_context() as context:
+            context.route("**/*", serve)
+            return monitor(
+                db,
+                profile,
+                context.new_page(),
+                tmp_path,
+                start,
+                Panel(clock),
+                now=clock.now,
+                cycle_limit=1,
+            )
+
+    first = run()
+    if not wait_seconds:
+        assert first["status"] == "monitor_completed" and posts == ["22", "21"]
+        assert first["saved_files"] == 2 and first["pending_candidates"] == 0
+        return
+    assert first["status"] == "server_wait" and first["image_http_status"] == expected_status, first
+    assert str(expected_status) in summary_ko(first)
+    assert first["saved_files"] == 0 and first["pending_candidates"] == 2 and posts == ["22"]
+    due = datetime.fromisoformat(first["next_request_kst"])
+    assert due == clock.now() + timedelta(seconds=wait_seconds)
+    if wait_seconds > 60:
+        before = len(requests)
+        assert run()["status"] == "waiting" and len(requests) == before
+    recovering = True
+    before = len(requests)
+    clock.sleep(wait_seconds - 1)
+    final = run()
+    assert requests[before][1] >= due
+    assert final["status"] == "monitor_completed" and final["pending_candidates"] == 0
+    assert final["due_retry_completed"] == 1 and posts == ["22", "22", "21"]
+    assert final["saved_files"] == 2

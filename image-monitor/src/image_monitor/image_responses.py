@@ -2,11 +2,13 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from email.message import Message
 from email.utils import collapse_rfc2231_value
 from urllib.parse import urldefrag
 
 from image_monitor.paths import RESERVED
+from image_monitor.retry import retry_after
 
 
 def disposition_name(header):
@@ -56,8 +58,32 @@ class ImageResponse:
     http_status: int | None = None
 
 
+def _image_wait(status, header, now):
+    if status not in (429, 503):
+        return None
+    observed = now()
+    try:
+        due = retry_after(header, observed)
+    except ValueError:
+        due = None
+    if due is None and status != 429:
+        return None
+    return due or observed, status
+
+
+def body_server_wait(post, waits):
+    """Match waits only to regular or still-loading images in the verified body."""
+    deadlines = (
+        waits.get(urldefrag(image["display_url"]).url)
+        for group in ("images", "pending_images")
+        for image in post.get(group, ())
+        if image.get("display_url")
+    )
+    return max((entry for entry in deadlines if entry is not None), default=None)
+
+
 @contextmanager
-def observe_image_responses(page):
+def observe_image_responses(page, *, waits=None, now=lambda: datetime.now(UTC)):
     # Playwright dispatches image responses while goto and DOM inspection run.
     # Hold only response evidence for this one navigation, with a bounded URL index.
     responses = {}
@@ -93,10 +119,17 @@ def observe_image_responses(page):
                 "unconfirmed_response",
                 http_status=response.status,
             )
+        wait = (
+            _image_wait(response.status, headers.get("retry-after"), now)
+            if waits is not None
+            else None
+        )
         request = response.request
         while request is not None:
             url = urldefrag(request.url).url
             if len(responses) < 1024 or url in responses:
+                if wait is not None and (url not in waits or wait > waits[url]):
+                    waits[url] = wait
                 previous = responses.setdefault(url, current)
                 if previous != current:
                     responses[url] = ImageResponse("ambiguous")

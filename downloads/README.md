@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.85 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.85.zip?raw=1)
+[0.5.0-alpha.86 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.86.zip?raw=1)
 
-이번 Windows 시험은 ZIP을 풀고 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`를 실행하세요. 부분 저장 후 재시작과, 저장명 복구 중 삭제된 글을 만나면 다음 보류 글로 넘어가는지 확인합니다.
+이번 Windows 시험은 ZIP을 풀고 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`를 실행하세요. 본문 이미지 서버가 요청한 대기 시각을 재시작 후에도 지키는지, 이후 보류 글의 저장을 마치는지 확인합니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

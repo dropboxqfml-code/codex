@@ -21,7 +21,7 @@ from image_monitor.dcinside import (
     inspect_post,
     validate_post_url,
 )
-from image_monitor.image_responses import name_evidence, observe_image_responses
+from image_monitor.image_responses import body_server_wait, name_evidence, observe_image_responses
 from image_monitor.list_inspection import _adjacent_latest_link
 from image_monitor.list_links import LIST_PATHS, SEARCH_TYPES, build_list_url, validate_list_url
 from image_monitor.native_probe import browser_executable
@@ -1000,7 +1000,7 @@ def _collect_candidates(
             status = turn["status"]
         result["post_results"].append(turn)
         result.update(status=status, stage="post")
-        for field in ("next_request_kst", "http_status"):
+        for field in ("next_request_kst", "http_status", "image_http_status"):
             if field in turn:
                 result[field] = turn[field]
             else:
@@ -1089,7 +1089,9 @@ def _inspect_candidate(
         from image_monitor.recorded_save import collect_images, displayed_responses
 
         collector = displayed_responses(page)
-    with observe_image_responses(page) as responses, collector as read:
+    waits = {}
+    image_wait = None
+    with observe_image_responses(page, waits=waits, now=now) as responses, collector as read:
         if not visit(db, result, page, expected, now=now, sleep=sleep, identify_missing=True):
             target = result.get("missing_response_target")
             if result["status"] == "deleted_post_notice":
@@ -1165,7 +1167,11 @@ def _inspect_candidate(
                 result["image_list_confirmed"] = True
             if session_started_at is not None and decision == "in_range" and not session_only:
                 result["session_date_decision"] = classify(stamp, (session_started_at, None))
-            if read is not None and decision == "in_range" and not counts["pending"]:
+            if waits and decision == "in_range":
+                image_wait = body_server_wait(post, waits)
+            if image_wait:
+                result["image_http_status"] = image_wait[1]
+            elif read is not None and decision == "in_range" and not counts["pending"]:
                 outcomes = collect_images(
                     profile, post_id, post["images"], read, collect_root, result
                 )
@@ -1176,13 +1182,15 @@ def _inspect_candidate(
             finished = now()
             disk_full = "disk_full" in outcomes.values()
             try:
-                if disk_full:
+                due = max(finished + INTERVAL, image_wait[0]) if image_wait else finished + INTERVAL
+                if disk_full or image_wait:
+                    retry_at = due if image_wait else finished
                     # set_due commits this marker together with the request cooldown.
                     db.execute(
                         "UPDATE search_candidates SET retry_after_utc=? WHERE scope=? AND post=?",
-                        (finished.astimezone(UTC).isoformat(), key, post_id),
+                        (retry_at.astimezone(UTC).isoformat(), key, post_id),
                     )
-                set_due(db, result, finished + INTERVAL)
+                set_due(db, result, due)
             except sqlite3.Error as error:
                 if not disk_full:
                     raise
@@ -1203,6 +1211,8 @@ def _inspect_candidate(
             result["excluded_image_reasons"] = dict(
                 Counter(item["reason"] for item in post["excluded_images"])
             )
+        if image_wait:
+            return result | {"status": "server_wait"}
         if counts["pending"]:
             return result | {
                 "status": "images_pending",
@@ -1460,6 +1470,10 @@ def summary_ko(result):
         "name_trial_failed": "우클릭 저장명 확인을 완료하지 못했습니다.",
         "setup_failed": "설정 또는 브라우저 실행 단계에서 중단했습니다.",
     }
+    if result.get("status") == "server_wait" and result.get("image_http_status"):
+        messages["server_wait"] = (
+            f"본문 이미지 서버의 HTTP {result['image_http_status']} 응답으로 대기합니다."
+        )
     if result.get("stage") == "gap_list":
         gap_messages = {
             "no_open_gap": "이 검색에는 재확인할 구간이 없습니다.",

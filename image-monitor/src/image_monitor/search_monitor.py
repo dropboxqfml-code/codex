@@ -363,6 +363,7 @@ def monitor(
             counts[status] = counts.get(status, 0) + count
         for field in (
             "next_request_kst",
+            "image_http_status",
             "pending_candidates",
             "unresolved_windows",
             "remaining_gaps",

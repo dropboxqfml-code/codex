@@ -1,4 +1,4 @@
-"""Follow observed search links for a bounded fixed-period collection."""
+"""Follow verified search links and persist dated-search progress between turns."""
 
 import json
 from datetime import UTC, datetime
@@ -50,11 +50,11 @@ def _next_page(listing, previous_windows):
     return forward[0] if len(forward) == 1 else None
 
 
-def scan_period(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime.now(UTC)):
-    if profile.mode != "period":
-        raise ValueError("지정 기간을 선택하세요.")
+def scan_date_pages(
+    db, profile, page, panel, bounds, now, *, page_limit, head=None, latest_due=None
+):
+    """Queue dated rows. A supplied current head is already counted by the monitor."""
     scope = profile.identity()
-    bounds = profile.bounds(start_search(db, profile, accepted_at))
     result = dict(
         version=PUBLIC_VERSION,
         browser=profile.browser,
@@ -96,12 +96,26 @@ def scan_period(db, profile, page, root, accepted_at, panel, *, now=lambda: date
             # Older versions could have arrived here via another widget's links.
             result["restarted_legacy_checkpoint"] = True
 
-    for _ in range(PAGE_LIMIT):
-        panel.update(f"지정 기간 목록 {result['list_pages'] + 1}/{PAGE_LIMIT}쪽 확인 중")
-        listing = _read_list(db, profile, page, url, result, now, panel.wait, panel.stopped)
-        if listing is None:
-            return result
-        result["list_pages"] += 1
+    for index in range(page_limit):
+        if panel.stopped():
+            return result | {"status": "cancelled"}
+        if head is not None and url == head["url"]:
+            listing = head
+        else:
+            if latest_due is not None:
+                due = db.execute(
+                    "SELECT value FROM preferences WHERE key='next_request'"
+                ).fetchone()
+                if now() >= latest_due or (due and datetime.fromisoformat(due[0]) >= latest_due):
+                    result["status"] = "period_page_limit"
+                    break
+            label = "과거" if profile.mode == "since" else "지정 기간"
+            panel.update(f"{label} 목록 {index + 1}/{page_limit}쪽 확인 중")
+            listing = _read_list(db, profile, page, url, result, now, panel.wait, panel.stopped)
+            if listing is None:
+                return result
+            result["list_pages"] += 1
+        head = None
         number, position = listing["page"], listing["search_pos"]
         result["visited_pages"].append({"window": len(previous_windows) + 1, "page": number})
         if (
@@ -115,11 +129,12 @@ def scan_period(db, profile, page, root, accepted_at, panel, *, now=lambda: date
             result["empty_pages"] += 1
         rows = listing["rows"]
         successor = _next_page(listing, previous_windows)
+        next_url = successor["canonical_url"] if successor else None
         boundary = sorted(row["post_id"] for row in rows)
         # Empty search windows may have a visible next-search link. On replay,
         # require both the explicit empty marker and the same observed route.
         if listing["status"] == "empty" and successor:
-            boundary = {"empty_next": successor["canonical_url"]}
+            boundary = {"empty_next": next_url}
         counts = dict(in_range=0, outside=0, unknown=0, new_candidates=0, before_start=0)
         _queue_rows(db, scope, rows, bounds, now().isoformat(), counts)
         rejected = listing["counts"]["pagination_excluded"]
@@ -135,7 +150,9 @@ def scan_period(db, profile, page, root, accepted_at, panel, *, now=lambda: date
             result[key] = result.get(key, 0) + count
         result["pending_candidates"] = _pending_count(db, scope)
         if anchor is not None:
-            if boundary != anchor:
+            # An identical set of matching posts can acquire a different search cursor.
+            # Checkpoints from alpha.103/104 only recorded that route for empty pages.
+            if boundary != anchor or checkpoint.get("next_url", next_url) != next_url:
                 # A changed page can skip unseen results. Replay from page one
                 # next time; already queued or inspected posts remain deduplicated.
                 with db:
@@ -156,7 +173,7 @@ def scan_period(db, profile, page, root, accepted_at, panel, *, now=lambda: date
                     scope,
                     number,
                     position,
-                    json.dumps({"scoped_boundary": boundary}),
+                    json.dumps({"scoped_boundary": boundary, "next_url": next_url}),
                     json.dumps(previous_windows),
                 ),
             )
@@ -165,10 +182,21 @@ def scan_period(db, profile, page, root, accepted_at, panel, *, now=lambda: date
             break
         if successor["search_pos"] != position:
             previous_windows.append(position)
-        url = successor["canonical_url"]
+        url = next_url
     else:
         result["status"] = "period_page_limit"
 
+    return result
+
+
+def scan_period(db, profile, page, root, accepted_at, panel, *, now=lambda: datetime.now(UTC)):
+    if profile.mode != "period":
+        raise ValueError("지정 기간을 선택하세요.")
+    scope = profile.identity()
+    bounds = profile.bounds(start_search(db, profile, accepted_at))
+    result = scan_date_pages(db, profile, page, panel, bounds, now, page_limit=PAGE_LIMIT)
+    if result["status"] not in {"period_page_limit", "period_unconfirmed"}:
+        return result
     if panel.stopped():
         return result | {"status": "cancelled"}
     collection = collect_backlog(db, profile, page, root, panel, now=now)

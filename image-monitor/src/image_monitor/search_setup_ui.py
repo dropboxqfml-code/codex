@@ -144,6 +144,8 @@ def selection_summary(fields, session_only, db, image_root):
         period = f"{profile.start} ~ {profile.end} (종료일 포함, 한국 시간)"
     else:
         period = f"{profile.start}부터 계속 (한국 시간)"
+        if not session_only:
+            period += " · 연속 감시에서 새 글을 먼저 확인하고 과거 목록을 이어서 조사"
     if session_only:
         period += " · 연속 감시에서는 이번 실행 후 작성된 글만 수집"
     gallery = gallery_label(db, profile.kind, profile.gallery)

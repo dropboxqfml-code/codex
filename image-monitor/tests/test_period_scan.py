@@ -146,6 +146,13 @@ def test_period_search_pages(tmp_path, case):
     if case == "interrupted":
         assert first["status"] == "cancelled" and documents == [1, 2]
         assert first["new_candidates"] == first["pending_candidates"] == 2 and not visits
+        # Reopen a checkpoint written by alpha.104, which did not record outgoing
+        # links for nonempty pages. Its saved rows and queued posts remain usable.
+        with closing(open_profiles(path)) as db, db:
+            db.execute(
+                "UPDATE period_scan_progress SET boundary=? WHERE scope=?",
+                (json.dumps({"scoped_boundary": sorted(rows[1])}), scope),
+            )
         second = run("resume")
         assert second["resumed"] and documents[2:] == [2, 3, 4]
         assert second["status"] == "period_page_limit" and second["saved_files"] == 4

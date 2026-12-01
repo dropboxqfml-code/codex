@@ -407,7 +407,9 @@ def visit(
     return True
 
 
-def _read_list(db, profile, page, url, result, now, sleep, stop_requested):
+def _read_list(
+    db, profile, page, url, result, now, sleep, stop_requested, *, scoped_pagination=False
+):
     if stop_requested and stop_requested():
         result["status"] = "cancelled"
         return None
@@ -429,7 +431,7 @@ def _read_list(db, profile, page, url, result, now, sleep, stop_requested):
             search_type=profile.search,
             full_dates=True,
             capture_gallery_name=True,
-            period_pagination=result.get("stage") == "period_list",
+            period_pagination=result.get("stage") == "period_list" or scoped_pagination,
             observed_at=now(),
         )
     except Exception as error:
@@ -655,6 +657,7 @@ def preview(
     prefer_fresh=False,
     session_only=False,
     reserve_gap_turn=False,
+    history_panel=None,
     reserve_retry_turn=False,
     post_timer=time.monotonic,
     yield_after_slow_post=False,
@@ -684,7 +687,17 @@ def preview(
         result["post_results"] = []
     if collect_root is not None:
         result["image_save_counts"] = {}
-    listing = _read_list(db, profile, page, profile.url(), result, now, sleep, stop_requested)
+    listing = _read_list(
+        db,
+        profile,
+        page,
+        profile.url(),
+        result,
+        now,
+        sleep,
+        stop_requested,
+        scoped_pagination=profile.mode == "since" and prefer_fresh and not session_only,
+    )
     if listing is None:
         return result
     result.update(
@@ -735,6 +748,17 @@ def preview(
     if reserve_gap_turn and result.get("head_check") == "overlap" and result["remaining_gaps"]:
         limit = 1
         result["gap_turn_reserved"] = True
+    elif (
+        history_panel is not None
+        and profile.mode == "since"
+        and not session_only
+        and bounds[0] < started
+        and result["list_pages"] == 1
+        and listing["rows_complete"]
+    ):
+        # One current list, one post and up to two archive requests share four slots.
+        limit = 1
+        result["history_turn_reserved"] = True
     eligible_at = now().astimezone(UTC).isoformat()
     if session_only:
         rows = db.execute(
@@ -799,7 +823,7 @@ def preview(
                     picks[-1] = oldest_pick
             result["followup_deferred_picks"] = len(candidates) - post_slots
             candidates = dict(picks)
-    return _collect_candidates(
+    result = _collect_candidates(
         db,
         profile,
         page,
@@ -819,6 +843,27 @@ def preview(
         session_started_at=accepted_at if prefer_fresh else None,
         session_only=session_only,
     )
+    if (
+        result.get("history_turn_reserved")
+        and result["status"] == "page_checked"
+        and not result.get("yielded_after_slow_post")
+        and not history_panel.stopped()
+    ):
+        from image_monitor.period_scan import scan_date_pages
+
+        latest_due = datetime.fromisoformat(result["first_list_request_kst"]) + 4 * INTERVAL
+        result["history_turn"] = scan_date_pages(
+            db,
+            profile,
+            page,
+            history_panel,
+            (bounds[0], started),
+            now,
+            page_limit=2,
+            head=listing,
+            latest_due=latest_due,
+        )
+    return result
 
 
 def _pending_query(key, post_range, retry_only):
@@ -1058,7 +1103,11 @@ def _collect_candidates(
         if (
             yield_after_slow_post
             and turn.get("post_work_seconds", 0) >= INTERVAL.total_seconds()
-            and (len(result["post_results"]) < len(candidates) or result.get("gap_turn_reserved"))
+            and (
+                len(result["post_results"]) < len(candidates)
+                or result.get("gap_turn_reserved")
+                or result.get("history_turn_reserved")
+            )
             and not (stop_requested and stop_requested())
         ):
             result["yielded_after_slow_post"] = True
@@ -1541,7 +1590,7 @@ def summary_ko(result):
         scan_messages = {
             "period_page_limit": "목록 확인 한도에 도달했습니다. 같은 설정으로 이어갈 수 있습니다.",
             "period_unconfirmed": "다음 쪽을 확인하지 못했습니다. 기간은 부분 확인 상태입니다.",
-            "period_restart": "지난 경계 글이 달라졌습니다. 다음 조사는 첫 쪽에서 시작합니다.",
+            "period_restart": "경계 글이나 링크가 달라졌습니다. 다음에 첫 쪽부터 확인합니다.",
             "cancelled": "지정 기간 조사를 중지했습니다.",
         }
         status = result.get("scan_status", result["status"])
@@ -1669,11 +1718,33 @@ def summary_ko(result):
                     f" 해당 {cycle['cycle_number']}회차에서 검색 목록 {cycle['list_pages']}쪽, "
                     f"본문 {cycle['detail_pages']}건, 구간 재확인 {cycle['gap_pages']}쪽입니다."
                 )
+                if cycle.get("history_pages"):
+                    text += f" 과거 목록 추가 요청은 {cycle['history_pages']}쪽이었습니다."
         if (work := result.get("max_post_work_seconds")) is not None:
             text += (
                 f" 본문 한 건의 최장 처리 시간은 {work:.1f}초였고, "
                 f"긴 처리 후 최신 목록에 차례를 넘긴 회차는 {result['slow_post_yields']}회였습니다."
             )
+        if history := result.get("last_history_turn"):
+            text += (
+                f" 과거 목록 추가 요청 {result['history_pages']}쪽,"
+                f" 새로 발견한 과거 후보 {result['history_new_candidates']}건."
+            )
+            if history["visited_pages"]:
+                last = history["visited_pages"][-1]
+                text += f" 마지막 과거 조사 위치는 {last['window']}구간 {last['page']}쪽입니다."
+            if history["status"] == "period_restart":
+                text += " 과거 목록이나 다음 링크가 달라져 다음 차례에 첫 쪽부터 확인합니다."
+            elif history["status"] == "server_wait" and history.get("http_status"):
+                text += f" 과거 목록의 HTTP {history['http_status']} 응답으로 대기합니다."
+            elif history["status"] in {
+                "period_unconfirmed",
+                "partial_page",
+                "list_requires_review",
+            }:
+                text += " 과거 범위는 부분 확인 상태입니다."
+            elif history.get("resumed"):
+                text += " 이전 과거 조사 위치를 재확인했습니다."
         if held := _native_hold_summary(result):
             text += " " + held
         if reused := result.get("reused_native_files"):

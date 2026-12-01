@@ -225,6 +225,8 @@ def monitor(
         report["until_session_save"] = True
     if cycle_limit is not None:
         report["cycle_limit"] = cycle_limit
+    # Keep overdue detail retries and archive reservations on different turns.
+    retry_cycle = 2 if profile.mode == "since" else 1
     while not panel.stopped():
         if session_only:
             count = report.get("session_pending_candidates", 0)
@@ -242,6 +244,7 @@ def monitor(
             f"{report['list_pages']}회, 본문 {report['detail_pages']}건, "
             f"새로 저장 {report['saved_files']}장{pending}"
         )
+        history_turn = profile.mode == "since" and not session_only and cycle_number % 3 == 1
         turn = preview(
             db,
             profile,
@@ -252,10 +255,11 @@ def monitor(
             prefer_fresh=True,
             session_only=session_only,
             post_timer=post_timer,
-            yield_after_slow_post=prioritize_next_list,
+            yield_after_slow_post=prioritize_next_list or history_turn,
+            history_panel=panel if history_turn else None,
             balance_followup_pages=prioritize_next_list,
             reserve_gap_turn=not session_only and cycle_number % 3 == 0,
-            reserve_retry_turn=not session_only and cycle_number % 3 == 1,
+            reserve_retry_turn=not session_only and cycle_number % 3 == retry_cycle,
             now=now,
             sleep=panel.wait,
             stop_requested=panel.stopped,
@@ -278,6 +282,10 @@ def monitor(
                         if gap.get("cycle_number") == cycle_number - 1
                         else 0,
                     }
+                    if prior_history := previous.get("history_turn"):
+                        report["longest_interval_cycle"]["history_pages"] = prior_history[
+                            "list_pages"
+                        ]
             previous_first_request = current
         if session_only:
             report["session_filtered_rows"] += turn.get("session_filtered_rows", 0)
@@ -376,6 +384,28 @@ def monitor(
         ):
             if field in turn:
                 report[field] = turn[field]
+        if history := turn.get("history_turn"):
+            report["last_history_turn"] = history
+            report["history_pages"] = report.get("history_pages", 0) + history["list_pages"]
+            report["history_new_candidates"] = (
+                report.get("history_new_candidates", 0) + history["new_candidates"]
+            )
+            report["list_pages"] += history["list_pages"]
+            report["new_candidates"] += history["new_candidates"]
+            report["pending_candidates"] = history["pending_candidates"]
+            if "next_request_kst" in history:
+                report["next_request_kst"] = history["next_request_kst"]
+            if history["status"] not in {
+                "period_page_limit",
+                "period_unconfirmed",
+                "period_restart",
+                "partial_page",
+                "list_requires_review",
+            }:
+                report["status"] = history["status"]
+                if "http_status" in history:
+                    report["http_status"] = history["http_status"]
+                break
         if turn["status"] != "page_checked":
             report["status"] = turn["status"]
             break

@@ -4,6 +4,8 @@
 
 ZIP을 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. alpha.109에서는 76건이 통과해도 CMD가 이전 버전의 ‘67 passed’를 찾아 STOPPED로 기록했다. alpha.110은 실제 시험 결과를 집계한다. 이번 판의 성공 표시는 `76/76 passed, 0 skipped, 0 deselected`, 종료 코드 0, 마지막 줄 `RESULT: PERIOD_DATE_RESUME`다. [인수인계](../image-monitor/docs/session-handoff.ko.md)
 
+alpha.110 ZIP을 새로 풀어 Linux Chromium에서 같은 선택 목록을 실행했다. 234.31초에 76건 통과, 건너뜀·선택 해제 0건, 실행기 종료 코드 0이었다. GitHub의 Windows CMD 회귀는 그대로 복사한 실행 래퍼와 로컬 시험을 사용해 76건 통과, 실패, 건너뜀 각각의 최종 TXT와 종료 코드를 확인했다. [Windows CMD 판정 회귀](https://github.com/dropboxqfml-code/codex/actions/runs/46691901048/job/142801407663#step:6:1)
+
 [0.5.0-alpha.109 Windows 종료일 위치에서 이어서 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.109.zip?raw=1)
 
 ZIP을 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 여러 쪽의 겹친 결과, 중지 후 재개와 검색 위치 변경을 시험합니다. 통과 표시는 `76 passed`와 `RESULT: PERIOD_DATE_RESUME`입니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)

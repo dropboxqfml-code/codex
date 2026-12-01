@@ -705,8 +705,7 @@ def test_recovery_focus_between_images(browser, tmp_path, monkeypatch, case):
                     # resuming can repeat inspection without repeating any menu input.
                     if prepare_checks == 2:
                         if case == "desktop_unavailable":
-                            ui.user32 = MagicMock()
-                            ui.user32.OpenInputDesktop.return_value = 0
+                            ui.input_desktop_state.return_value = ("unavailable", "unlocked")
                             WindowsUI.assert_input_desktop(ui)
                         elif case != "native_input_started":
                             raise NativeFocusError("focus left before right click")

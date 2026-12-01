@@ -4,7 +4,9 @@ UIA identifiers are intentionally strict. A browser/locale exposing a different 
 must be inspected on Windows rather than falling back to coordinates or menu order.
 """
 
+import ctypes
 import re
+import struct
 import sys
 import time
 from collections.abc import Callable
@@ -113,10 +115,34 @@ def choose_unique(elements: list, predicate: Callable, description: str):
     return matches[0]
 
 
+# WTSINFOEXW starts with a DWORD level. Its union is 8-byte aligned (it
+# contains LARGE_INTEGER), then Level1 starts with SessionId, State and Flags.
+# Read only this prefix, never the account names and other session data after it.
+_WTS_LOCK_PREFIX = struct.Struct("<I4x8xi")
+
+
+def _session_lock_state(wtsapi):
+    buffer = ctypes.c_void_p()
+    size = ctypes.c_uint32()
+    if not wtsapi.WTSQuerySessionInformationW(
+        None, 0xFFFFFFFF, 25, ctypes.byref(buffer), ctypes.byref(size)
+    ):  # WTS_CURRENT_SESSION, WTSSessionInfoEx
+        return f"query_error_{ctypes.get_last_error()}"
+    try:
+        if not buffer or size.value < _WTS_LOCK_PREFIX.size:
+            return "short_reply"
+        level, flags = _WTS_LOCK_PREFIX.unpack(ctypes.string_at(buffer, _WTS_LOCK_PREFIX.size))
+        if level != 1:
+            return "unknown_level"
+        return {0: "locked", 1: "unlocked"}.get(flags, "unknown_flags")
+    finally:
+        if buffer:
+            wtsapi.WTSFreeMemory(buffer)
+
+
 class WindowsUI:
     def __init__(self, browser_pid: int, expected_window_title: str):
         require_windows()
-        import ctypes
         from ctypes import wintypes
 
         import psutil
@@ -135,6 +161,17 @@ class WindowsUI:
         self.browser_suggested_extension = None
         self.browser_suggested_file_type = None
         self.stage = "desktop_guard"
+        self.wtsapi = ctypes.WinDLL("wtsapi32", use_last_error=True)
+        self.wtsapi.WTSQuerySessionInformationW.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
+        self.wtsapi.WTSQuerySessionInformationW.restype = wintypes.BOOL
+        self.wtsapi.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+        self.wtsapi.WTSFreeMemory.restype = None
         self.user32 = ctypes.WinDLL("user32", use_last_error=True)
         self.user32.OpenInputDesktop.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
         self.user32.OpenInputDesktop.restype = wintypes.HANDLE
@@ -462,25 +499,33 @@ class WindowsUI:
             snapshot["diagnostic_error_type"] = type(error).__name__
         return snapshot
 
-    def assert_input_desktop(self) -> None:
-        """Check the current input desktop without inspecting or activating any window."""
+    def input_desktop_state(self) -> tuple[str, str]:
+        """Sample desktop identity and the current logon session without inspecting a window."""
+        session = _session_lock_state(self.wtsapi)
         handle = self.user32.OpenInputDesktop(0, False, 0x0001)  # DESKTOP_READOBJECTS
         if not handle:
-            raise NativeDesktopUnavailable(
-                "Input desktop unavailable: pause until user checks session"
-            )
+            return "unavailable", session
         try:
             name = self.ctypes.create_unicode_buffer(256)
             needed = self.wintypes.DWORD()
-            if (
-                not self.user32.GetUserObjectInformationW(
-                    handle, 2, name, self.ctypes.sizeof(name), self.ctypes.byref(needed)
-                )
-                or name.value.casefold() != "default"
+            if not self.user32.GetUserObjectInformationW(
+                handle, 2, name, self.ctypes.sizeof(name), self.ctypes.byref(needed)
             ):
-                raise NativeDesktopUnavailable("Interactive Default desktop is not active")
+                return "unidentified", session
+            return ("default" if name.value.casefold() == "default" else "other"), session
         finally:
             self.user32.CloseDesktop(handle)
+
+    def assert_input_desktop(self) -> None:
+        desktop, session = self.input_desktop_state()
+        if session == "locked":
+            raise NativeDesktopUnavailable("The Windows session is locked")
+        if desktop == "unavailable":
+            raise NativeDesktopUnavailable(
+                "Input desktop unavailable: pause until user checks session"
+            )
+        if desktop != "default":
+            raise NativeDesktopUnavailable("Interactive Default desktop is not active")
 
     def _assert_bound_desktop(self) -> None:
         self.assert_input_desktop()
@@ -872,7 +917,6 @@ class NativeSaveLock:
 
     def __enter__(self):
         require_windows()
-        import ctypes
         from ctypes import wintypes
 
         self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)

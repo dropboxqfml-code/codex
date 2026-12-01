@@ -12,6 +12,7 @@ from image_monitor.native_ui import NativeFocusError, NativeUIError, WindowsUI
 
 def desktop_guard(name="Default", foreground_pid=10, available=True, foreground_hwnd=None):
     ui = WindowsUI.__new__(WindowsUI)
+    ui.wtsapi = MagicMock()  # Empty reply: exercise the existing desktop guard.
     ui.ctypes = ctypes
     ui.wintypes = wintypes
     ui.expected_window_title = "Unique probe 123"
@@ -539,3 +540,52 @@ def test_foreground_request_respects_active_window_visibility_and_stop(
     with pytest.raises(NativeFocusError):
         ui.wait_for_initial_foreground(timeout=2)
     ui.user32.SetForegroundWindow.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "level,flag,length,expected",
+    [
+        (1, 0, 224, "locked"),
+        (1, 1, 224, "unlocked"),
+        (1, -1, 224, "unknown_flags"),
+        (2, 0, 224, "unknown_level"),
+        (1, 0, 16, "short_reply"),
+    ],
+)
+def test_session_flag_buffer_and_desktop_guard(level, flag, length, expected):
+    import struct
+
+    ui = desktop_guard()
+    storage = ctypes.create_string_buffer(224)
+    struct.pack_into("<I", storage, 0, level)
+    struct.pack_into("<IIi", storage, 8, 77, 0, flag)
+
+    def query(server, session, info, address, size):
+        assert server is None and session == 0xFFFFFFFF and info == 25
+        address._obj.value = ctypes.addressof(storage)
+        size._obj.value = length
+        return True
+
+    ui.wtsapi.WTSQuerySessionInformationW.side_effect = query
+    assert ui.input_desktop_state() == ("default", expected)
+    if expected == "locked":
+        with pytest.raises(native_ui.NativeDesktopUnavailable, match="session is locked"):
+            ui.assert_ready()
+        ui.user32.GetForegroundWindow.assert_not_called()
+    else:
+        ui.assert_ready()
+    assert ui.wtsapi.WTSFreeMemory.call_count == 2
+    assert all(
+        call.args[0].value == ctypes.addressof(storage)
+        for call in ui.wtsapi.WTSFreeMemory.call_args_list
+    )
+
+
+def test_wts_query_failure_preserves_desktop_evidence(monkeypatch):
+    ui = desktop_guard(name="Winlogon")
+    ui.wtsapi.WTSQuerySessionInformationW.return_value = False
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
+    assert ui.input_desktop_state() == ("other", "query_error_5")
+    with pytest.raises(native_ui.NativeDesktopUnavailable):
+        ui.assert_ready()
+    ui.wtsapi.WTSFreeMemory.assert_not_called()

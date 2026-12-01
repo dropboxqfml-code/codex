@@ -17,24 +17,39 @@ from test_windows_post_pipeline import fixture_assets, serve_fixtures
 
 from image_monitor import PUBLIC_VERSION, name_recovery
 from image_monitor.configured_search import DEFAULTS, SearchProfile, open_profiles
-from image_monitor.native_ui import NativeDesktopUnavailable, WindowsUI
+from image_monitor.native_ui import WindowsUI
 
 LEAVES = ["render-first.png", "render-photo.jpg", "render-animation.gif"]
 
 
-def wait_desktop(check, *, available, timeout):
-    deadline = time.monotonic() + timeout
-    while True:
-        try:
-            check()
-            active = True
-        except NativeDesktopUnavailable:
-            active = False
-        if active == available:
-            return
-        if time.monotonic() >= deadline:
-            raise TimeoutError("Timed out waiting for " + ("unlock" if available else "lock"))
-        time.sleep(0.25)
+def log(**fields):
+    print(json.dumps(fields, ensure_ascii=False), flush=True)
+
+
+def wait_desktop(probe, *, available, timeout):
+    phase = "unlock" if available else "lock"
+    start = time.monotonic()
+    previous = None
+    next_report = start
+    try:
+        while True:
+            desktop, session = probe()
+            now = time.monotonic()
+            state = {"input_desktop": desktop, "session_state": session}
+            if state != previous or now >= next_report:
+                log(stage="waiting_for_" + phase, elapsed_seconds=int(now - start), **state)
+                previous, next_report = state, now + 15
+            if available and (desktop, session) == ("default", "unlocked"):
+                return
+            if not available and session == "locked":
+                return
+            if now - start >= timeout:
+                log(stage=phase + "_not_observed", **state)
+                raise TimeoutError("Timed out waiting for " + phase)
+            time.sleep(0.25)
+    except KeyboardInterrupt:
+        log(stage=phase + "_wait_interrupted")
+        raise
 
 
 def exercise_lock_recovery(tmp_path, monkeypatch, open_browser, wait=wait_desktop):
@@ -45,11 +60,8 @@ def exercise_lock_recovery(tmp_path, monkeypatch, open_browser, wait=wait_deskto
     folder = tmp_path / "saved-images" / "normal-comic_new6" / "post-17"
     url = "https://gall.dcinside.com/board/view/?id=comic_new6&no=17"
     click_orders = []
-    desktop_check = None
+    desktop_probe = None
     lock_observed = False
-
-    def log(**fields):
-        print(json.dumps(fields, ensure_ascii=False), flush=True)
 
     def fingerprint(order):
         (photo,) = (folder / f"image-{order}").iterdir()
@@ -72,9 +84,9 @@ def exercise_lock_recovery(tmp_path, monkeypatch, open_browser, wait=wait_deskto
                 }, true)""")
 
                 def bind_with_lock_prompt():
-                    nonlocal desktop_check
+                    nonlocal desktop_probe
                     ui = bind()
-                    desktop_check = ui.assert_input_desktop
+                    desktop_probe = ui.input_desktop_state
                     ready = ui.assert_target_ready
 
                     def guarded():
@@ -82,15 +94,17 @@ def exercise_lock_recovery(tmp_path, monkeypatch, open_browser, wait=wait_deskto
                         if not lock_observed and (folder / "image-1").is_dir():
                             ready()
                             page.evaluate("""() => {
-                                const p = document.createElement('p');
-                                p.textContent = '첫 장 저장 완료 · 지금 Win+L로 잠그세요. '
-                                    + '10초 뒤 평소처럼 잠금을 해제하세요.';
-                                p.style.cssText = 'position:fixed;inset:0 0 auto;background:white;'
-                                    + 'color:black;padding:24px;font:24px sans-serif;z-index:99999';
-                                document.body.append(p);
+                                const prompt = document.createElement('dialog');
+                                prompt.lang = 'ko';
+                                prompt.textContent = '첫 장 저장 완료 · 지금 Win+L로 잠그세요. '
+                                    + '10초 뒤 평소처럼 Windows 잠금을 해제하세요.';
+                                prompt.style.cssText = 'max-width:32em;padding:2em;'
+                                    + 'color:black;background:white;font:24px sans-serif';
+                                document.body.append(prompt);
+                                prompt.showModal();
                             }""")
                             log(stage="waiting_for_user_lock", saved=1)
-                            wait(desktop_check, available=False, timeout=120)
+                            wait(desktop_probe, available=False, timeout=120)
                             lock_observed = True
                         # An independent production guard must itself stop the next input.
                         ready()
@@ -116,7 +130,7 @@ def exercise_lock_recovery(tmp_path, monkeypatch, open_browser, wait=wait_deskto
         assert first["saved_files"] == 1 and first["remaining_name_holds"] == 2
         assert click_orders == [1] and sorted(p.name for p in folder.iterdir()) == ["image-1"]
         before = fingerprint(1)
-        wait(desktop_check, available=True, timeout=300)
+        wait(desktop_probe, available=True, timeout=300)
         log(stage="interactive_desktop_returned")
         after = run()
         log(stage="second_recovery", result=after, right_clicks=click_orders)
@@ -154,9 +168,9 @@ def test_lock_trial_replay(browser, tmp_path, monkeypatch):
     available = True
     names = iter(LEAVES)
 
-    def check():
-        if not available:
-            raise NativeDesktopUnavailable("Simulated noninteractive desktop")
+    def probe():
+        # Regression: OpenInputDesktop can still identify Default during the lock.
+        return "default", "unlocked" if available else "locked"
 
     @contextmanager
     def session(*_):
@@ -166,7 +180,8 @@ def test_lock_trial_replay(browser, tmp_path, monkeypatch):
                 "document.addEventListener('contextmenu', e => e.preventDefault())"
             )
             ui = MagicMock(spec=WindowsUI)
-            ui.assert_input_desktop.side_effect = ui.assert_target_ready.side_effect = check
+            ui.input_desktop_state.side_effect = probe
+            ui.assert_target_ready.side_effect = lambda: WindowsUI.assert_input_desktop(ui)
             ui.read_image_name.side_effect = names
             yield page, lambda: ui
 
@@ -176,3 +191,24 @@ def test_lock_trial_replay(browser, tmp_path, monkeypatch):
         wait_desktop(check, **options)
 
     exercise_lock_recovery(tmp_path, monkeypatch, session, transition)
+
+
+@pytest.mark.parametrize(
+    "desktop,session,available",
+    [
+        ("other", "unlocked", False),
+        ("unavailable", "unknown_flags", False),
+        ("default", "locked", True),
+        ("other", "unlocked", True),
+        ("default", "query_error_5", True),
+    ],
+)
+def test_missing_session_transition_reports_observations(desktop, session, available, capsys):
+    with pytest.raises(TimeoutError):
+        wait_desktop(lambda: (desktop, session), available=available, timeout=0)
+    report = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert report == {
+        "stage": "unlock_not_observed" if available else "lock_not_observed",
+        "input_desktop": desktop,
+        "session_state": session,
+    }

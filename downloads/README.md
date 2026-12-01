@@ -1,5 +1,13 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.113 Windows 한 쪽짜리 검색 결과의 날짜별 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.113.zip?raw=1)
+
+ZIP을 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 최신 목록과 날짜 조회 목록에 쪽 번호 1만 있고 같은 글이 표시될 때, 다음 실행에서 전날을 조회하는지 확인합니다. 118건 모두 통과하면 종료 코드 0과 `RESULT: PERIOD_SINGLE_PAGE_WALK`가 기록됩니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)
+
+alpha.113 배포 ZIP의 Linux Chromium 인수 시험은 299.04초에 118건 모두 통과했다. 목록·링크·배포·인수 실행기 관련 추가 회귀 266건이 통과했고, Windows CMD 전용 3건은 Linux에서 건너뛰었다.
+
+alpha.112 사용자 Windows 시험은 105건 모두 통과했다. 소요 시간은 239.71초, 종료 코드는 0이었다.
+
 [0.5.0-alpha.112 Windows 빈 구간의 날짜별 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.112.zip?raw=1)
 
 ZIP을 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 갤러리가 명시한 빈 검색 구간에서 전날로 넘어가는 동작을 시험합니다. 105건이 모두 통과하면 종료 코드 0과 `RESULT: PERIOD_EMPTY_DATE_WALK`가 기록됩니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)

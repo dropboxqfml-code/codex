@@ -24,8 +24,9 @@ LOOKUP = "https://gall.dcinside.com/ajax/search_ajax/search_date/"
 IMAGE = "https://images.example/date.png"
 
 
-def date_form(profile, kind_code):
-    markup = gallery(SURVEY, "<em>1</em>")
+def date_form(profile, kind_code, markup=None):
+    if markup is None:
+        markup = gallery(SURVEY, "<em>1</em>")
     controls = (
         '<div class="bottom_movebox"><button class="btn_schmove">빠른 이동</button></div>'
         '<div class="fast_move_lyr" hidden><input id="calendarInput" readonly>'

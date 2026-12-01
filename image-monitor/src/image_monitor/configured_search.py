@@ -1683,6 +1683,8 @@ def summary_ko(result):
             if next_day := progress.get("next_lookup_date"):
                 if progress.get("date_window_end") == "empty":
                     text += "조회한 검색 구간에 일반 글이 없습니다. "
+                elif progress.get("date_window_end") == "single_page":
+                    text += "최신 목록과 날짜 조회 목록 모두 1쪽만 표시되고 글번호가 일치합니다. "
                 else:
                     text += "마지막 번호 쪽을 확인했습니다. "
                 if progress["date_round_finished"]:

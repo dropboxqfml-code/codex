@@ -123,7 +123,8 @@ def scan_date_position(
         return listing
 
     panel.update("갤러리의 빠른 이동 양식을 확인 중")
-    if read_list(profile.url()) is None:
+    lookup_head = read_list(profile.url())
+    if lookup_head is None:
         return result
     args = {
         "document": page.url,
@@ -164,6 +165,7 @@ def scan_date_position(
             page_limit=PAGE_LIMIT,
             date_position=str(int(lookup["position"])),
             lookup_day=target_day,
+            lookup_head=lookup_head,
         )
         result["progress"] = progress
         result["list_pages"] += progress["list_pages"]

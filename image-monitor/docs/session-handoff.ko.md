@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.112**이다. alpha.111 사용자 Windows 인수는 90건 통과·종료 코드 0이었다. alpha.112는 날짜 조회 위치에서 빈 결과표와 구간 이동 표시를 확인한 뒤 전날 조회를 이어간다. [alpha.112 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.112.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.113**이다. alpha.112 사용자 Windows 시험은 105건 모두 통과했다. alpha.113은 최신 목록과 날짜 조회 목록 모두에 쪽 번호 1만 표시되고 일반 글번호가 전부 일치하면 다음 실행에서 전날을 조회한다. [alpha.113 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.113.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.112 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.113 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -40,6 +40,7 @@
 | alpha.110 | 기간 시험 CMD가 이전 버전의 통과 건수를 검색하던 오류를 수정했다. 시험 실행기가 선택·통과·건너뜀을 집계하고 TXT에 종료 코드를 기록한다. |
 | alpha.111 | 마지막 번호 쪽을 확인하면 다음 실행의 조사일을 하루 전으로 기록한다. 시작일에서는 종료일로 돌아간다. 이전 버전의 종료일 재개 위치를 이어 쓴다. |
 | alpha.112 | 날짜 조회로 연 첫 쪽이 명시적인 빈 표이고 같은 검색의 구간 이동 링크만 확인되면 다음 조사일로 넘어간다. 남은 대기 본문은 계속 처리한다. |
+| alpha.113 | 최신 목록과 날짜 조회 목록에 같은 일반 글이 있고 둘 다 한 쪽이면 다음 조사일을 기록한다. |
 
 표에서 실사이트로 명시한 결과와 Windows의 로컬 시험 게시글 결과는 시험 대상이 다르다. 특히 Chrome·Edge의 로컬 이미지 이름 일치만으로 모든 갤러리 이미지의 실사이트 일치를 보장할 수 없다.
 
@@ -55,13 +56,12 @@
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 현재 Windows 인수 시험은 임시 DB와 로컬 시험 글을 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
 
-## alpha.112 시험과 새 세션의 첫 작업
+## alpha.113 시험과 새 세션의 첫 작업
 
-1. **사용자 Windows 결과.** `WINDOWS_TEST_RESULT-25279-23017.txt`는 alpha.111에서 227.63초에 90건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_DATE_WALK`였다. 기본 날짜 이동은 6장, 두 날짜가 같은 위치였던 사례는 5장, 경계 글 변경 사례는 10장을 저장했다.
-2. **빈 검색 구간.** ‘지정 기간만’ → ‘종료일 위치부터 이어서 수집’에서 날짜 조회 위치가 일반 글이 없는 첫 쪽이면 갤러리의 ‘이전 검색’·‘다음 검색’ 표시를 확인한다. 같은 검색의 다른 구간 첫 쪽을 가리키는 유효한 표시만 있을 때 다음 조사일을 하루 전으로 기록한다. 시작일이면 다음 실행은 종료일로 돌아간다. 구간 링크를 열지 않고 사이트의 날짜 조회를 다시 사용한다.
-3. **실사이트 대조.** 마이너 갤러리 coffee에서 희귀 검색어로 11월 28일과 27일을 조회했다. 두 위치 모두 일반 글 0건, 설문 1건, ‘다음 검색’ 링크 1개였다. 같은 HTML을 재생하면 alpha.111은 두 번 모두 28일을 조회한다. alpha.112는 두 번째 실행에서 27일을 조회한다. [검증 기록](validation.md)
-4. **다음 Windows 인수.** ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 통과 표시는 `105/105 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_EMPTY_DATE_WALK`다. 새 시험 15건은 세 갤러리 종류, 중지·서버 대기·같은 날짜 위치, 불명확한 표와 링크를 포함한다. [빈 구간 날짜 이동 시험](../tests/test_date_position_empty.py)
-5. **남은 조사.** 일반 글이 있는 번호 쪽에서 ‘다음 검색’ 표시가 사라진 경우의 끝 표시와 날짜별 결과의 연속성을 대조한다. 조회 위치 하나가 비어도 해당 날짜 전체의 검색 결과 수는 확정할 수 없어 기간 전체는 ‘부분 확인’으로 표시한다.
+1. **alpha.112 사용자 Windows 결과.** `WINDOWS_TEST_RESULT-28692-15678.txt`는 239.71초에 105건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_EMPTY_DATE_WALK`였다. 빈 구간의 전날 이동 네 사례에서 기존 대기 사진을 각각 한 번 저장했다.
+2. **한 쪽짜리 목록.** ‘지정 기간만’ → ‘종료일 위치부터 이어서 수집’은 갤러리 자체의 현재 번호 1과 일반 글번호 전체를 최신 목록과 날짜 조회 목록에서 대조한다. 글의 순서가 달라도 같은 글번호면 전날을 조회한다. 두 목록이 일부만 겹치거나 하나라도 판독할 수 없으면 같은 날짜에서 재확인한다. [날짜별 재개 시험](../tests/test_date_position_single.py)
+3. **Windows 인수.** ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 정상 완료 표시는 `118/118 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_SINGLE_PAGE_WALK`다. 새 시험은 13건이다.
+4. **남은 조사.** Maru의 7월 31일 표본에서는 두 목록의 글번호 12건이 모두 같았다. 7월 30일에는 사이트가 숫자 위치를 주지 않아 그날에서 대기했다. 다음 조사에서는 글이 있는 날과 없는 날의 날짜 조회 응답을 대조해, 위치 누락과 검색 결과 없음이 구분되는지 확인한다. 현재 기간 전체 상태는 ‘부분 확인’이다. [검증 기록](validation.md)
 
 새 세션에 전달할 문장 — **“dropboxqfml-code/codex의 artifacts/image-monitor-native-probe-20261114 브랜치에서 image-monitor/docs/session-handoff.ko.md를 먼저 읽고, 첨부한 최신 Windows TXT를 대조해 이어서 개발해.”**
 

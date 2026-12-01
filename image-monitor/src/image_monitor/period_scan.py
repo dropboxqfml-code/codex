@@ -85,9 +85,18 @@ def _numbered_window_ended(listing):
     )
 
 
-def _date_window_end(listing):
+def _single_page_posts(listing):
+    if listing["period_navigation"].get("single_page") and listing["rows_complete"]:
+        return {row["post_id"] for row in listing["rows"]}
+    return set()
+
+
+def _date_window_end(listing, lookup_head=None):
     if _numbered_window_ended(listing):
         return "numbered"
+    if lookup_head is not None and (posts := _single_page_posts(listing)):
+        if posts == _single_page_posts(lookup_head):
+            return "single_page"
     navigation = listing["period_navigation"]
     if (
         navigation["source"] != "gallery_empty"
@@ -123,6 +132,7 @@ def scan_date_pages(
     latest_due=None,
     date_position=None,
     lookup_day=None,
+    lookup_head=None,
 ):
     """Queue dated rows. A supplied current head is already counted by the monitor."""
     scope = profile.identity()
@@ -271,7 +281,7 @@ def scan_date_pages(
             # A stale window may still queue rows but cannot advance another active date.
             with db:
                 db.execute("DELETE FROM period_scan_progress WHERE scope=?", (progress_key,))
-                if lookup_day and (end_reason := _date_window_end(listing)):
+                if lookup_day and (end_reason := _date_window_end(listing, lookup_head)):
                     at_start = lookup_day == profile.start
                     next_day = (
                         profile.end

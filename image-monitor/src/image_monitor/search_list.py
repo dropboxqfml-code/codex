@@ -1038,6 +1038,12 @@ LIST_DOM_JS = r"""(options) => {
    const allowedNode=node=>node.nodeType===Node.COMMENT_NODE ||
     (node.nodeType===Node.TEXT_NODE && !node.textContent.trim()) ||
     node===marker || ownedLinks.includes(node);
+   // Some populated gallery results show just the current number, even on a date lookup.
+   if(n===1 && !marker.hasAttributes() && marker.childElementCount===0 && ownedLinks.length===0 &&
+      [...pager.group.childNodes].every(allowedNode) && selected.empty.length===0 &&
+      !root.matches('.empty') && root.tBodies.length===1 && root.tBodies[0].matches('.listwrap2') &&
+      selected.rows.length===selected.tableRows.length)
+    periodNavigation.single_page=true;
    const backLabel=a=>{
     // The site's first/previous sprites give their text a zero-width range.
     if(a.matches('a.sp_pagingicon.page_first') && a.textContent.trim()==='처음')return true;

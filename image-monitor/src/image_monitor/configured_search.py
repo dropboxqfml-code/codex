@@ -14,7 +14,13 @@ from urllib.parse import parse_qsl, urlsplit
 
 from image_monitor import PUBLIC_VERSION
 from image_monitor.artifact_files import _plain_path
-from image_monitor.dcinside import HOST, _published, inspect_post, validate_post_url
+from image_monitor.dcinside import (
+    HOST,
+    DCSnapshotError,
+    _published,
+    inspect_post,
+    validate_post_url,
+)
 from image_monitor.image_responses import name_evidence, observe_image_responses
 from image_monitor.list_inspection import _adjacent_latest_link
 from image_monitor.list_links import LIST_PATHS, SEARCH_TYPES, build_list_url, validate_list_url
@@ -969,9 +975,14 @@ def _collect_candidates(
             turn["status"] = checked
         if not batch:
             return result | turn
-        if turn["status"] == "images_pending":
+        if turn["status"] in {"images_pending", "post_structure_unconfirmed"}:
             turn["post_retry_after_kst"] = _defer_post(db, profile.identity(), post_id, now())
-            result["image_deferred_posts"] = result.get("image_deferred_posts", 0) + 1
+            field = (
+                "image_deferred_posts"
+                if turn["status"] == "images_pending"
+                else "structure_deferred_posts"
+            )
+            result[field] = result.get(field, 0) + 1
             status = checked
         else:
             status = turn["status"]
@@ -1101,9 +1112,28 @@ def _inspect_candidate(
                     )
                     return result
             if decision == "in_range":
-                post = inspect_post(
-                    page, expected_url=expected, observed_at=now(), include_dccon=False
-                )
+                try:
+                    post = inspect_post(
+                        page, expected_url=expected, observed_at=now(), include_dccon=False
+                    )
+                except DCSnapshotError as error:
+                    record_failure(result, error)
+                    if cause := error.__cause__:
+                        result["snapshot_cause_type"] = type(cause).__name__
+                        result["snapshot_cause_code"] = _error_code(cause)
+                    try:
+                        same_post = (
+                            not page.is_closed()
+                            and validate_post_url(page.url)["canonical_url"] == expected
+                        )
+                    except DCSnapshotError:
+                        same_post = False
+                    result["snapshot_target_confirmed"] = same_post
+                    if error.structure_issue:
+                        result["structure_issue"] = error.structure_issue
+                        if same_post:
+                            result["status"] = "post_structure_unconfirmed"
+                    return result
                 if post["published_at"] != stamp:
                     return result | {"status": "post_date_uncertain"}
                 counts = post["image_counts"]
@@ -1356,6 +1386,7 @@ def summary_ko(result):
         "http_error": "사이트가 정상 응답을 반환하지 않았습니다.",
         "list_requires_review": "검색 결과 목록을 식별할 수 없습니다.",
         "post_date_uncertain": "본문 작성 시각을 확정할 수 없습니다.",
+        "post_structure_unconfirmed": "본문 구조를 확인하지 못해 이 글의 판정을 보류했습니다.",
         "images_pending": "로딩 또는 확인이 끝나지 않은 본문 이미지가 있습니다.",
         "inspection_failed": "페이지 확인 중 중단했습니다.",
         "no_recorded_image": "비교할 이미지가 없습니다. 먼저 첫 페이지 시험을 실행하세요.",
@@ -1463,6 +1494,8 @@ def summary_ko(result):
                 f" 본문 404·410 또는 삭제 안내로 대기에서 제외 {counts.get('unavailable', 0)}건, "
                 f"대상 불명으로 1시간 보류 {counts.get('deferred', 0)}건."
             )
+        if count := result.get("structure_deferred_posts"):
+            text += f" 본문 구조 확인을 1시간 뒤로 미룬 글 {count}건(누적 시도 기준)."
         if count := result.get("image_deferred_posts"):
             text += f" 이미지 확인을 마치지 못해 1시간 재시도로 넘긴 글 {count}건(누적 시도 기준)."
         if reasons := result.get("excluded_image_reasons"):
@@ -1571,6 +1604,8 @@ def summary_ko(result):
             f"신규 후보 {result['new_candidates']}건, "
             f"남은 본문 후보 {result['pending_candidates']}건."
         )
+    if count := result.get("structure_deferred_posts"):
+        parts.append(f"본문 구조를 확인하지 못한 글 {count}건은 1시간 후부터 다시 확인합니다.")
     if count := result.get("image_deferred_posts"):
         parts.append(f"이미지 확인을 마치지 못한 글 {count}건은 1시간 후부터 다시 확인합니다.")
     if result.get("detail_pages"):

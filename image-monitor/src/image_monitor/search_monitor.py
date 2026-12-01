@@ -283,6 +283,11 @@ def monitor(
                 report["session_skipped_posts"] += 1
             if post.get("session_date_decision") == "in_range":
                 report["session_post_saved_files"] += post["saved_files"]
+            if post["status"] == "post_structure_unconfirmed":
+                report["structure_deferred_posts"] = report.get("structure_deferred_posts", 0) + 1
+                report["last_structure_deferral"] = {
+                    key: post[key] for key in ("structure_issue", "post_retry_after_kst")
+                }
             if post["status"] == "images_pending" and "post_retry_after_kst" in post:
                 report["last_image_deferral"] = {
                     field: post[field]

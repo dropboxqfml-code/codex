@@ -26,9 +26,10 @@ HEADER_FIELD_COUNTS = {".gall_writer": 1, ".gall_date": 1, ".title_subject": 1}
 
 
 class DCSnapshotError(ValueError):
-    def __init__(self, message, *, diagnostics=None):
+    def __init__(self, message, *, diagnostics=None, structure_issue=None):
         super().__init__(message)
         self.diagnostics = diagnostics or {}
+        self.structure_issue = structure_issue
 
 
 def validate_post_url(url: str) -> dict:
@@ -247,17 +248,27 @@ def parse_snapshot(
     if layout_status not in {"unverified", "fixture_validated"}:
         raise DCSnapshotError("Unsupported layout validation status")
     if type(raw.get("body_count")) is not int or raw["body_count"] != 1:
-        raise DCSnapshotError("Expected exactly one post body", diagnostics=raw.get("diagnostics"))
+        raise DCSnapshotError(
+            "Expected exactly one post body",
+            structure_issue="body_count",
+            diagnostics=raw.get("diagnostics"),
+        )
     if "header_count" in raw and raw["header_count"] != 1:
         raise DCSnapshotError(
-            "Expected exactly one post header", diagnostics=raw.get("diagnostics")
+            "Expected exactly one post header",
+            structure_issue="header_count",
+            diagnostics=raw.get("diagnostics"),
         )
     if len(raw.get("attachments", [])) > 200 or raw.get("inventory_total", 0) > len(
         raw.get("attachments", [])
     ):
-        raise DCSnapshotError("Attachment inventory exceeds inspection limit")
+        raise DCSnapshotError(
+            "Attachment inventory exceeds inspection limit", structure_issue="attachment_limit"
+        )
     if len(raw.get("images", [])) > 500:
-        raise DCSnapshotError("Body image collection exceeds inspection limit")
+        raise DCSnapshotError(
+            "Body image collection exceeds inspection limit", structure_issue="image_limit"
+        )
     trusted = layout_status == "fixture_validated"
     resource_profile = (target["gallery_type"], target["gallery_id"]) == RESOURCE_PROFILE_SCOPE
     warnings = (
@@ -309,7 +320,9 @@ def parse_snapshot(
     for entry in raw.get("images", []):
         order, source = entry.get("body_order"), entry.get("display_url")
         if type(order) is not int or order < 1 or order in orders:
-            raise DCSnapshotError("Image body orders must be unique positive integers")
+            raise DCSnapshotError(
+                "Image body orders must be unique positive integers", structure_issue="image_order"
+            )
         orders.add(order)
         parsed_source = None
         try:
@@ -634,23 +647,47 @@ def inspect_post(
     guard_failure = None
     try:
         if body.count() == 0:
-            body.first.wait_for(
-                state="attached", timeout=max(1, int((deadline - time.monotonic()) * 1000))
-            )
+            from playwright.sync_api import TimeoutError as BrowserTimeout
+
+            try:
+                body.first.wait_for(
+                    state="attached", timeout=max(1, int((deadline - time.monotonic()) * 1000))
+                )
+            except BrowserTimeout as error:
+                identity()
+                if body.count() == 0:
+                    raise DCSnapshotError(
+                        "Expected exactly one post body",
+                        structure_issue="body_missing",
+                        diagnostics=diagnostics,
+                    ) from error
+                raise
         if body.count() != 1:
-            raise DCSnapshotError("Expected exactly one post body", diagnostics=diagnostics)
+            raise DCSnapshotError(
+                "Expected exactly one post body",
+                structure_issue="body_count",
+                diagnostics=diagnostics,
+            )
         root = body.element_handle()
         raw = root.evaluate(RAW_JS)
         if raw["header_count"] != 1:
-            raise DCSnapshotError("Expected exactly one post header", diagnostics=diagnostics)
+            raise DCSnapshotError(
+                "Expected exactly one post header",
+                structure_issue="header_count",
+                diagnostics=diagnostics,
+            )
         if raw.get("inventory_total", 0) > len(raw["attachments"]):
             raise DCSnapshotError(
-                "Attachment inventory exceeds inspection limit", diagnostics=diagnostics
+                "Attachment inventory exceeds inspection limit",
+                structure_issue="attachment_limit",
+                diagnostics=diagnostics,
             )
         handles = root.query_selector_all("img")
         if len(handles) != len(raw["images"]) or len(handles) > 500:
             raise DCSnapshotError(
-                "Body image collection changed or exceeds inspection limit", diagnostics=diagnostics
+                "Body image collection changed or exceeds inspection limit",
+                structure_issue="image_limit" if len(handles) > 500 else "images_changed",
+                diagnostics=diagnostics,
             )
         for entry, image in zip(raw["images"], handles, strict=True):
             identity()
@@ -675,7 +712,9 @@ def inspect_post(
                 if not image.evaluate(
                     "(img, root) => root.isConnected && root.contains(img)", root
                 ):
-                    raise DCSnapshotError("Post body changed during inspection")
+                    raise DCSnapshotError(
+                        "Post body changed during inspection", structure_issue="body_changed"
+                    )
                 remaining = max(1, int((deadline - time.monotonic()) * 1000))
                 entry.update(image.evaluate(LOAD_JS, remaining))
             except DCSnapshotError:
@@ -687,13 +726,17 @@ def inspect_post(
             "root => root.isConnected && document.querySelectorAll('.write_div').length===1 "
             "&& document.querySelector('.write_div')===root"
         ):
-            raise DCSnapshotError("Post body changed during inspection")
+            raise DCSnapshotError(
+                "Post body changed during inspection", structure_issue="body_changed"
+            )
         if not root.evaluate(
             "(root, images) => {const current=[...root.querySelectorAll('img')];"
             "return current.length===images.length && current.every((node,i)=>node===images[i]);}",
             handles,
         ):
-            raise DCSnapshotError("Body image collection changed during inspection")
+            raise DCSnapshotError(
+                "Body image collection changed during inspection", structure_issue="images_changed"
+            )
         raw["diagnostics"] = diagnostics
         return parse_snapshot(
             raw, expected_url=expected_url, observed_at=observed_at, layout_status="unverified"

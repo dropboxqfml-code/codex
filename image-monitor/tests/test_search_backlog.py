@@ -369,3 +369,121 @@ def test_pending_image_defers_one_post_and_resumes(browser, tmp_path, mode):
             assert set(db.execute("SELECT post FROM search_candidates")) == {("4",), ("6",)}
             files = list(tmp_path.rglob("body.PNG"))
             assert len(files) == 4 and all(f.read_bytes() == image for f in files)
+
+
+@pytest.mark.parametrize(
+    "fault", ["body_count", "body_missing", "images_changed", "other_identity", "browser_failure"]
+)
+def test_snapshot_failure_only_defers_confirmed_post_structure(
+    browser, tmp_path, monkeypatch, fault
+):
+    from image_monitor import configured_search
+    from image_monitor.dcinside import DCSnapshotError
+
+    clock = Clock()
+    start = clock.now()
+    profile = SearchProfile.parse(DEFAULTS)
+    scope = profile.identity()
+    path = tmp_path / "db"
+    prefix = "https://gall.dcinside.com/board/view/?id=comic_new6&no="
+    picture = "https://images.example/photo.png"
+    image = fixture_assets("snapshot")["/render-first.png"][1]
+    seen = []
+    recovered = False
+    stamp = "2026.11.29 09:00:01"
+
+    def serve(route):
+        url = route.request.url
+        if url == picture:
+            route.fulfill(
+                content_type="image/png",
+                body=image,
+                headers={"Content-Disposition": 'inline; filename="body.PNG"'},
+            )
+            return
+        if url == profile.url():
+            rows = "".join(
+                f'<tr class="ub-content"><td class="gall_num">{post}</td><td class="gall_tit">'
+                f'<a href="{prefix}{post}">글</a></td><td class="gall_writer">닉</td>'
+                f'<td class="gall_date" title="{stamp}">09:00</td></tr>'
+                for post in (3, 2, 1)
+            )
+            html = f'<table class="gall_list">{rows}</table>'
+        else:
+            post = int(url.removeprefix(prefix))
+            seen.append(post)
+            html = (
+                f'<div class="gallview_head"><span class="gall_writer" data-nick="닉"></span>'
+                f'<span class="gall_date" title="{stamp}"></span>'
+                f'<span class="title_subject">글</span></div>'
+                f'<div class="write_div"><img src="{picture}"></div>'
+            )
+            if post == 2 and fault == "body_missing" and not recovered:
+                html = html.replace('class="write_div"', 'class="other"')
+            if post == 2 and fault == "body_count" and not recovered:
+                html += '<div class="write_div">다른 본문</div>'
+        route.fulfill(content_type="text/html; charset=utf-8", body=html)
+
+    original = configured_search.inspect_post
+
+    def inspect(page, **options):
+        if page.url == prefix + "2" and not recovered:
+            if fault == "body_missing":
+                return original(page, timeout_ms=100, **options)
+            if fault == "browser_failure":
+                raise DCSnapshotError("Post body inspection failed") from RuntimeError()
+            if fault == "other_identity":
+                page.evaluate("history.replaceState(null, '', '?id=comic_new6&no=99')")
+            if fault in {"images_changed", "other_identity"}:
+                raise DCSnapshotError(
+                    "Body image collection changed during inspection",
+                    structure_issue="images_changed",
+                )
+        return original(page, **options)
+
+    monkeypatch.setattr(configured_search, "inspect_post", inspect)
+    with browser.new_context() as ctx:
+        ctx.route("**/*", serve)
+        page = ctx.new_page()
+        with closing(open_profiles(path)) as db:
+            seed(db, profile, start, [1, 2, 3])
+            report = monitor(
+                db, profile, page, tmp_path, start, Panel(clock), cycle_limit=1, now=clock.now
+            )
+            failure = report["last_cycle"]["post_results"][1]
+            assert failure["error_type"] == "DCSnapshotError" and failure["http_status"] == 200
+            assert failure["snapshot_target_confirmed"] == (fault != "other_identity")
+            retry, available = db.execute(
+                "SELECT retry_after_utc,unavailable FROM search_candidates "
+                "WHERE scope=? AND post='2'",
+                (scope,),
+            ).fetchone()
+            assert available == 0
+            assert not db.execute("SELECT 1 FROM inspected_posts WHERE post='2'").fetchone()
+            assert not list(tmp_path.rglob("post-2"))
+            if fault in {"other_identity", "browser_failure"}:
+                assert report["status"] == "inspection_failed" and seen == [1, 2]
+                assert not retry and "structure_deferred_posts" not in report
+                if fault == "browser_failure":
+                    assert failure["snapshot_cause_type"] == "RuntimeError"
+                return
+            assert report["status"] == "monitor_completed" and seen == [1, 2, 3]
+            assert report["saved_files"] == report["queue_change"]["completed"] == 2
+            assert report["last_structure_deferral"]["structure_issue"] == fault
+            assert (
+                report["structure_deferred_posts"] == report["queue_change"]["retry_waiting"] == 1
+            )
+            assert "본문 구조" in summary_ko(report)
+            deadline = datetime.fromisoformat(retry)
+            assert deadline == datetime.fromisoformat(failure["post_retry_after_kst"])
+
+        with closing(open_profiles(path)) as db:
+            recovered = True
+            clock.sleep((deadline - clock.now()).total_seconds() - 1)
+            early = collect_backlog(db, profile, page, tmp_path, Panel(clock), now=clock.now)
+            assert early["status"] == "queue_deferred" and seen == [1, 2, 3]
+            clock.sleep(1)
+            final = collect_backlog(db, profile, page, tmp_path, Panel(clock), now=clock.now)
+            assert seen == [1, 2, 3, 2] and final["pending_candidates"] == 0
+            assert final["saved_files"] == 1
+            assert len(list(tmp_path.rglob("body.PNG"))) == 3

@@ -88,9 +88,9 @@ goto new_log
 
 :batch_name_recovery_arguments
 if not "%~2"=="" exit /b 2
-set "CHECK_LABEL=Chrome reuse of a verified image on later keyword discovery"
+set "CHECK_LABEL=Chrome late discovery with changed image data and a missing file"
 set "IMAGE_MONITOR_BATCH_NAME_TRIAL=1"
-set "WATCH_RESULT=LATE_NAME_REUSE"
+set "WATCH_RESULT=LATE_NAME_REUSE_HOLDS"
 set "WATCH_EXIT_CODE="
 goto new_log
 
@@ -755,8 +755,8 @@ goto finish_watch_result
 
 
 :start_batch_name_recovery
-echo Keep the dedicated Chrome window in front while the three image names are checked.
->>"%LOG_FILE%" echo STAGE: late_name_reuse
+echo Keep the dedicated Chrome window in front during both three-image trials.
+>>"%LOG_FILE%" echo STAGE: late_name_reuse_holds
 "%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m pytest -v -s tests/test_late_name_reuse.py::test_windows_late_discovery >>"%LOG_FILE%" 2>&1
 set "WATCH_EXIT_CODE=%ERRORLEVEL%"
 goto finish_watch_result

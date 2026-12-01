@@ -17,7 +17,13 @@ from test_search_list import browser as browser
 from test_windows_post_pipeline import fixture_assets, serve_fixtures
 
 from image_monitor import PUBLIC_VERSION, name_recovery
-from image_monitor.configured_search import DEFAULTS, SearchProfile, collect_backlog, open_profiles
+from image_monitor.configured_search import (
+    DEFAULTS,
+    SearchProfile,
+    collect_backlog,
+    open_profiles,
+    summary_ko,
+)
 from image_monitor.native_ui import NativeUIError, WindowsUI
 
 POST = "https://gall.dcinside.com/board/view/?id=comic_new6&no=17"
@@ -79,7 +85,12 @@ def exercise_late_discovery(tmp_path, monkeypatch, background, native, change):
             )
             print(
                 json.dumps(
-                    {"phase": "first_recovery", "result": recovered, "clicks": clicks},
+                    {
+                        "phase": "first_recovery",
+                        "case": change,
+                        "result": recovered,
+                        "clicks": clicks,
+                    },
                     ensure_ascii=False,
                 ),
                 flush=True,
@@ -138,7 +149,9 @@ def exercise_late_discovery(tmp_path, monkeypatch, background, native, change):
 
         report = collect(late)
         print(
-            json.dumps({"phase": "later_collection", "result": report}, ensure_ascii=False),
+            json.dumps(
+                {"phase": "later_collection", "case": change, "result": report}, ensure_ascii=False
+            ),
             flush=True,
         )
         reused = {"none": 3, "dialog_interruption": 3, "legacy": 0, "browser_version": 0}.get(
@@ -151,6 +164,16 @@ def exercise_late_discovery(tmp_path, monkeypatch, background, native, change):
             expected["name_unresolved"] = 3 - reused
         assert report["image_save_counts"] == expected, report
         assert report.get("reused_native_files", 0) == reused and report["saved_files"] == 0
+        reason = {
+            "response": "response_changed",
+            "missing": "saved_file_missing",
+            "modified": "saved_file_unverified",
+        }.get(change)
+        expected_holds = {reason: 1} if reason else {}
+        assert report.get("native_reuse_hold_reasons", {}) == expected_holds
+        assert report["post_results"][0].get("native_reuse_hold_reasons", {}) == expected_holds
+        if reason:
+            assert "보류 사유" in summary_ko(report)
         assert fingerprint() == files
         assert clicks == ["/" + name for name in NAMES] + (
             ["/" + NAMES[2]] if change == "dialog_interruption" else []
@@ -161,6 +184,14 @@ def exercise_late_discovery(tmp_path, monkeypatch, background, native, change):
             ).fetchall()
             assert len(rows) == 6 and rows.count((first.identity(), "body_saved")) == 3
             assert rows.count((late.identity(), "already_saved")) == reused
+            if reason:
+                held_sources = db.execute(
+                    """SELECT i.display_url FROM image_collection_results c
+                       JOIN search_body_images i USING(scope,post,stable_key,browser)
+                       WHERE c.scope=? AND c.outcome='name_unresolved'""",
+                    (late.identity(),),
+                ).fetchall()
+                assert held_sources == [(origin + "/" + NAMES[0],)]
             if reused == 3:
                 empty = name_recovery.recover_names(db, late, None, tmp_path)
                 assert empty["status"] == "no_deferred_names"
@@ -173,6 +204,7 @@ def exercise_late_discovery(tmp_path, monkeypatch, background, native, change):
                     reused=reused,
                     new_files=report["saved_files"],
                     held=3 - reused,
+                    hold_reasons=expected_holds,
                     discovery_records=len(rows),
                     native_clicks=clicks,
                     files_unchanged=fingerprint() == files,
@@ -226,7 +258,8 @@ def test_late_discovery(browser, tmp_path, monkeypatch, change):
     sys.platform != "win32" or os.environ.get("IMAGE_MONITOR_BATCH_NAME_TRIAL") != "1",
     reason="Requires Windows Chrome and its native image menu",
 )
-def test_windows_late_discovery(tmp_path, monkeypatch):
+@pytest.mark.parametrize("change", ["response", "missing"])
+def test_windows_late_discovery(tmp_path, monkeypatch, change):
     from playwright.sync_api import sync_playwright
 
     from image_monitor.native_probe import browser_executable
@@ -240,4 +273,4 @@ def test_windows_late_discovery(tmp_path, monkeypatch):
         def native(_, root, kind):
             return original(driver, root, kind)
 
-        exercise_late_discovery(tmp_path, monkeypatch, background, native, "none")
+        exercise_late_discovery(tmp_path, monkeypatch, background, native, change)

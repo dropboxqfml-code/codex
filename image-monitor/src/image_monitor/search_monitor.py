@@ -340,6 +340,8 @@ def monitor(
             report["response_deferred_posts"] = report.get("response_deferred_posts", 0) + count
         if count := turn.get("image_deferred_posts"):
             report["image_deferred_posts"] = report.get("image_deferred_posts", 0) + count
+        if holds := turn.get("native_reuse_hold_reasons"):
+            report.setdefault("native_reuse_hold_reasons", Counter()).update(holds)
         report["reused_native_files"] += turn.get("reused_native_files", 0)
         report["picture_marker_rows"] += turn.get("picture_marker_rows", 0)
         if "head_check" in turn:

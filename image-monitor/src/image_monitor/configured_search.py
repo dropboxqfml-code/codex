@@ -1029,6 +1029,8 @@ def _collect_candidates(
                 result[field] = result.get(field, 0) + turn[field]
         if reasons := turn.get("excluded_image_reasons"):
             result.setdefault("excluded_image_reasons", Counter()).update(reasons)
+        if holds := turn.get("native_reuse_hold_reasons"):
+            result.setdefault("native_reuse_hold_reasons", Counter()).update(holds)
         totals = result["image_save_counts"]
         for outcome, count in turn.get("image_save_counts", {}).items():
             totals[outcome] = totals.get(outcome, 0) + count
@@ -1447,6 +1449,17 @@ def _excluded_summary(reasons):
     )
 
 
+def _native_hold_summary(result):
+    reasons = result.get("native_reuse_hold_reasons", {})
+    labels = {
+        "response_changed": "본문 이미지 내용 변경",
+        "saved_file_missing": "저장 파일 없음",
+        "saved_file_unverified": "기존 파일 검증 실패",
+    }
+    items = [f"{label} {reasons[key]}장" for key, label in labels.items() if reasons.get(key)]
+    return "기존 파일 재사용 보류 사유는 " + ", ".join(items) + "입니다." if items else ""
+
+
 def summary_ko(result):
     messages = {
         "page_checked": "첫 페이지 시험을 마쳤습니다.",
@@ -1600,6 +1613,8 @@ def summary_ko(result):
                 f" 본문 한 건의 최장 처리 시간은 {work:.1f}초였고, "
                 f"긴 처리 후 최신 목록에 차례를 넘긴 회차는 {result['slow_post_yields']}회였습니다."
             )
+        if held := _native_hold_summary(result):
+            text += " " + held
         if reused := result.get("reused_native_files"):
             text += f" 이전 우클릭 저장본 {reused}장을 재확인했습니다."
         if "session_post_saved_files" in result:
@@ -1785,6 +1800,8 @@ def summary_ko(result):
         parts.append(f"가장 빠른 재확인 시각은 한국 시간 {retry_kst:%m월 %d일 %H:%M:%S}입니다.")
     if reused := result.get("reused_native_files"):
         parts.append(f"이전 우클릭 저장본 {reused}장을 재확인했습니다.")
+    if held := _native_hold_summary(result):
+        parts.append(held)
     if missing := result.get("missing_reference_statuses"):
         parts.append(f"원래 글 주소가 404·410을 반환해 파일명 대조를 보류한 글 {len(missing)}건.")
     if count := result.get("deleted_reference_notices"):

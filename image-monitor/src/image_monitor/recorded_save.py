@@ -240,14 +240,23 @@ def native_file_candidates(db, browser, version, url, post, responses):
     return candidates
 
 
-def _reuse_native_file(folder, proof, data):
+def _native_reuse_hold(folder, proof, data):
+    """Return the reason the recorded native file cannot be reused, or None on a match."""
     name, digest = proof
-    if recorded_filename(name, None) != name or hashlib.sha256(data).hexdigest() != digest:
-        return False
+    if recorded_filename(name, None) != name:
+        return "saved_file_unverified"
+    if hashlib.sha256(data).hexdigest() != digest:
+        return "response_changed"
     try:
-        return _matching_saved_image(_plain_path(folder / name), data, digest) is not None
+        target = _plain_path(folder / name)
+        target.stat()
+        if _matching_saved_image(target, data, digest) is not None:
+            return None
+    except FileNotFoundError:
+        return "saved_file_missing"
     except (OSError, ArtifactError):
-        return False
+        return "saved_file_unverified"
+    return "saved_file_unverified"
 
 
 def collect_images(profile, post_id, images, read, root, result, *, native_files=None):
@@ -273,7 +282,10 @@ def collect_images(profile, post_id, images, read, root, result, *, native_files
                             / "saved-images"
                             / image_folder(profile, post_id, image["body_order"])
                         )
-                        if _reuse_native_file(folder, proof, data):
+                        if reason := _native_reuse_hold(folder, proof, data):
+                            holds = result.setdefault("native_reuse_hold_reasons", {})
+                            holds[reason] = holds.get(reason, 0) + 1
+                        else:
                             status = "already_saved"
                             result["reused_native_files"] = result.get("reused_native_files", 0) + 1
                 else:

@@ -1,8 +1,8 @@
 # Image Monitor Windows 개발판
 
-[0.5.0-alpha.99 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.99.zip?raw=1)
+[0.5.0-alpha.100 Windows 본문 이미지 수집 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.100.zip?raw=1)
 
-ZIP을 풀고 `image-monitor/TEST_BATCH_NAME_RECOVERY.cmd`를 실행하세요. 첫 검색어에서 저장한 본문 이미지 세 장을 두 번째 검색어가 나중에 발견했을 때 추가 저장·우클릭 없이 확인하는 시험입니다.
+ZIP을 풀고 `image-monitor/TEST_BATCH_NAME_RECOVERY.cmd`를 한 번 실행하세요. 이미지 응답 변경과 저장 파일 누락을 각각 시험하며, 다음 세션에서는 [인수인계 문서](../image-monitor/docs/session-handoff.ko.md)에서 이어갑니다.
 
 [남은 감시 후보 저장 v21 다운로드](image-monitor-windows-test-v21.zip)
 

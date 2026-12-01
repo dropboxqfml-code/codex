@@ -16,10 +16,10 @@ from image_monitor.configured_search import (
 )
 from image_monitor.list_links import build_list_url
 from image_monitor.paths import SEOUL
-from image_monitor.period_scan import PAGE_LIMIT, scan_date_pages
+from image_monitor.period_scan import PAGE_LIMIT, advance_unlisted_day, scan_date_pages
 
 # The public gallery's fast-move control posts this form in the current document.
-# Keep the form token in that page. Only return HTTP scheduling data and a numeric position.
+# Keep the form token in that page. Return scheduling data and reviewed date-lookup outcomes.
 DATE_LOOKUP = r"""async args => {
  const one=(root, selector)=>{
   const nodes=root?.querySelectorAll(selector);
@@ -50,6 +50,7 @@ DATE_LOOKUP = r"""async args => {
  const result={status:response.status,retry:response.headers.get('Retry-After'),position:null};
  if(response.status!==200)return result;
  const body=await response.text();
+ if(location.href!==args.document)return null;
  if(body.length>4096)return result;
  let parsed;
  try{parsed=JSON.parse(body);}catch{return result;}
@@ -57,6 +58,11 @@ DATE_LOOKUP = r"""async args => {
  if(parsed?.result==='success' && p &&
     (typeof p==='string' || Number.isSafeInteger(p)) && /^-?[0-9]{1,20}$/.test(String(p)))
   result.position=String(p);
+ if(parsed?.result==='success' && p===null && Object.keys(parsed).length===2 && form.isConnected){
+  const hint=one(form,':scope > .pop_content.schmove > .inner.fast > .hint_txt.font_red');
+  result.no_results=hint?.textContent.trim()===
+   '! 검색 결과가 없습니다. 게시물 작성일을 다시 선택해 주세요.';
+ }
  return result;
 }"""
 
@@ -153,8 +159,15 @@ def scan_date_position(
         record_failure(result, error)
         return result
     if lookup["position"] is None:
-        return result | {"status": "date_position_unconfirmed"}
-    if continue_pages:
+        if not (continue_pages and lookup.get("no_results")):
+            return result | {"status": "date_position_unconfirmed"}
+        if panel.stopped():
+            return result | {"status": "cancelled"}
+        advancement = advance_unlisted_day(db, profile, target_day, lookup_head)
+        if not advancement:
+            return result | {"status": "date_position_unconfirmed"}
+        result["progress"] = dict(status="period_unconfirmed", list_pages=0, **advancement)
+    elif continue_pages:
         progress = scan_date_pages(
             db,
             profile,
@@ -183,6 +196,7 @@ def scan_date_position(
                 result[key] = progress[key]
         if progress["status"] not in {"period_page_limit", "period_unconfirmed", "period_restart"}:
             return result
+    if continue_pages:
         if panel.stopped():
             return result | {"status": "cancelled"}
         collection = collect_backlog(

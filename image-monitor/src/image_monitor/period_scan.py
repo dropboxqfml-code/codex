@@ -11,6 +11,7 @@ from image_monitor.configured_search import (
     collect_backlog,
     start_search,
 )
+from image_monitor.dcinside import _published
 from image_monitor.list_links import build_list_url
 from image_monitor.paths import SEOUL
 from image_monitor.search_gap import OPEN_GAPS
@@ -91,6 +92,45 @@ def _single_page_posts(listing):
     return set()
 
 
+def _lookup_progress_key(profile, day):
+    parts = ["date_position", profile.identity()]
+    if day and day != profile.end:
+        parts.append(day)
+    return json.dumps(parts)
+
+
+def _advance_lookup_day(db, profile, day, reason):
+    at_start = day == profile.start
+    next_day = (
+        profile.end if at_start else (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+    )
+    # Keep the current date if there are unfinished pages for it, or another run moved it.
+    changed = db.execute(
+        "UPDATE period_lookup_days SET lookup_day=? WHERE scope=? AND lookup_day=?"
+        " AND NOT EXISTS (SELECT 1 FROM period_scan_progress WHERE scope=?)",
+        (next_day, profile.identity(), day, _lookup_progress_key(profile, day)),
+    )
+    if changed.rowcount:
+        return dict(next_lookup_date=next_day, date_round_finished=at_start, date_window_end=reason)
+    return {}
+
+
+def advance_unlisted_day(db, profile, day, head):
+    """Corroborate a no-result date reply with fully dated rows on one gallery page."""
+    if not _single_page_posts(head):
+        return {}
+    days = set()
+    for row in head["rows"]:
+        published, _ = _published(row["published_at_raw"])
+        if published is None:
+            return {}
+        days.add(published[:10])  # _published returns a validated Seoul timestamp.
+    if day in days or not min(days) < day < max(days):
+        return {}
+    with db:
+        return _advance_lookup_day(db, profile, day, "unlisted_day")
+
+
 def _date_window_end(listing, lookup_head=None):
     if _numbered_window_ended(listing):
         return "numbered"
@@ -137,9 +177,7 @@ def scan_date_pages(
     """Queue dated rows. A supplied current head is already counted by the monitor."""
     scope = profile.identity()
     # The sequential scan and the fast-move scan share candidates but own different checkpoints.
-    progress_key = scope if date_position is None else json.dumps(["date_position", scope])
-    if lookup_day and lookup_day != profile.end:
-        progress_key = json.dumps(["date_position", scope, lookup_day])
+    progress_key = scope if date_position is None else _lookup_progress_key(profile, lookup_day)
     result = dict(
         version=PUBLIC_VERSION,
         browser=profile.browser,
@@ -282,22 +320,7 @@ def scan_date_pages(
             with db:
                 db.execute("DELETE FROM period_scan_progress WHERE scope=?", (progress_key,))
                 if lookup_day and (end_reason := _date_window_end(listing, lookup_head)):
-                    at_start = lookup_day == profile.start
-                    next_day = (
-                        profile.end
-                        if at_start
-                        else (date.fromisoformat(lookup_day) - timedelta(days=1)).isoformat()
-                    )
-                    changed = db.execute(
-                        "UPDATE period_lookup_days SET lookup_day=? WHERE scope=? AND lookup_day=?",
-                        (next_day, scope, lookup_day),
-                    )
-                    if changed.rowcount:
-                        result.update(
-                            next_lookup_date=next_day,
-                            date_round_finished=at_start,
-                            date_window_end=end_reason,
-                        )
+                    result.update(_advance_lookup_day(db, profile, lookup_day, end_reason))
             result["status"] = "period_unconfirmed"
             break
         progress = {"scoped_boundary": boundary, "next_url": next_url}

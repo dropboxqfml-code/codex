@@ -1672,7 +1672,7 @@ def summary_ko(result):
     if result.get("stage") == "date_position":
         label = "조사일" if result.get("prior_date") else "종료일"
         text = f"{label} {result['target_date']}의 빠른 이동. "
-        progress = result.get("progress")
+        progress = result.get("progress") or {}
         if progress:
             if progress.get("date_position_changed"):
                 text += "사이트가 알려 준 검색 위치가 바뀌어 새 위치의 첫 쪽부터 조사했습니다. "
@@ -1683,6 +1683,8 @@ def summary_ko(result):
             if next_day := progress.get("next_lookup_date"):
                 if progress.get("date_window_end") == "empty":
                     text += "조회한 검색 구간에 일반 글이 없습니다. "
+                elif progress.get("date_window_end") == "unlisted_day":
+                    text += "검색 위치가 없고 최신 한 쪽의 일반 글에도 조사일이 없습니다. "
                 elif progress.get("date_window_end") == "single_page":
                     text += "최신 목록과 날짜 조회 목록 모두 1쪽만 표시되고 글번호가 일치합니다. "
                 else:
@@ -1697,7 +1699,9 @@ def summary_ko(result):
                     "period_unconfirmed": "같은 위치의 다음 쪽을 확인하지 못했습니다. ",
                     "period_page_limit": "다음 실행에서 마지막 쪽을 대조한 뒤 이어갑니다. ",
                 }.get(progress["status"], "")
-        if "collection" in result or (progress and progress.get("confirmed_pages")):
+        if progress.get("date_window_end") != "unlisted_day" and (
+            "collection" in result or progress.get("confirmed_pages")
+        ):
             text += (
                 f"목록 날짜 기준 시작일 이전 {result['before_start']}건,"
                 f" 기간 안 {result['in_range']}건,"

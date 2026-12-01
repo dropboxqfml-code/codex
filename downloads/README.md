@@ -1,5 +1,15 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.114 Windows 빈 날짜 위치의 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.114.zip?raw=1)
+
+새 폴더에 압축을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 갤러리 날짜 조회가 빈 위치를 반환한 날에 최신 한 쪽의 작성일을 대조하는 시험입니다. 정상 완료 표시는 135건 통과, 종료 코드 0, `RESULT: PERIOD_UNLISTED_DATE_WALK`입니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)
+
+alpha.114 배포 ZIP의 Linux Chromium 시험은 340.42초에 135건 모두 통과했다. 목록·링크·배포·시험 실행기 관련 추가 회귀 266건이 통과했다. Windows CMD 전용 3건은 Linux에서 건너뛰었다.
+
+Maru 마이너 갤러리에서 7월 16일과 17일에는 각각 위치 `-452`와 `-453`을 받았고, 18일과 30일에는 성공 응답의 위치가 비어 있었다. 7월 17~18일의 목록과 응답을 재생하자 alpha.113은 18일을 두 번 조회했다. alpha.114는 두 번째 실행에서 17일 목록의 일반 글 11건 중 기간 안 1건과 시작일 이전 10건을 확인했다. 최신 목록 12건 중 나중에 작성된 글 1건이 17일 목록에 없어 17일은 부분 확인으로 남았다. 이 표본은 날짜 조회 목록이 최신 목록의 일부와 일치하는 경우를 조사할 때 다시 사용할 수 있다.
+
+alpha.113 사용자 Windows 시험은 118건 모두 통과했다. 소요 시간은 249.22초, 종료 코드는 0이었다. 같은 버전의 GitHub Windows 전체 회귀 작업도 통과했다. [Windows 검증](https://github.com/dropboxqfml-code/codex/actions/runs/46717232870)
+
 [0.5.0-alpha.113 Windows 한 쪽짜리 검색 결과의 날짜별 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.113.zip?raw=1)
 
 ZIP을 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 최신 목록과 날짜 조회 목록에 쪽 번호 1만 있고 같은 글이 표시될 때, 다음 실행에서 전날을 조회하는지 확인합니다. 118건 모두 통과하면 종료 코드 0과 `RESULT: PERIOD_SINGLE_PAGE_WALK`가 기록됩니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)

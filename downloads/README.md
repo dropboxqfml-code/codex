@@ -4,6 +4,10 @@
 
 ZIP을 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 갤러리가 명시한 빈 검색 구간에서 전날로 넘어가는 동작을 시험합니다. 105건이 모두 통과하면 종료 코드 0과 `RESULT: PERIOD_EMPTY_DATE_WALK`가 기록됩니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)
 
+alpha.112 배포 ZIP의 Linux Chromium 인수 시험은 283.43초에 105건 모두 통과했다. 목록·링크·배포 관련 추가 회귀 255건과 GitHub의 Windows CMD 판정 시험도 통과했다. [Windows 검증](https://github.com/dropboxqfml-code/codex/actions/runs/46712695950/job/142876224149#step:6:1)
+
+후속 조사 표본으로 Maru 마이너 갤러리에서 ‘갤러리’를 검색했다. 최신 목록과 2026-07-31 날짜 조회 위치 -455의 HTML을 공식 스타일과 함께 재생했다. 두 목록 모두 같은 일반 글 12건과 현재 번호 1을 표시했고 갤러리의 페이지 이동 링크는 0개였다. alpha.112는 이 형태에서 같은 조사일을 유지한다. [남은 조사](../image-monitor/docs/session-handoff.ko.md)
+
 [0.5.0-alpha.111 Windows 날짜별 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.111.zip?raw=1)
 
 ZIP을 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 갤러리의 마지막 번호 쪽을 판독해 다음 실행에서 하루 전 날짜를 조회합니다. 90건이 모두 통과하면 종료 코드 0과 `RESULT: PERIOD_DATE_WALK`가 기록됩니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)

@@ -4,6 +4,8 @@
 
 ZIP을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 종료일의 검색 위치 조회, 해당 쪽의 본문·이미지 수집과 기존 위치 보존을 시험합니다. 통과 표시는 `67 passed`와 `RESULT: PERIOD_DATE_POSITION`입니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)
 
+배포 ZIP을 새 폴더에 풀어 Linux Chromium에서 인수 시험 67건을 실행했고 181.22초에 모두 통과했다. 목록 주소, 감시 계획, 요청 대기와 대기열 관련 회귀 137건도 통과했다. [Windows 전체 회귀](https://github.com/dropboxqfml-code/codex/actions/runs/46681537602)
+
 [0.5.0-alpha.107 Windows 마이너·미니 갤러리 검색 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.107.zip?raw=1)
 
 ZIP을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 말머리로 표시된 설문·광고, 빈 검색 구간 왕복, 최신 글과 재시도 본문을 확인합니다. alpha.106 시험 40건을 포함해 총 52건입니다. [인수인계 문서](../image-monitor/docs/session-handoff.ko.md)

@@ -4,6 +4,10 @@
 
 ZIP을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 말머리로 표시된 설문·광고, 빈 검색 구간 왕복, 최신 글과 재시도 본문을 확인합니다. alpha.106 시험 40건을 포함해 총 52건입니다. [인수인계 문서](../image-monitor/docs/session-handoff.ko.md)
 
+alpha.107 ZIP을 새 폴더에 풀어 Chromium 인수 시험 52건을 확인했다. 같은 ZIP의 Linux 전체 회귀는 3,992건 통과·390건 건너뜀이었다. GitHub Windows 전체 재실행은 4,374건 통과·8건 건너뜀이었고, 별도 Chrome 전경·저장 시험은 10건이 통과했다. [Windows 재실행 결과](https://github.com/dropboxqfml-code/codex/actions/runs/46663936464/attempts/2)
+
+Windows 첫 전체 실행에서는 기존 `ten_in_one_run` 사례가 본문 이미지 판정 보류로 실패했다. 같은 커밋의 별도 Chrome 시험과 전체 재실행에서는 통과했으며, 첫 실패의 원인은 특정되지 않았다. [첫 실행 결과](https://github.com/dropboxqfml-code/codex/actions/runs/46663936464/attempts/1)
+
 [0.5.0-alpha.106 Windows 빈 과거 구간 재확인 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.106.zip?raw=1)
 
 ZIP을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 과거 목록 재확인 전의 중복 요청, 대기 본문과 최신 글 처리, 변경된 경로 재조사를 확인합니다. [인수인계 문서](../image-monitor/docs/session-handoff.ko.md)

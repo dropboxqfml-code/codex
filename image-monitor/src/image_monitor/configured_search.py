@@ -1688,6 +1688,8 @@ def summary_ko(result):
                 elif progress.get("date_window_end") == "unlisted_day":
                     text += "검색 위치가 없고 최신 한 쪽의 일반 글에도 조사일이 없습니다. "
                 elif progress.get("date_window_end") == "latest_numbered_pages":
+                    if progress.get("latest_overlap_verified"):
+                        text += "최신 목록을 역순으로 다시 읽어 쪽 사이의 중복을 확인했습니다. "
                     text += "최신 목록 전체에서 조사일까지의 글번호와 작성 시각이 일치합니다. "
                 elif progress.get("date_window_end") == "dated_subset":
                     text += "조사일까지 작성된 글의 번호와 작성 시각이 두 목록에서 일치합니다. "

@@ -180,7 +180,9 @@ def _compare_latest_pages(head, landing, day, read, result):
     ):
         return False
     result["latest_compared_pages"] = [1]
+    snapshots = [first]
     combined = first.copy()
+    has_overlap = False
     for number, url in enumerate(urls[1:], 2):
         listing = read(url)
         if listing is None:
@@ -188,17 +190,39 @@ def _compare_latest_pages(head, landing, day, read, result):
         if _latest_numbered_urls(listing) != urls:
             return False
         stamps = _post_times(listing)
-        if not stamps or combined.keys() & stamps.keys():
+        if not stamps:
             return False
+        shared = combined.keys() & stamps.keys()
+        if shared:
+            previous = list(snapshots[-1].items())
+            current = list(stamps.items())
+            count = len(shared)
+            # Both pages must contribute unique rows on opposite sides of the boundary.
+            if count >= min(len(previous), len(current)) or previous[-count:] != current[:count]:
+                return False
+            if len(snapshots) > 1 and shared & first.keys():
+                return False
+            has_overlap = True
+        snapshots.append(stamps)
         combined.update(stamps)
         result["latest_compared_pages"].append(number)
     if dated != {post: stamp for post, stamp in combined.items() if stamp[:10] <= day}:
         return False
-    # Recheck the first page before advancing in case rows shifted during pagination.
-    again = read(urls[0])
-    if again is None:
-        return None
-    return _latest_numbered_urls(again) == urls and _post_times(again) == first
+    # An overlapping boundary needs a second observation of every page in reverse order.
+    pages_to_recheck = range(len(urls) - 1, -1, -1) if has_overlap else [0]
+    for index in pages_to_recheck:
+        again = read(urls[index])
+        if again is None:
+            return None
+        if _latest_numbered_urls(again) != urls:
+            return False
+        stamps = _post_times(again)
+        expected = snapshots[index]
+        if stamps != expected or (has_overlap and list(stamps) != list(expected)):
+            return False
+    if has_overlap:
+        result["latest_overlap_verified"] = True
+    return True
 
 
 def _date_window_end(listing, lookup_head=None, lookup_day=None):

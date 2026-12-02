@@ -1,5 +1,11 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.118 Windows 중복된 검색 목록 경계 재확인 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.118.zip?raw=1)
+
+새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 최신 검색 2~3쪽에서 겹치는 글을 재확인한 뒤 다음 조사일로 이어가는지 검사합니다. 정상 완료 표시는 176건 통과, 종료 코드 0, `RESULT: PERIOD_STABLE_OVERLAP_WALK`입니다. [검증 기록](../image-monitor/docs/validation.md)
+
+alpha.118 ZIP의 Linux Chromium 인수 시험은 337.19초에 176건 모두 통과했다. 건너뜀·선택 해제는 0건이었다. 관련 추가 회귀 시험은 280건 통과했고 Windows CMD 전용 3건은 Linux에서 건너뛰었다.
+
 [0.5.0-alpha.117 Windows 최신 2~3쪽과 날짜 조회 결과 대조 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.117.zip?raw=1)
 
 새 폴더에 압축을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 정상 완료 표시는 165건 통과, 종료 코드 0, `RESULT: PERIOD_LATEST_PAGES_WALK`입니다. alpha.116 사용자 Windows 시험은 155건 모두 통과했습니다. [검증 기록](../image-monitor/docs/validation.md)

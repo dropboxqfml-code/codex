@@ -16,7 +16,12 @@ from image_monitor.configured_search import (
 )
 from image_monitor.list_links import build_list_url
 from image_monitor.paths import SEOUL
-from image_monitor.period_scan import PAGE_LIMIT, advance_unlisted_day, scan_date_pages
+from image_monitor.period_scan import (
+    PAGE_LIMIT,
+    advance_unlisted_day,
+    pending_group_end,
+    scan_date_pages,
+)
 
 # The public gallery's fast-move control posts this form in the current document.
 # Keep the form token in that page. Return scheduling data and reviewed date-lookup outcomes.
@@ -168,6 +173,8 @@ def scan_date_position(
             result["progress"] = dict(status="period_unconfirmed", list_pages=0, **advancement)
         else:
             result["status"] = "date_position_unconfirmed"
+            if pair := pending_group_end(db, profile, target_day):
+                result["held_group_end"] = pair
     elif continue_pages:
         progress = scan_date_pages(
             db,

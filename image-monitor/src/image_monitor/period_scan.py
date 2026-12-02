@@ -104,16 +104,29 @@ def _lookup_progress_key(profile, day):
     return json.dumps(parts)
 
 
-def _remove_checkpoint(db, key, saved):
+def pending_group_end(db, profile, day):
+    row = db.execute(
+        "SELECT page,boundary FROM period_scan_progress WHERE scope=?",
+        (_lookup_progress_key(profile, day),),
+    ).fetchone()
+    if row:
+        checkpoint = json.loads(row[1])
+        if isinstance(checkpoint, dict) and checkpoint.get("confirm_group_end") is True:
+            return [row[0] - 1, row[0]]
+    return None
+
+
+def _remove_checkpoint(db, key, saved, *, active_lookup=None):
     # A second scan can replace this checkpoint while an HTTP request is in flight.
-    return (
-        not saved
-        or db.execute(
-            "DELETE FROM period_scan_progress WHERE scope=? AND page=?"
-            " AND search_pos IS ? AND boundary=? AND previous_windows=?",
-            (key, *saved),
-        ).rowcount
+    if not saved:
+        return True
+    sql = (
+        "DELETE FROM period_scan_progress WHERE scope=? AND page=?"
+        " AND search_pos IS ? AND boundary=? AND previous_windows=?"
     )
+    if active_lookup:
+        sql += " AND EXISTS (SELECT 1 FROM period_lookup_days WHERE scope=? AND lookup_day=?)"
+    return db.execute(sql, (key, *saved, *(active_lookup or ()))).rowcount
 
 
 def _advance_lookup_day(db, profile, day, reason):
@@ -318,7 +331,7 @@ def _compare_latest_pages(head, landing, day, proofs, read, result):
 
 def _replace_date_checkpoint(db, scope, day, key, saved, replacement):
     with db:
-        if not _remove_checkpoint(db, key, saved):
+        if not _remove_checkpoint(db, key, saved, active_lookup=(scope, day)):
             return False
         return db.execute(
             "INSERT OR IGNORE INTO period_scan_progress"
@@ -495,19 +508,16 @@ def scan_date_pages(
             result["list_pages"] += 1
         return observed
 
-    if saved and date_position is not None and saved[1] != date_position:
-        with db:
-            if not _remove_checkpoint(db, progress_key, saved):
-                return result | {"status": "period_restart"}
-        saved = None
-        result["date_position_changed"] = True
+    # Keep the prior cursor as the expected DB row until the new route has
+    # a checkpoint or a verified end. An interrupted first read can be retried.
+    position_changed = saved is not None and date_position is not None and saved[1] != date_position
     previous_windows = []
     dated_proofs = []
     anchor = None
     previous_group = None
     recheck_previous = None
     confirm_group_end = False
-    if saved:
+    if saved and not position_changed:
         number, position, boundary_json, history = saved
         checkpoint = json.loads(boundary_json)
         if (
@@ -558,6 +568,7 @@ def scan_date_pages(
             result["restarted_legacy_checkpoint"] = True
 
     for index in range(page_limit):
+        changed_landing = position_changed and index == 0
         if panel.stopped():
             return result | {"status": "cancelled"}
         if head is not None and url == head["url"]:
@@ -609,6 +620,8 @@ def scan_date_pages(
             return result | {"status": "list_requires_review"}
         if not listing["rows_complete"]:
             return result | {"status": "partial_page"}
+        if changed_landing:
+            result["date_position_changed"] = True
         if listing["status"] == "empty":
             result["empty_pages"] += 1
         rows = listing["rows"]
@@ -645,6 +658,8 @@ def scan_date_pages(
         for key, count in counts.items():
             result[key] = result.get(key, 0) + count
         result["pending_candidates"] = _pending_count(db, scope)
+        if changed_landing and panel.stopped():
+            return result | {"status": "cancelled"}
         proof = None
         if date_position is not None and lookup_day and (numbered_urls := _numbered_urls(listing)):
             proof = _page_proof(numbered_urls, _post_times(listing))
@@ -742,10 +757,14 @@ def scan_date_pages(
                     return result
                 if matched:
                     end_reason = "latest_numbered_pages"
-            with db:
-                removed = _remove_checkpoint(db, progress_key, saved)
-                if end_reason and removed:
-                    result.update(_advance_lookup_day(db, profile, lookup_day, end_reason))
+            if end_reason or not changed_landing:
+                with db:
+                    if not _remove_checkpoint(
+                        db, progress_key, saved, active_lookup=(scope, lookup_day)
+                    ):
+                        return result | {"status": "period_restart"}
+                    if end_reason:
+                        result.update(_advance_lookup_day(db, profile, lookup_day, end_reason))
             result["status"] = "period_unconfirmed"
             break
         progress = {"scoped_boundary": boundary, "next_url": next_url}

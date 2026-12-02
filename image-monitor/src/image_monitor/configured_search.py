@@ -1726,6 +1726,8 @@ def summary_ko(result):
                     "period_unconfirmed": "같은 위치의 다음 쪽을 확인하지 못했습니다. ",
                     "period_page_limit": "다음 실행에서 마지막 쪽을 대조한 뒤 이어갑니다. ",
                 }.get(progress["status"], "")
+        if held := result.get("held_group_end"):
+            text += f"기존 검색 위치의 {held[0]}·{held[1]}쪽 재확인 기록을 보존했습니다. "
         if progress.get("status") == "date_position_unconfirmed":
             text += (
                 "검색 위치를 확인할 수 없어 이번에는 조사일을 넘기지 않았습니다. "

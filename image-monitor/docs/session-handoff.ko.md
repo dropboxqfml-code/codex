@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.121**이다. alpha.120 사용자 Windows 시험은 204건 모두 통과했다. 날짜 조회에서 페이지 번호 묶음이 이동한 경계에 멈추면 양쪽을 다시 확인해 이어간다. [alpha.121 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.121.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.122**이다. alpha.121 사용자 Windows 시험은 216건 모두 통과했다. 날짜 조회의 마지막 번호 묶음에서 끝의 두 쪽을 다시 확인한 뒤 조사일을 넘긴다. [alpha.122 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.122.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.121 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.122 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -49,6 +49,7 @@
 | alpha.119 | 날짜 조회 2~3쪽에서 중지해도 쪽별 글번호·순서·작성 시각과 링크를 재확인한다. 조사일까지의 전체 고유 글이 최신 1~3쪽과 일치하면 다음 날짜로 이동한다. |
 | alpha.120 | 날짜 조회 4~10쪽은 쪽별 기록을 역순으로 확인하고 최신 결과와 대조한다. 한 회차의 추가 목록 조회를 세 쪽으로 제한하고 마지막으로 확인한 위치를 보존한다. |
 | alpha.121 | 날짜 조회에서 15개 번호가 한 칸 이동한 경계의 양쪽 기록을 저장한다. 재개 시 두 쪽의 일반 글과 이동 목적지를 확인한 뒤 다음 쪽으로 이어간다. |
+| alpha.122 | 날짜 조회의 번호 범위가 마지막 15개로 고정된 뒤에도 경계 양쪽을 저장한다. 마지막 쪽을 읽은 뒤 다음 회차에서 끝의 두 쪽을 재확인하고 조사일을 옮긴다. |
 
 표에서 실사이트로 명시한 결과와 Windows의 로컬 시험 게시글 결과는 시험 대상이 다르다. 특히 Chrome·Edge의 로컬 이미지 이름 일치만으로 모든 갤러리 이미지의 실사이트 일치를 보장할 수 없다.
 
@@ -64,12 +65,12 @@
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 현재 Windows 인수 시험은 임시 DB와 로컬 시험 글을 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
 
-## alpha.121 시험과 새 세션의 첫 작업
+## alpha.122 시험과 새 세션의 첫 작업
 
-1. **alpha.120 사용자 Windows 결과.** `WINDOWS_TEST_RESULT-3652-14487.txt`는 324.16초에 204건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_LONG_DATE_RESUME`로 끝났다.
-2. **번호 묶음의 양쪽 대조.** coffee 날짜 조회의 15쪽에는 8~22번, 16쪽에는 9~23번이 표시됐다. 실제 HTML을 재생해 16쪽에서 중지하고 DB를 다시 열었을 때 15·16쪽을 다시 대조한 뒤 17쪽으로 이어졌다. [검증 기록](validation.md)
-3. **Windows 인수.** 새 ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 정상 완료 표시는 `216/216 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_GROUP_EDGE_RESUME`다. [추가 시험 12건](../tests/test_date_group_edge.py)
-4. **다음 조사.** 이동하던 번호 범위가 마지막에 고정되는 경계에서, 마지막 쪽의 ‘다음 검색’이 양쪽 대조와 재개를 거쳐 다음 조사일로 정확히 이어지는지 확인한다. Windows 자동 저장 시험에서 이미지 확인 보류가 재발하면 본문 순번과 사유를 확인한다.
+1. **alpha.121 사용자 Windows 결과.** `WINDOWS_TEST_RESULT-17170-23967.txt`는 350.97초에 216건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_GROUP_EDGE_RESUME`로 끝났다. 같은 커밋의 GitHub Windows 전체 검사도 통과했다. [Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/46830317520)
+2. **마지막 번호 묶음 재개.** coffee 날짜 조회의 마지막 71쪽에서 중지하고 DB를 다시 열었다. alpha.122는 당일을 유지했다가 70·71쪽의 일반 글과 이동 링크를 다시 확인한 뒤 전날을 기록했다. [검증 기록](validation.md)
+3. **Windows 인수.** 새 ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 정상 완료 표시는 `227/227 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_GROUP_END_RESUME`다. [새 시험 11건](../tests/test_date_group_end.py)
+4. **다음 조사.** 마지막 두 쪽의 재확인을 기다리는 동안 날짜 조회가 빈 결과나 다른 검색 위치를 반환했을 때, 대기 글과 조사일이 유지되고 올바른 위치에서 재개되는지 실제 사례와 비교한다.
 
 새 세션에 전달할 문장 — **“dropboxqfml-code/codex의 artifacts/image-monitor-native-probe-20261114 브랜치에서 image-monitor/docs/session-handoff.ko.md를 먼저 읽고, 첨부한 최신 Windows TXT를 대조해 이어서 개발해.”**
 

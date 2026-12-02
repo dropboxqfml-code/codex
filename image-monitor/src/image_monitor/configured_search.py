@@ -1709,6 +1709,8 @@ def summary_ko(result):
                     text += "시작일까지 조회해 다음 회차는 종료일부터 다시 시작합니다. "
                 else:
                     text += f"다음 조사일은 {next_day}입니다. "
+            elif end_pair := progress.get("group_end_pending"):
+                text += f"다음에 {end_pair[0]}·{end_pair[1]}쪽과 다음 검색 링크를 확인합니다. "
             elif pending := progress.get("verification_next"):
                 phase, number = pending
                 label = "날짜 조회" if phase == "dated_reverse" else "최신 목록"

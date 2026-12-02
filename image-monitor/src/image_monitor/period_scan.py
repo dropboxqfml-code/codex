@@ -70,7 +70,11 @@ def _next_page(listing, previous_windows, *, same_window_only=False):
 def _numbered_window_ended(listing):
     if not listing["period_navigation"].get("numbered_end"):
         return False
-    if listing["counts"]["pagination_excluded"]:
+    excluded = listing["counts"]["pagination_excluded"]
+    group = listing["period_navigation"].get("number_group")
+    if excluded and not (
+        group and group["last"] == listing["page"] and set(excluded) == {"duplicate"}
+    ):
         return False
     links = listing["pagination_candidates"]
     position, page = listing["search_pos"], listing["page"]
@@ -502,6 +506,7 @@ def scan_date_pages(
     anchor = None
     previous_group = None
     recheck_previous = None
+    confirm_group_end = False
     if saved:
         number, position, boundary_json, history = saved
         checkpoint = json.loads(boundary_json)
@@ -536,6 +541,7 @@ def scan_date_pages(
                 search_type=profile.search,
             )
             anchor = checkpoint["scoped_boundary"]
+            confirm_group_end = checkpoint.get("confirm_group_end") is True
             if date_position is not None and (recheck_previous := checkpoint.get("previous_group")):
                 url = build_list_url(
                     profile.kind,
@@ -669,6 +675,38 @@ def scan_date_pages(
             # Reset this day's page and advance the lookup date in the same commit.
             # A stale window may still queue rows but cannot advance another active date.
             end_reason = _date_window_end(listing, lookup_head, lookup_day) if lookup_day else None
+            if end_reason == "numbered" and listing["period_navigation"].get("number_group"):
+                if not group or not previous_group or group["last"] != number:
+                    with db:
+                        _remove_checkpoint(db, progress_key, saved)
+                    return result | {"status": "period_restart"}
+                if not confirm_group_end:
+                    # Queue the last page now. Reobserve both sides of the final link
+                    # before consuming the date, even if Stop arrived during this read.
+                    progress = dict(
+                        scoped_boundary=boundary,
+                        next_url=None,
+                        number_group=group,
+                        previous_group=previous_group,
+                        confirm_group_end=True,
+                    )
+                    replacement = (
+                        number,
+                        position,
+                        json.dumps(progress),
+                        json.dumps(previous_windows),
+                    )
+                    if not _replace_date_checkpoint(
+                        db, scope, lookup_day, progress_key, saved, replacement
+                    ):
+                        return result | {"status": "period_restart"}
+                    result["group_end_pending"] = [number - 1, number]
+                    return result | {
+                        "status": "cancelled" if panel.stopped() else "period_page_limit"
+                    }
+                if panel.stopped():
+                    return result | {"status": "cancelled"}
+                end_reason = "confirmed_group_end"
             if not end_reason and lookup_head and lookup_day:
                 if len(dated_proofs) >= 4:
                     latest_urls = _latest_urls(lookup_head, long_date=True)
@@ -713,7 +751,9 @@ def scan_date_pages(
         progress = {"scoped_boundary": boundary, "next_url": next_url}
         if group:
             progress["number_group"] = group
-            if previous_group and previous_group["start"] != group["start"]:
+            if previous_group and (
+                previous_group["start"] != group["start"] or group["start"] + 14 == group["last"]
+            ):
                 progress["previous_group"] = previous_group
         previous_group = group
         if dated_proofs:

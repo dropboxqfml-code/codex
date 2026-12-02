@@ -18,8 +18,8 @@ from image_monitor.date_position import scan_date_position
 POSITION = "-455"
 
 
-def pager(number, *, window="-999", jump=None, last=71, bad_label=False):
-    start = max(1, min(number - 7, 57))
+def pager(number, *, window="-999", jump=None, last=71, size=71, bad_label=False):
+    start = max(1, min(number - 7, size - 14))
 
     def arrow(role, label, n):
         return f'<a class="sp_pagingicon page_{role}" href="{url(n, POSITION)}">{label}</a>'
@@ -32,8 +32,8 @@ def pager(number, *, window="-999", jump=None, last=71, bad_label=False):
         links.append(
             f"<em>{n}</em>" if n == number else f'<a href="{url(target, POSITION)}">{n}</a>'
         )
-    if start < 57:
-        links += [arrow("next", "다음", jump or number + 15), arrow("end", "끝", last)]
+    if start < size - 14:
+        links += [arrow("next", "다음", jump or min(number + 15, size)), arrow("end", "끝", last)]
     links.append(f'<a class="search_next" href="{url(1, window)}">다음 검색</a>')
     return "".join(links)
 

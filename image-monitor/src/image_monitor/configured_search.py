@@ -259,6 +259,14 @@ def open_profiles(path):
         if "seek_url" not in gap_columns:
             db.execute("ALTER TABLE search_gap_progress ADD COLUMN seek_url TEXT")
         columns = {c[1] for c in db.execute("PRAGMA table_info(search_candidates)")}
+        if "found_during_save" not in columns:
+            db.execute(
+                "ALTER TABLE search_candidates ADD COLUMN found_during_save"
+                " INTEGER NOT NULL DEFAULT 0"
+            )
+        db.execute("""CREATE INDEX IF NOT EXISTS during_save_candidates ON search_candidates
+                   (scope, length(post) DESC, post DESC) WHERE found_during_save=1
+                   AND attempts=0 AND unavailable=0 AND uncertain=0""")
         if "picture_marker" not in columns:
             db.execute(
                 "ALTER TABLE search_candidates ADD COLUMN picture_marker INTEGER NOT NULL DEFAULT 0"
@@ -526,6 +534,7 @@ def _queue_rows(
     session_start=None,
     *,
     from_date_position=False,
+    during_save=False,
 ):
     fresh = []
     list_end = (
@@ -553,10 +562,11 @@ def _queue_rows(
                     result["before_start"] += 1
                 continue
             inserted = db.execute(
-                """INSERT OR IGNORE INTO search_candidates(scope,post,first_seen,uncertain)
-                   SELECT ?,?,?,? WHERE NOT EXISTS
+                """INSERT OR IGNORE INTO search_candidates
+                    (scope,post,first_seen,uncertain,found_during_save)
+                   SELECT ?,?,?,?,? WHERE NOT EXISTS
                    (SELECT 1 FROM inspected_posts WHERE scope=? AND post=?)""",
-                (key, post_id, first_seen, decision == "unknown", key, post_id),
+                (key, post_id, first_seen, decision == "unknown", during_save, key, post_id),
             )
             result["new_candidates"] += inserted.rowcount
             if from_date_position:
@@ -868,7 +878,14 @@ def preview(
             due = db.execute(_first_due_retry_sql(query), (*params, eligible_at)).fetchone()
             if due:
                 priority[due[0]] = "due_retry"
-        newest = max(fresh, key=int) if fresh else ""
+        # An early list read can insert the newest candidate before the next regular cycle.
+        early = db.execute(
+            """SELECT post FROM search_candidates WHERE scope=? AND found_during_save=1
+               AND attempts=0 AND unavailable=0 AND uncertain=0 AND retry_after_utc<=?
+               ORDER BY length(post) DESC,post DESC LIMIT 1""",
+            (key, eligible_at),
+        ).fetchone()
+        newest = max([*fresh, *early] if early else fresh, key=int, default="")
         if newest and len(priority) < limit:
             priority.setdefault(newest, "new")
         marked = db.execute(
@@ -909,6 +926,8 @@ def preview(
                     picks[-1] = oldest_pick
             result["followup_deferred_picks"] = len(candidates) - post_slots
             candidates = dict(picks)
+    if prefer_fresh:
+        result["pending_before_details"] = result["pending_candidates"]
     result = _collect_candidates(
         db,
         profile,
@@ -1163,6 +1182,7 @@ def _collect_candidates(
                 sleep,
                 session_started_at,
                 session_only,
+                stop_requested=stop_requested,
             )
         except Exception as error:
             if not batch:
@@ -1170,6 +1190,8 @@ def _collect_candidates(
             record_failure(turn, error)
         if started is not None:
             turn["post_work_seconds"] = post_timer() - started
+        if early := turn.get("during_save_list"):
+            result["pending_candidates"] += early["new_candidates"]
         if turn["status"] == "page_checked":
             if turn.get("missing_post_outcome") != "deferred" and not turn.get("session_skipped"):
                 result["pending_candidates"] -= 1
@@ -1265,6 +1287,52 @@ def _read_candidate_snapshot(page, expected, now, result):
     return inspect_post(page, expected_url=expected, observed_at=now(), include_dccon=False)
 
 
+def _read_head_during_save(db, profile, page, bounds, now, stopped):
+    # Use a separate tab so the observed post, its response bodies and save target survive.
+    result = dict(
+        status="waiting",
+        stage="save_list",
+        list_pages=0,
+        new_candidates=0,
+        in_range=0,
+        outside=0,
+        unknown=0,
+    )
+    if stopped and stopped():
+        return result | {"status": "cancelled"}
+    with page.context.new_page() as latest:
+        if not visit(db, result, latest, profile.url(), now=now, sleep=time.sleep):
+            return result
+        try:
+            listing = inspect_list(
+                latest,
+                expected_url=profile.url(),
+                search_type=profile.search,
+                full_dates=True,
+                observed_at=now(),
+            )
+            result["list_pages"] = 1
+            if (
+                listing["status"] not in {"observed", "empty"}
+                or not listing["rows_complete"]
+                or listing["counts"]["list_containers"] != 1
+            ):
+                return result | {"status": "list_requires_review"}
+            _queue_rows(
+                db,
+                profile.identity(),
+                listing["rows"],
+                bounds,
+                now().isoformat(),
+                result,
+                during_save=True,
+            )
+            result["pending_candidates"] = _pending_count(db, profile.identity())
+            return result | {"status": "page_checked"}
+        finally:
+            set_due(db, result, now() + INTERVAL)
+
+
 def _inspect_candidate(
     db,
     profile,
@@ -1277,6 +1345,8 @@ def _inspect_candidate(
     sleep,
     session_started_at,
     session_only,
+    *,
+    stop_requested=None,
 ):
     key = profile.identity()
     path = LIST_PATHS[profile.kind].replace("/lists/", "/view/")
@@ -1386,6 +1456,38 @@ def _inspect_candidate(
             if image_wait:
                 result["image_http_status"] = image_wait[1]
             elif read is not None and decision == "in_range" and not counts["pending"]:
+                save_started = now()
+
+                def between_images():
+                    nonlocal image_wait
+                    if stop_requested and stop_requested():
+                        return True
+                    if waits and (image_wait := body_server_wait(post, waits)):
+                        result["image_http_status"] = image_wait[1]
+                        return False
+                    if (
+                        "during_save_list" not in result
+                        and result["saved_files"]
+                        and now() - save_started >= INTERVAL
+                    ):
+                        checked_at = now()
+                        files_before = result["saved_files"]
+                        observation = _read_head_during_save(
+                            db, profile, page, bounds, now, stop_requested
+                        )
+                        observation.update(
+                            checked_at_kst=checked_at.astimezone(SEOUL).isoformat(),
+                            save_elapsed_seconds=(checked_at - save_started).total_seconds(),
+                            saved_before_check=files_before,
+                        )
+                        result["during_save_list"] = observation
+                        if observation["status"] != "page_checked":
+                            if "http_status" in observation:
+                                result["http_status"] = observation["http_status"]
+                            result["save_interrupted"] = observation["status"]
+                            return False
+                    return True
+
                 outcomes = collect_images(
                     profile,
                     post_id,
@@ -1395,6 +1497,9 @@ def _inspect_candidate(
                     result,
                     file_records=file_records,
                     held_digests=held_digests,
+                    between_images=between_images
+                    if session_started_at and not session_only
+                    else None,
                     native_files=native_file_candidates(
                         db, profile.browser, page.context.browser.version, expected, post, responses
                     ),
@@ -1407,8 +1512,11 @@ def _inspect_candidate(
             disk_full = "disk_full" in outcomes.values()
             try:
                 due = max(finished + INTERVAL, image_wait[0]) if image_wait else finished + INTERVAL
-                if disk_full or image_wait:
-                    retry_at = due if image_wait else finished
+                if early_due := result.get("during_save_list", {}).get("next_request_kst"):
+                    due = max(due, datetime.fromisoformat(early_due))
+                server_pause = image_wait or result.get("save_interrupted") == "server_wait"
+                if disk_full or server_pause:
+                    retry_at = due if server_pause else finished
                     # set_due commits this marker together with the request cooldown.
                     db.execute(
                         "UPDATE search_candidates SET retry_after_utc=? WHERE scope=? AND post=?",
@@ -1444,6 +1552,8 @@ def _inspect_candidate(
                     Counter(item["reason"] for item in post["pending_images"])
                 ),
             }
+    if interrupted := result.get("save_interrupted"):
+        return result | {"status": interrupted}
     if "disk_full" in outcomes.values():
         return result | {"status": "disk_full"}
     if "file_write_failed" in outcomes.values():
@@ -1567,6 +1677,12 @@ def run_setup(work_root: Path):
         profile, accepted_at, cycles = selected
         with watch_run_lock(path, MONITOR_SCOPE):
             remember_gallery(db, profile)
+            if cycles == "beta_monitor":
+                from image_monitor.beta_monitor import run_trial
+
+                return run_trial(
+                    db, profile, work_root, executables[profile.browser], accepted_at=accepted_at
+                )
             if cycles in {"recover_names", "recover_names_batch"}:
                 from image_monitor.name_recovery import recover_names
 
@@ -1583,7 +1699,7 @@ def run_setup(work_root: Path):
                 executable_path=str(executables[profile.browser]), headless=True, timeout=30_000
             )
             try:
-                page = browser.new_page(accept_downloads=False)
+                page = browser.new_context(accept_downloads=False).new_page()
                 backlog_actions = {"collect_backlog", "collect_gap_backlog", "collect_gap_retries"}
                 if cycles in backlog_actions or cycles in {
                     *MONITOR_LIMITS,
@@ -1693,6 +1809,10 @@ def _native_hold_summary(result):
 
 
 def summary_ko(result):
+    if result.get("mode") == "beta_monitor":
+        from image_monitor.beta_monitor import trial_summary
+
+        return trial_summary(result)
     messages = {
         "page_checked": "첫 페이지 시험을 마쳤습니다.",
         "monitor_completed": "설정한 감시 회차를 마쳤습니다.",

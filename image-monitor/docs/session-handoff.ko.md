@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.134**이다. alpha.133 사용자 Windows 시험은 389건 모두 통과했다. 본문을 읽을 때 이미 화면에 로드된 이미지는 제자리에서 디코드한다. [alpha.134 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.134.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.135**이다. alpha.134 사용자 Windows 시험 399건과 해당 커밋의 전체 Windows CI가 통과했다. 이번 배포는 단일 갤러리 실사이트 운용과 재시작을 같은 기록으로 검증한다. [alpha.135 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.135.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.134 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.135 운용 점검과 다음 판정**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -62,6 +62,7 @@
 | alpha.132 | 보류 복구 중 읽은 이름 부분을 현재 직접 응답의 내용과 연결한다. 이름 충돌은 후속 검색에 반영하고, 전체 이름을 확인하지 못한 복구는 계속 보류한다. |
 | alpha.133 | 같은 직접 응답의 우클릭 관찰 및 헤더로 저장한 경로와 표시 이름을 대조한다. 마지막 확장자가 숨겨졌을 수 있으면 짧은 이름의 새 저장과 해당 이름의 자동 재사용을 보류한다. |
 | alpha.134 | 읽기 전용 본문 검사에서 이미 화면에 로드된 이미지의 위치 안정 대기를 생략한다. 화면 밖 이미지와 지연 로딩은 스크롤한 뒤 확인하고, 디코드 전후에 표시 주소와 원본 로딩 상태를 대조한다. |
+| alpha.135 | 같은 검색을 5회씩 두 프로세스에서 운용한다. 한 글의 파일 저장 사이에 새 글을 등록하고 재시작 전 파일 및 대기열 증감을 결과 TXT에서 대조한다. |
 
 표에서 실사이트로 명시한 결과와 Windows의 로컬 시험 게시글 결과는 시험 대상이 다르다. 특히 Chrome·Edge의 로컬 이미지 이름 일치만으로 모든 갤러리 이미지의 실사이트 일치를 보장할 수 없다.
 
@@ -75,14 +76,14 @@
 | 저장명 보류, 실제 메뉴·저장 창, Windows 인수 | [보류 복구](../src/image_monitor/name_recovery.py), [본문 우클릭](../src/image_monitor/native_body.py), [Windows UI](../src/image_monitor/native_ui.py), [재사용 시험](../tests/test_late_name_reuse.py) |
 | 지정 기간·재개 인수 | [날짜와 대기열](../src/image_monitor/configured_search.py), [중지·재개 시험](../tests/test_period_resume.py), [여러 쪽 수집](../src/image_monitor/period_scan.py), [목록 재개 시험](../tests/test_period_scan.py) |
 
-일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 현재 Windows 인수 시험은 임시 DB와 로컬 시험 글을 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
+일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 기간 회귀 시험은 임시 DB와 로컬 시험 글을 사용하고, 실사이트 운용 점검은 선택한 검색의 기존 DB를 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
 
-## alpha.134 시험과 새 세션의 첫 작업
+## alpha.135 운용 점검과 다음 판정
 
-1. **alpha.133 사용자 Windows 결과.** `WINDOWS_TEST_RESULT-4325-6504.txt`에서 708.59초에 389건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_RECOVERY_DOUBLE_EXTENSION`을 확인했다.
-2. **열 장 본문 검사.** 별도 Windows CI에서 5번째 이미지가 시간 초과되고 뒤의 다섯 장은 검사 예산이 소진됐다. 네이티브 저장 호출은 0회였다. Linux Chromium에서 같은 시험 이미지 열 장에 CSS 움직임을 준 결과 위치 안정 대기가 검사 시한을 소진했다. alpha.134는 화면 안에서 로딩을 마친 이미지에 바로 디코드를 요청한다. [Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/46960046903) · [측정 결과](validation.md)
-3. **Windows 인수.** 새 ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 정상 표시는 `399/399 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_VISIBLE_IMAGE_DECODE`이다. [본문 이미지 회귀 시험](../tests/test_visible_body_images.py)
-4. **다음 조사.** 새 TXT와 같은 커밋의 Windows CI를 확인한다. 열 장 자동 저장과 여섯 장 저장 후 재개 두 경우에서 본문 보류가 다시 나타나면 실패 출력의 본문 순번, 스크롤·로딩 소요 시간과 각 단계의 남은 시간을 확인한다. 네이티브 저장 단계에 도달한 경우에는 중단 단계와 저장된 파일 수를 별도로 대조한다.
+1. **alpha.134 사용자 Windows 결과.** `WINDOWS_TEST_RESULT-12254-20307.txt`에서 661.33초에 399건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_VISIBLE_IMAGE_DECODE`를 확인했다. 같은 커밋의 [Windows 전체 시험](https://github.com/dropboxqfml-code/codex/actions/runs/46963638500)도 성공했다.
+2. **실사이트 점검.** `START_IMAGE_MONITOR.cmd`에서 기존 검색을 선택하고 **실사이트 운용 점검 (5회 + 재시작 + 5회)**을 누른다. 같은 설정·SQLite·저장 폴더를 사용하고, 각 구간마다 수집 프로세스와 브라우저를 새로 연다. 첫 구간이 중단되면 해당 결과를 보존하고 끝낸다.
+3. **결과 읽기.** 두 구간의 신규 글·완료·제외 수로 대기열 증감을 맞춘다. 대기 1,000건을 넘은 회차에서 새 글과 오래 기다린 글이 실제 완료됐는지, 파일 하나를 저장하고 다음 파일을 저장하기 사이에 새 글을 등록했는지, 과거 목록을 읽었는지 확인한다. 재시작 직전 해당 검색·브라우저의 저장 기록과 일치한 파일을 기준으로 내용·수정 시각을 확인하고, 같은 본문 순번에 추가된 동일 내용의 경로를 센다.
+4. **베타 판정.** 결과의 `evidence`에서 빠진 조건을 확인한다. 실제 부하가 작거나 느린 저장이 없었던 경우에는 미관찰로 기록한다. 통제 시험에서는 대기 1,001건, 65초 지연, 파일 두 장, 저장 사이 신규 등록, 과거 목록과 두 구간의 파일 대조를 같은 SQLite 데이터로 확인했다. [운용 시험](../tests/test_beta_monitor.py) · [검증 기록](validation.md)
 
 새 세션에 전달할 문장 — **“dropboxqfml-code/codex의 artifacts/image-monitor-native-probe-20261114 브랜치에서 image-monitor/docs/session-handoff.ko.md를 먼저 읽고, 첨부한 최신 Windows TXT를 대조해 이어서 개발해.”**
 

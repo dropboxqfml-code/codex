@@ -1,0 +1,220 @@
+"""Exercise the long-run checks on one persisted queue and on-disk image slots."""
+
+import hashlib
+from contextlib import closing
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from test_configured_search import Clock
+from test_search_backlog import Panel, seed
+from test_search_list import browser as browser
+from test_since_history import HEAD, POST, PROFILE, SECOND, listing
+from test_windows_post_pipeline import fixture_assets
+
+from image_monitor import recorded_save
+from image_monitor.beta_monitor import checkpoint, compare_checkpoint, run_trial, trial_summary
+from image_monitor.configured_search import open_profiles, preview
+from image_monitor.search_monitor import monitor
+
+
+@pytest.mark.parametrize("outcome", ["complete", "server_wait", "invalid_head"])
+def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monkeypatch, outcome):
+    clock = Clock()
+    path = tmp_path / "search-profiles.sqlite"
+    first = "https://images.example/first.png"
+    second = "https://images.example/second.jpg"
+    assets = fixture_assets("soak")
+    content = {first: assets["/render-first.png"], second: assets["/render-photo.jpg"]}
+    arrivals = []
+    posts = []
+    launches = []
+    base = tmp_path / "saved-images" / "normal-comic_new6" / "post-100"
+    copy1 = base / "image-1" / "sample.png"
+    copy2 = base / "image-2" / "sample.jpg"
+    publish = recorded_save._publish_collected_file
+
+    def slow_publish(*args):
+        answer = publish(*args)
+        if not arrivals and copy1.is_file():
+            clock.sleep(65)
+        return answer
+
+    monkeypatch.setattr(recorded_save, "_publish_collected_file", slow_publish)
+
+    def serve(route):
+        url = route.request.url
+        if url == HEAD:
+            if (
+                copy1.exists()
+                and not copy2.exists()
+                and len(route.request.frame.page.context.pages) > 1
+            ):
+                arrivals.append(clock.now())
+                if outcome == "server_wait":
+                    route.fulfill(status=429, headers={"Retry-After": "600"}, body="wait")
+                    return
+                if outcome == "invalid_head":
+                    route.fulfill(content_type="text/html", body="<main>unrecognized</main>")
+                    return
+            html = listing(["101", "100"] if arrivals else ["100"], f'<a href="{SECOND}">2</a>')
+        elif url == SECOND:
+            html = listing(["81", "79"], "<em>2</em>")
+        elif url.startswith(POST):
+            post = url.removeprefix(POST)
+            posts.append(post)
+            pictures = f'<img src="{first}"><img src="{second}">' if post == "100" else ""
+            html = (
+                '<div class="gallview_head"><span class="gall_writer" data-nick="fx"></span>'
+                '<span class="gall_date" title="2026.11.29 09:00:00"></span>'
+                '<span class="title_subject">사진</span></div>'
+                f'<div class="write_div">{pictures}</div>'
+            )
+        elif url in content:
+            mime, data = content[url]
+            route.fulfill(
+                content_type=mime,
+                body=data,
+                headers={"Content-Disposition": f'inline; filename="sample{Path(url).suffix}"'},
+            )
+            return
+        else:
+            route.abort()
+            return
+        route.fulfill(content_type="text/html; charset=utf-8", body=html)
+
+    def phase(root, profile, executable, leg, accepted_at):
+        launches.append(leg)
+        with closing(open_profiles(path)) as db, browser.new_context() as ctx:
+            ctx.route("**/*", serve)
+            return monitor(
+                db,
+                profile,
+                ctx.new_page(),
+                root,
+                clock.now(),
+                Panel(clock),
+                now=clock.now,
+                post_timer=lambda: clock.now().timestamp(),
+                cycle_limit=5,
+            )
+
+    with closing(open_profiles(path)) as db:
+        seed(db, PROFILE, clock.now() - timedelta(days=1), range(1001, 2002))
+        result = run_trial(db, PROFILE, tmp_path, None, run_phase=phase)
+        durable = db.execute("SELECT value FROM preferences WHERE key='next_request'").fetchone()
+        if outcome != "complete":
+            assert launches == [1]
+            assert result["status"] == (
+                "server_wait" if outcome == "server_wait" else "list_requires_review"
+            )
+            assert copy1.is_file() and not copy2.exists()
+            assert not result["evidence"]["ten_cycles"]
+            assert db.execute(
+                "SELECT count(*) FROM search_candidates WHERE post='100'"
+            ).fetchone() == (1,)
+            if outcome == "server_wait":
+                from datetime import datetime
+
+                due = datetime.fromisoformat(durable[0])
+                assert due >= arrivals[0] + timedelta(seconds=600)
+                mtime = copy1.stat().st_mtime_ns
+                clock.sleep((due - clock.now()).total_seconds() + 1)
+                with browser.new_context() as ctx:
+                    ctx.route("**/*", serve)
+                    resumed = preview(
+                        db,
+                        PROFILE,
+                        ctx.new_page(),
+                        accepted_at=clock.now(),
+                        now=clock.now,
+                        sleep=clock.sleep,
+                        collect_root=tmp_path,
+                        batch=True,
+                        prefer_fresh=True,
+                        reserve_retry_turn=True,
+                    )
+                retry = resumed["post_results"][0]
+                assert retry["selection_reason"] == "due_retry"
+                assert retry["image_save_counts"] == {"already_saved": 1, "body_saved": 1}
+                assert (
+                    copy1.stat().st_mtime_ns == mtime and copy2.read_bytes() == content[second][1]
+                )
+            return
+    assert launches == [1, 2] and len(arrivals) == 1
+    assert posts[:2] == ["100", "101"]
+    assert posts.count("100") == 1 and posts.count("101") == 1
+    assert copy1.read_bytes() == content[first][1] and copy2.read_bytes() == content[second][1]
+    assert result["phases"][0]["queue_change"]["initial"] == 1001
+    assert result["phases"][0]["during_save_new_candidates"] == 1
+    assert result["restart_files"]["unchanged"] == 2
+    assert all(result["evidence"].values()), result
+    assert "동일 파일 0장" in trial_summary(result)
+
+
+def test_disk_comparison_distinguishes_new_duplicate_changed_and_unverified_files(tmp_path):
+    root = tmp_path / "saved-images" / "normal-comic_new6" / "post-100"
+    with closing(open_profiles(tmp_path / "db")) as db:
+        for i in range(1, 6):
+            data = bytes([i])
+            folder = root / f"image-{i}"
+            folder.mkdir(parents=True)
+            (folder / "old.png").write_bytes(data)
+            with db:
+                db.execute(
+                    "INSERT INTO saved_response_files VALUES(?,?,?,?,?,?,?)",
+                    (
+                        PROFILE.identity(),
+                        "100",
+                        f"key-{i}",
+                        "chrome",
+                        i,
+                        "old.png",
+                        hashlib.sha256(data if i < 5 else b"bad").hexdigest(),
+                    ),
+                )
+        slots, errors = checkpoint(db, PROFILE, tmp_path)
+        (root / "image-1" / "copy.png").write_bytes(b"\x01")
+        (root / "image-2" / "old.png").unlink()
+        (root / "image-3" / "old.png").write_bytes(b"changed")
+        revision = root / "image-4" / "revision-different"
+        revision.mkdir()
+        (revision / "other.png").write_bytes(b"other")
+        assert compare_checkpoint(slots, errors) == dict(
+            baseline_files=4,
+            baseline_errors=1,
+            unchanged=2,
+            changed_or_missing=2,
+            read_errors=0,
+            new_copies_in_same_slot=1,
+        )
+
+
+def test_spawned_collector_observes_persisted_server_cooldown(tmp_path):
+    import shutil
+    import sys
+    from datetime import UTC, datetime
+
+    from image_monitor.native_probe import browser_executable
+
+    if sys.platform == "win32":
+        executable = browser_executable("chrome")
+    else:
+        chromium = shutil.which("chromium") or shutil.which("google-chrome")
+        if not chromium:
+            pytest.skip("Installed Chromium unavailable")
+        # The worker still launches its own two browsers, including the status panel.
+        executable = tmp_path / "headless-chrome"
+        import shlex
+
+        executable.write_text(f'#!/bin/sh\nexec {shlex.quote(chromium)} --headless "$@"\n')
+        executable.chmod(0o700)
+    with closing(open_profiles(tmp_path / "search-profiles.sqlite")) as db:
+        until = (datetime.now(UTC) + timedelta(hours=2)).isoformat()
+        with db:
+            db.execute("INSERT INTO preferences VALUES ('next_request',?)", (until,))
+        result = run_trial(db, PROFILE, tmp_path, executable)
+    assert result["status"] == "waiting"
+    [phase] = result["phases"]
+    assert phase["list_pages"] == phase["detail_pages"] == phase["first_list_requests"] == 0
+    assert not any(result["evidence"].values())

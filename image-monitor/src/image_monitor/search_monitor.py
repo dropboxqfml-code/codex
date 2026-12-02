@@ -28,6 +28,8 @@ class StatusPanel:
         page.set_content(PANEL)
         labels = {
             "collect_backlog": "저장된 대기 글 수집",
+            "beta_1": "실사이트 운용 점검 · 재시작 전 5회",
+            "beta_2": "실사이트 운용 점검 · 재시작 후 5회",
             "collect_gap_retries": "최근 연결한 구간의 대기 글 재시도",
             "collect_gap_backlog": "최근 연결한 구간의 대기 글 수집",
             "recover_gap": "미확인 구간 재확인",
@@ -124,6 +126,8 @@ def _queue_change(db, scope, initial, completed, unavailable, finished):
 def _run_gap_turn(db, profile, page, panel, report, now):
     gap = recover_gap(db, profile, page, panel, max_pages=2, now=now)
     gap["cycle_number"] = report["monitor_cycles"]
+    if gap.get("last_gap_page", 0) > 1:
+        report["older_list_observed"] = True
     report["last_gap_turn"] = gap
     report["gap_turns"] += 1
     report["gap_pages"] += gap["list_pages"]
@@ -185,6 +189,15 @@ def monitor(
         list_pages=0,
         detail_pages=0,
         saved_files=0,
+        peak_pending_candidates=initial,
+        fresh_posts_completed=0,
+        oldest_posts_completed=0,
+        during_save_list_pages=0,
+        during_save_new_candidates=0,
+        discoveries_between_saved_files=0,
+        fresh_completed_over_1000=0,
+        oldest_completed_over_1000=0,
+        older_list_observed=False,
         new_candidates=0,
         image_save_counts={},
         reused_native_files=0,
@@ -294,7 +307,41 @@ def monitor(
             report["session_pending_candidates"] = db.execute(
                 "SELECT count(*) FROM session_posts WHERE rejected=0"
             ).fetchone()[0]
+        report["peak_pending_candidates"] = max(
+            report["peak_pending_candidates"],
+            turn.get("pending_before_details", 0),
+            turn.get("pending_candidates", 0),
+        )
         for post in turn["post_results"]:
+            if early := post.get("during_save_list"):
+                after = post["saved_files"] - early["saved_before_check"]
+                report["last_during_save_list"] = {
+                    k: early[k]
+                    for k in (
+                        "checked_at_kst",
+                        "save_elapsed_seconds",
+                        "saved_before_check",
+                        "new_candidates",
+                        "status",
+                    )
+                } | {"saved_after_check": after}
+                if after > 0:
+                    report["discoveries_between_saved_files"] += early["new_candidates"]
+                report["during_save_list_pages"] += early["list_pages"]
+                report["during_save_new_candidates"] += early["new_candidates"]
+                report["list_pages"] += early["list_pages"]
+                report["new_candidates"] += early["new_candidates"]
+                report["peak_pending_candidates"] = max(
+                    report["peak_pending_candidates"], early.get("pending_candidates", 0)
+                )
+            if post.get("selection_reason") == "new":
+                report["fresh_posts_completed"] += post.get("queue_completed", 0)
+                if turn.get("pending_before_details", 0) > 1000:
+                    report["fresh_completed_over_1000"] += post.get("queue_completed", 0)
+            if post.get("selection_reason") == "oldest":
+                report["oldest_posts_completed"] += post.get("queue_completed", 0)
+                if turn.get("pending_before_details", 0) > 1000:
+                    report["oldest_completed_over_1000"] += post.get("queue_completed", 0)
             completed += post.get("queue_completed", 0)
             if (seconds := post.get("post_work_seconds")) is not None:
                 report["max_post_work_seconds"] = max(report["max_post_work_seconds"] or 0, seconds)
@@ -392,6 +439,8 @@ def monitor(
             report.pop("history_recheck_kst", None)
             if due := history.get("history_recheck_kst"):
                 report["history_recheck_kst"] = due
+            if any(p["page"] > 1 or p["window"] > 1 for p in history.get("visited_pages", [])):
+                report["older_list_observed"] = True
             report["last_history_turn"] = history
             report["history_pages"] = report.get("history_pages", 0) + history["list_pages"]
             report["history_new_candidates"] = (
@@ -431,8 +480,12 @@ def monitor(
                         "first_session_save" if reached_save else "cycle_limit"
                     )
             break
+        report["peak_pending_candidates"] = max(
+            report["peak_pending_candidates"], report.get("pending_candidates", 0)
+        )
     change = _queue_change(
         db, scope, initial, completed, report["missing_post_outcomes"].get("unavailable", 0), now()
     )
+    report["peak_pending_candidates"] = max(report["peak_pending_candidates"], change["final"])
     report.update(queue_change=change, pending_candidates=change["final"])
     return report

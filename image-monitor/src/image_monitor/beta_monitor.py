@@ -1,0 +1,261 @@
+"""Run two real configured sessions and check the saved files across a collector restart."""
+
+import hashlib
+import multiprocessing
+import stat
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import closing
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+from image_monitor import PUBLIC_VERSION
+from image_monitor.artifact_files import ArtifactError, _plain_path, _relative_path
+from image_monitor.configured_search import open_profiles
+from image_monitor.recorded_save import image_folder
+from image_monitor.search_monitor import monitor, status_window
+
+
+@dataclass
+class Slot:
+    present: set[Path] = field(default_factory=set)
+    verified: dict[Path, tuple[str, int]] = field(default_factory=dict)
+
+
+def _files(folder):
+    # Collect only the base and revision directories used by the configured publisher.
+    paths = set()
+    for entry in _plain_path(folder).iterdir():
+        mode = _plain_path(entry).stat().st_mode
+        if stat.S_ISREG(mode):
+            paths.add(entry)
+        elif stat.S_ISDIR(mode) and entry.name.startswith("revision-"):
+            for path in entry.iterdir():
+                if stat.S_ISREG(_plain_path(path).stat().st_mode):
+                    paths.add(path)
+    return paths
+
+
+def _fingerprint(path):
+    if not stat.S_ISREG(_plain_path(path).stat().st_mode):
+        raise ArtifactError("invalid_saved_file")
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    return digest, path.stat().st_mtime_ns
+
+
+def checkpoint(db, profile, root):
+    slots = {}
+    errors = 0
+    rows = db.execute(
+        """SELECT DISTINCT post,body_order,relative_path,sha256 FROM saved_response_files
+           WHERE scope=? AND browser=?""",
+        (profile.identity(), profile.browser),
+    )
+    for post, order, relative, digest in rows:
+        try:
+            if not (
+                isinstance(post, str)
+                and post.isascii()
+                and post.isdecimal()
+                and type(order) is int
+                and order > 0
+                and isinstance(relative, str)
+            ):
+                raise ArtifactError("invalid_receipt")
+            folder = root / "saved-images" / image_folder(profile, post, order)
+            if folder not in slots:
+                slots[folder] = Slot(present=_files(folder))
+            path = _relative_path(folder, relative)
+            actual = _fingerprint(path)
+            if path not in slots[folder].present or actual[0] != digest:
+                raise ArtifactError("unverified_receipt")
+            slots[folder].verified[path] = actual
+        except (OSError, ArtifactError):
+            errors += 1
+    return slots, errors
+
+
+def compare_checkpoint(slots, errors):
+    result = dict(
+        baseline_files=sum(len(s.verified) for s in slots.values()),
+        baseline_errors=errors,
+        unchanged=0,
+        changed_or_missing=0,
+        new_copies_in_same_slot=0,
+        read_errors=0,
+    )
+    for folder, slot in slots.items():
+        for path, before in slot.verified.items():
+            try:
+                same = _fingerprint(path) == before
+            except FileNotFoundError:
+                same = False
+            except (OSError, ArtifactError):
+                result["read_errors"] += 1
+                continue
+            result["unchanged" if same else "changed_or_missing"] += 1
+        hashes = {digest for digest, _ in slot.verified.values()}
+        try:
+            for new in _files(folder) - slot.present:
+                if _fingerprint(new)[0] in hashes:
+                    result["new_copies_in_same_slot"] += 1
+        except (OSError, ArtifactError):
+            result["read_errors"] += 1
+    return result
+
+
+def _phase(root, profile, executable, leg, accepted_at):
+    from playwright.sync_api import sync_playwright
+
+    with (
+        closing(open_profiles(root / "search-profiles.sqlite")) as db,
+        sync_playwright() as driver,
+        driver.chromium.launch(executable_path=str(executable), headless=True) as browser,
+        browser.new_context(accept_downloads=False) as context,
+        status_window(driver, executable, activity=f"beta_{leg}") as panel,
+    ):
+        return monitor(
+            db,
+            profile,
+            context.new_page(),
+            root,
+            accepted_at,
+            panel,
+            cycle_limit=5,
+        )
+
+
+def _fresh_process(root, profile, executable, leg, accepted_at):
+    with ProcessPoolExecutor(
+        max_workers=1, mp_context=multiprocessing.get_context("spawn")
+    ) as pool:
+        return pool.submit(_phase, root, profile, executable, leg, accepted_at).result()
+
+
+def run_trial(db, profile, root, executable, *, accepted_at=None, run_phase=_fresh_process):
+    """Caller holds the normal watch lock across both workers and the disk comparison."""
+    result = dict(version=PUBLIC_VERSION, mode="beta_monitor", phases=[])
+    fields = (
+        "status",
+        "monitor_cycles",
+        "list_pages",
+        "first_list_requests",
+        "max_first_list_interval_seconds",
+        "detail_pages",
+        "new_candidates",
+        "saved_files",
+        "oldest_priority_max_wait_seconds",
+        "fresh_posts_completed",
+        "oldest_posts_completed",
+        "peak_pending_candidates",
+        "during_save_list_pages",
+        "during_save_new_candidates",
+        "discoveries_between_saved_files",
+        "last_during_save_list",
+        "fresh_completed_over_1000",
+        "oldest_completed_over_1000",
+        "older_list_observed",
+        "queue_change",
+        "history_pages",
+        "gap_pages",
+        "gaps_connected",
+        "max_post_work_seconds",
+        "session_started_kst",
+        "next_request_kst",
+    )
+    for leg in (1, 2):
+        try:
+            start = accepted_at if leg == 1 and accepted_at is not None else datetime.now(UTC)
+            report = run_phase(root, profile, executable, leg, start)
+        except Exception as error:
+            result.update(status="inspection_failed", error_type=type(error).__name__)
+            break
+        phase = {k: report[k] for k in fields if k in report}
+        phase["finished_utc"] = datetime.now(UTC).isoformat()
+        change = phase["queue_change"]
+        phase["queue_accounted"] = (
+            change["final"]
+            == change["initial"]
+            + phase["new_candidates"]
+            - change["completed"]
+            - change["unavailable"]
+        )
+        result["phases"].append(phase)
+        result["status"] = phase["status"]
+        if leg == 1 and phase["status"] == "monitor_completed":
+            slots, errors = checkpoint(db, profile, root)
+        if phase["status"] != "monitor_completed":
+            break
+    if leg == 2:
+        result["restart_files"] = compare_checkpoint(slots, errors)
+    phases = result["phases"]
+    disk = result.get("restart_files", {})
+    result["evidence"] = dict(
+        ten_cycles=len(phases) == 2
+        and all(p["status"] == "monitor_completed" and p["monitor_cycles"] == 5 for p in phases),
+        over_1000_pending=any(p["peak_pending_candidates"] > 1000 for p in phases),
+        fresh_and_old_served=(
+            any(p["fresh_completed_over_1000"] for p in phases)
+            and any(p["oldest_completed_over_1000"] for p in phases)
+        ),
+        discovery_during_save=any(p["discoveries_between_saved_files"] for p in phases),
+        historical_list_read=any(p["older_list_observed"] for p in phases),
+        queue_accounted=(
+            len(phases) == 2
+            and all(p["queue_accounted"] for p in phases)
+            and phases[0]["queue_change"]["final"] == phases[1]["queue_change"]["initial"]
+        ),
+        restart_preserved=(
+            len(phases) == 2
+            and phases[1]["status"] == "monitor_completed"
+            and phases[1]["detail_pages"] > 0
+            and disk.get("baseline_files", 0) > 0
+            and disk["unchanged"] == disk["baseline_files"]
+            and not any(
+                disk[k]
+                for k in (
+                    "baseline_errors",
+                    "read_errors",
+                    "changed_or_missing",
+                    "new_copies_in_same_slot",
+                )
+            )
+        ),
+    )
+    return result
+
+
+def trial_summary(result):
+    labels = dict(
+        ten_cycles="5+5회차 완료",
+        over_1000_pending="대기 1,000건 초과",
+        fresh_and_old_served="대기 1,000건 초과 회차에서 신규·장기 대기 글 처리",
+        discovery_during_save="저장 도중 신규 등록",
+        historical_list_read="과거 목록 조회",
+        queue_accounted="대기열 증감 일치",
+        restart_preserved="재시작 전 파일 보존·같은 순번의 중복 저장 0건",
+    )
+    parts = []
+    for i, phase in enumerate(result["phases"], 1):
+        q = phase["queue_change"]
+        parts.append(
+            f"{i}차 {phase['monitor_cycles']}회차에 대기 {q['initial']}→{q['final']}건, "
+            f"신규 {phase['new_candidates']}건, 완료 {q['completed']}건, "
+            f"제외 {q['unavailable']}건, "
+            f"이미지 저장 {phase['saved_files']}장."
+        )
+    if disk := result.get("restart_files"):
+        parts.append(
+            f"재시작 전 확인한 {disk['baseline_files']}장 중 "
+            f"{disk['unchanged']}장 보존, 같은 순번에 새로 생긴 동일 파일 "
+            f"{disk['new_copies_in_same_slot']}장."
+        )
+    return (
+        " ".join(["실사이트 운용 점검.", *parts])
+        + " "
+        + " / ".join(
+            f"{label} {'확인' if result['evidence'][key] else '미확인'}"
+            for key, label in labels.items()
+        )
+    )

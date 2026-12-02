@@ -468,6 +468,7 @@ def collect_images(
     native_files=None,
     file_records=None,
     held_digests=None,
+    between_images=None,
 ):
     """Publish eligible images independently. Return the result for each inventory entry."""
     from playwright.sync_api import Error as BrowserError
@@ -475,6 +476,8 @@ def collect_images(
     outcomes = {}
     counts = result["image_save_counts"] = {}
     for index, image in enumerate(images):
+        if index and between_images is not None and not between_images():
+            break
         try:
             payload = read(image["display_url"])
             if payload is None:

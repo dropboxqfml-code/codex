@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.135 단일 갤러리 실사이트 운용 점검 ZIP](image-monitor-windows-test-0.5.0-alpha.135.zip?raw=1)
+
+`image-monitor/START_IMAGE_MONITOR.cmd`에서 기존 검색을 고르고 **실사이트 운용 점검 (5회 + 재시작 + 5회)**을 누르세요. 결과 TXT에 대기열 규모·증감, 저장 중 발견, 재시작 전후 파일 확인 결과가 나옵니다. [운용 점검 안내](../image-monitor/docs/session-handoff.ko.md)
+
 [0.5.0-alpha.134 Windows 본문 이미지 열 장 검사 다운로드](image-monitor-windows-test-0.5.0-alpha.134.zip?raw=1)
 
 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 정상 완료 표시는 399건 통과, 종료 코드 0, `RESULT: PERIOD_VISIBLE_IMAGE_DECODE`입니다. [검증 기록](../image-monitor/docs/validation.md)

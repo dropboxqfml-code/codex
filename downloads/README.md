@@ -1,5 +1,11 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.130 Windows 저장 파일 이름 대조 후 재사용 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.130.zip?raw=1)
+
+새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 정상 완료 표시는 326건 통과, 종료 코드 0, `RESULT: PERIOD_COMPARED_NATIVE_NAME`입니다. [검증 기록](../image-monitor/docs/validation.md)
+
+Linux에서 저장·복구·설정·배포 회귀 시험 179건이 통과했다. 실제 Chrome 메뉴와 Windows CMD가 필요한 6건은 Linux에서 건너뛰었다. 별도 시험에서 대조 기록 쓰기를 중단하고 재시도해도 기존 파일과 경로가 보존되고 이름 충돌이 다음 검색에 반영됐다.
+
 [0.5.0-alpha.129 Windows 원본·과거 변경본 복귀 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.129.zip?raw=1)
 
 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 정상 완료 표시는 313건 통과, 종료 코드 0, `RESULT: PERIOD_NATIVE_ROLLBACK_REUSE`입니다. 실제 Chrome 우클릭 시험은 별도 `TEST_BATCH_NAME_RECOVERY.cmd`로 실행할 수 있습니다. [검증 기록](../image-monitor/docs/validation.md)

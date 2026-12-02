@@ -242,10 +242,53 @@ def file_write_status(error):
     return "file_write_failed"
 
 
+def record_native_name(db, browser, version, target, order, mime, name, digest, *, relative=None):
+    """Record a dialog name and report whether this exact response has multiple names."""
+    _, url, key, source, width, height, published = target
+    evidence = dict(
+        browser=browser,
+        version=version,
+        url=url,
+        key=key,
+        source=source,
+        width=width,
+        height=height,
+        published=published,
+        body_order=order,
+        mime=mime,
+        name=name,
+        digest=digest,
+        relative=relative,
+        comparison_only=int(relative is None),
+    )
+    # Comparing a name must never overwrite a path attested by a completed save.
+    db.execute(
+        """INSERT INTO native_saved_files
+               (browser,version,post_url,stable_key,published,source,body_order,width,height,
+                mime,filename,sha256,relative_path,comparison_only)
+               VALUES(:browser,:version,:url,:key,:published,:source,:body_order,:width,:height,
+                      :mime,:name,:digest,:relative,:comparison_only)
+               ON CONFLICT DO UPDATE SET relative_path=excluded.relative_path, comparison_only=0
+               WHERE excluded.comparison_only=0""",
+        evidence,
+    )
+    return (
+        db.execute(
+            """SELECT 1 FROM native_saved_files
+               WHERE browser=:browser AND post_url=:url AND version=:version
+                 AND published=:published AND stable_key=:key AND source=:source
+                 AND body_order=:body_order AND width=:width AND height=:height
+                 AND mime=:mime AND sha256=:digest AND filename<>:name LIMIT 1""",
+            evidence,
+        ).fetchone()
+        is not None
+    )
+
+
 def native_file_candidates(db, browser, version, url, post, responses):
     rows = db.execute(
         """SELECT stable_key,source,body_order,width,height,mime,filename,sha256,
-                  COALESCE(relative_path, filename)
+                  CASE WHEN comparison_only=0 THEN COALESCE(relative_path, filename) END
            FROM native_saved_files WHERE browser=? AND version=? AND post_url=? AND published=?""",
         (browser, version, url, post["published_at"]),
     )
@@ -278,6 +321,8 @@ def _verified_native_file(folder, versions, data, digest):
     name, relative = matches[0]
     if not name or recorded_filename(name, None) != name:
         return None, "saved_file_unverified"
+    if relative is None:
+        return None, "native_name_without_save"
     if relative not in (name, f"revision-{digest}/{name}"):
         return None, "saved_file_unverified"
     try:

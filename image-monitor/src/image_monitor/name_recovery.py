@@ -27,6 +27,7 @@ from image_monitor.recorded_save import (
     file_write_status,
     image_folder,
     publish_response,
+    record_native_name,
     recorded_filename,
 )
 from image_monitor.validation import VerificationError, verify_image
@@ -163,23 +164,7 @@ def _recover_image(db, page, ui, target, order, responses, waits, read, result, 
         return "file_write_failed", None, None
     if outcome not in {"body_saved", "already_saved"}:
         return outcome, None, None
-    proof = None
-    if mime:
-        proof = dict(
-            browser=profile.browser,
-            version=page.context.browser.version,
-            post_url=url,
-            stable_key=key,
-            published=published,
-            source=source,
-            body_order=order,
-            width=width,
-            height=height,
-            mime=mime,
-            filename=name,
-            sha256=digest,
-            relative_path=relative,
-        )
+    proof = (page.context.browser.version, mime, name) if mime else None
     return outcome, (relative, digest), proof
 
 
@@ -225,24 +210,19 @@ def _finish_hold(db, scope, target, order, current_order, outcome, record, proof
         )
         shareable = current_order == order
         if proof is not None:
-            db.execute(
-                """INSERT OR REPLACE INTO native_saved_files
-                   (browser,version,post_url,stable_key,published,source,body_order,width,height,
-                    mime,filename,sha256,relative_path)
-                   VALUES(:browser,:version,:post_url,:stable_key,:published,:source,:body_order,
-                          :width,:height,:mime,:filename,:sha256,:relative_path)""",
-                proof,
+            version, mime, name = proof
+            ambiguous = record_native_name(
+                db,
+                scope[1],
+                version,
+                target,
+                current_order,
+                mime,
+                name,
+                record[1],
+                relative=record[0],
             )
-            if shareable:
-                other_name = db.execute(
-                    """SELECT 1 FROM native_saved_files
-                       WHERE browser=:browser AND post_url=:post_url AND version=:version
-                         AND published=:published AND stable_key=:stable_key AND source=:source
-                         AND body_order=:body_order AND width=:width AND height=:height
-                         AND mime=:mime AND sha256=:sha256 AND filename<>:filename LIMIT 1""",
-                    proof,
-                ).fetchone()
-                shareable = other_name is None
+            shareable = shareable and not ambiguous
         elif outcome in {"body_saved", "already_saved"}:
             db.execute(
                 "DELETE FROM native_saved_files WHERE browser=? AND post_url=? AND stable_key=?",

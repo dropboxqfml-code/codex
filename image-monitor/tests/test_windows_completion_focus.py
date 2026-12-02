@@ -189,13 +189,15 @@ def test_recover_two_held_images_using_real_chrome_dialogs(tmp_path, monkeypatch
         )
 
 
-def test_compare_collected_filename_with_real_chrome_dialog(tmp_path, monkeypatch):
-    from contextlib import contextmanager
+@pytest.mark.parametrize("stored_name", ["render-first.png", "from-header.png"])
+def test_compare_collected_filename_with_real_chrome_dialog(tmp_path, monkeypatch, stored_name):
+    from contextlib import closing, contextmanager
 
     from playwright.sync_api import sync_playwright
     from test_saved_name import exercise_saved_name
     from test_windows_post_pipeline import foreground_ci_window
 
+    from image_monitor.configured_search import open_profiles
     from image_monitor.name_trial import reference_browser
 
     with sync_playwright() as driver:
@@ -212,4 +214,12 @@ def test_compare_collected_filename_with_real_chrome_dialog(tmp_path, monkeypatc
                 resume_name_prompt(page, monkeypatch)
                 yield page, foreground
 
-        assert exercise_saved_name(tmp_path, monkeypatch, session()) in {"full_match", "stem_match"}
+        result = exercise_saved_name(tmp_path, monkeypatch, session(), stored_name=stored_name)
+        if stored_name == "render-first.png":
+            assert result in {"full_match", "stem_match"}
+        else:
+            assert result == "different"
+            with closing(open_profiles(tmp_path / "db")) as db:
+                assert db.execute(
+                    "SELECT filename,relative_path,comparison_only FROM native_saved_files"
+                ).fetchall() == [("render-first.png", None, 1)]

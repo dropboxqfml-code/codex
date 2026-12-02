@@ -1,5 +1,6 @@
 """Compare independent filename candidates with the owned browser's real Save As dialog."""
 
+import hashlib
 import json
 import math
 import sys
@@ -16,6 +17,7 @@ from image_monitor.configured_search import INTERVAL, set_due, visit
 from image_monitor.dcinside import _shared_no_identity, inspect_post, validate_post_url
 from image_monitor.image_responses import (
     check_body_server_wait,
+    direct_image_mime,
     observe_image_responses,
     usable_name,
 )
@@ -320,6 +322,8 @@ def _inspect_reference(
             compare_saved_file,
             displayed_responses,
             image_folder,
+            record_native_name,
+            recorded_filename,
             saved_response_record,
         )
 
@@ -372,6 +376,23 @@ def _inspect_reference(
                         current_header=current_header,
                     )
                 )
+                mime = direct_image_mime(source, responses) if current_header is None else None
+                if result["status"] == "saved_name_checked" and mime:
+                    name = recorded_filename(suggested, ui.browser_suggested_extension)
+                    if name:
+                        with db:
+                            ambiguous = record_native_name(
+                                db,
+                                profile.browser,
+                                page.context.browser.version,
+                                target,
+                                order,
+                                mime,
+                                name,
+                                hashlib.sha256(data).hexdigest(),
+                            )
+                        if ambiguous:
+                            result["native_name_ambiguous"] = True
             return suggested, candidates, ui.browser_suggested_extension if not saved_file else None
         except Exception:
             if result["stage"] == "native_dialog":

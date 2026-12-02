@@ -48,7 +48,14 @@ def add_saved_reference(db, scope, post_id, observed, *, order=1):
 
 
 def exercise_saved_name(
-    tmp_path, monkeypatch, session, *, current_header=None, fallback=False, revision=False
+    tmp_path,
+    monkeypatch,
+    session,
+    *,
+    current_header=None,
+    fallback=False,
+    revision=False,
+    stored_name="render-first.png",
 ):
     clock = Clock()
     profile = SearchProfile.parse(DEFAULTS)
@@ -56,9 +63,9 @@ def exercise_saved_name(
     post = "https://gall.dcinside.com/board/view/?id=comic_new6&no=17"
     assets = fixture_assets("Image Monitor test")
     data = assets["/render-first.png"][1]
-    leaf = "render-first.png"
+    leaf = stored_name
     with serve_fixtures(assets) as (origin, hits), closing(open_profiles(tmp_path / "db")) as db:
-        source = origin + "/" + leaf
+        source = origin + "/render-first.png"
         key = "urlsha256:" + hashlib.sha256(source.encode()).hexdigest()
         image = dict(
             body_order=1, display_url=source, stable_key=key, natural_width=4, natural_height=3

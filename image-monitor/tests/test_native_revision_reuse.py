@@ -11,7 +11,7 @@ from test_late_name_reuse import POST
 from test_search_backlog import Panel, seed
 from test_search_list import browser as browser
 
-from image_monitor import name_recovery, recorded_save
+from image_monitor import name_recovery, name_trial, recorded_save
 from image_monitor.configured_search import (
     DEFAULTS,
     SearchProfile,
@@ -39,8 +39,13 @@ def install_old_native_table(db, *, with_path):
 
 
 @pytest.fixture
-def local_image_search(browser, tmp_path, monkeypatch):
-    clock = Clock()
+def image_search_clock():
+    return Clock()
+
+
+@pytest.fixture
+def local_image_search(browser, tmp_path, monkeypatch, image_search_clock):
+    clock = image_search_clock
     db_path = tmp_path / "db"
     url = "https://images.example/p.png"
     html = (
@@ -69,6 +74,7 @@ def local_image_search(browser, tmp_path, monkeypatch):
             yield page, lambda: ui
 
     monkeypatch.setattr(name_recovery, "reference_browser", native)
+    monkeypatch.setattr(name_trial, "reference_browser", native)
 
     def collect(profile):
         with closing(open_profiles(db_path)) as db, browser.new_context() as ctx:
@@ -491,7 +497,9 @@ def test_upgrade_keeps_only_fully_observed_history(tmp_path, local_image_search)
     with closing(open_profiles(db_path)) as db, db:
         # alpha.128 had both on-disk receipts, but retained only the latest native observation.
         row = db.execute(
-            "SELECT * FROM native_saved_files WHERE sha256=?", (hashlib.sha256(edited).hexdigest(),)
+            """SELECT browser,version,post_url,stable_key,published,source,body_order,width,height,
+                      mime,filename,sha256,relative_path FROM native_saved_files WHERE sha256=?""",
+            (hashlib.sha256(edited).hexdigest(),),
         ).fetchone()
         install_old_native_table(db, with_path=True)
         db.execute("INSERT INTO native_saved_files VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", row)
@@ -553,7 +561,9 @@ def test_unrelated_observation_does_not_make_a_name_ambiguous(tmp_path, field):
     )
     with closing(open_profiles(tmp_path / "db")) as db, db:
         db.executemany(
-            """INSERT INTO native_saved_files VALUES(
+            """INSERT INTO native_saved_files
+            (browser,version,post_url,stable_key,published,source,body_order,width,height,
+             mime,filename,sha256,relative_path) VALUES(
             :browser,:version,:post_url,:stable_key,:published,:source,:body_order,:width,:height,
             :mime,:filename,:sha256,:relative_path)""",
             [row, other],
@@ -599,3 +609,179 @@ def test_non_direct_recovery_invalidates_previous_reuse(tmp_path, local_image_se
     with closing(open_profiles(tmp_path / "db")) as db:
         assert db.execute("SELECT count(*) FROM native_saved_files").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM saved_response_files").fetchone() == (3,)
+
+
+@pytest.fixture
+def check_saved_name(tmp_path, image_search_clock):
+    def check(profile):
+        image_search_clock.sleep(60)
+        with closing(open_profiles(tmp_path / "db")) as db:
+            return name_trial.run_name_trial(
+                db,
+                profile,
+                None,
+                tmp_path,
+                saved_file=True,
+                now=image_search_clock.now,
+                sleep=image_search_clock.sleep,
+            )
+
+    return check
+
+
+def test_comparison_conflict_holds_other_searches(tmp_path, local_image_search, check_saved_name):
+    collect, recover, response, ui = local_image_search
+    first, saved, pending, later, manual = map(
+        search_for, ("원본", "변경본", "대기", "이후", "복구")
+    )
+    ui.read_image_name.return_value = "old.png"
+    original = response["body"]
+    assert collect(first)["saved_files"] == 0 and recover(first)["saved_files"] == 1
+    response["body"] = png("green")
+    assert collect(saved)["saved_files"] == 0 and recover(saved)["saved_files"] == 1
+    root = tmp_path / "saved-images"
+
+    def snapshot():
+        return {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in root.rglob("*") if p.is_file()}
+
+    files = snapshot()
+    ui.read_image_name.return_value = "대조.png"
+    checked = check_saved_name(saved)
+    assert checked["saved_name_comparison"] == "different" and checked["saved_files"] == 0, checked
+    for profile in (pending, later):
+        report = collect(profile)
+        assert report["image_save_counts"] == {"name_unresolved": 1}
+        assert report["native_reuse_hold_reasons"] == {"native_name_ambiguous": 1}
+    assert snapshot() == files and ui.read_image_name.call_count == 3
+    response["body"] = original
+    assert collect(search_for("원본 복귀"))["reused_native_files"] == 1
+    response["body"] = png("green")
+    ui.read_image_name.return_value = "old.png"
+    assert check_saved_name(saved)["saved_name_comparison"] == "full_match"
+    assert collect(manual)["native_reuse_hold_reasons"] == {"native_name_ambiguous": 1}
+    ui.read_image_name.return_value = "대조.png"
+    result = recover(manual)
+    assert result["saved_files"] == 1 and result["linked_name_holds"] == 0
+    assert all((p.read_bytes(), p.stat().st_mtime_ns) == state for p, state in files.items())
+    with closing(open_profiles(tmp_path / "db")) as db:
+        for profile in (pending, later):
+            assert db.execute(
+                "SELECT outcome FROM image_collection_results WHERE scope=?", (profile.identity(),)
+            ).fetchone() == ("name_unresolved",)
+
+
+def test_dialog_observation_does_not_claim_an_existing_path(
+    tmp_path, local_image_search, check_saved_name
+):
+    collect, recover, response, ui = local_image_search
+    saved, late, next_search = map(search_for, ("헤더 이름", "대조 후", "복구 후"))
+    response["headers"]["Content-Disposition"] = 'inline; filename="from-header.png"'
+    assert collect(saved)["saved_files"] == 1
+    response["headers"].clear()
+    ui.read_image_name.return_value = "from-dialog.png"
+    assert check_saved_name(saved)["saved_name_comparison"] == "different"
+    slot = tmp_path / "saved-images" / recorded_save.image_folder(saved, "17", 1)
+    external = slot / "from-dialog.png"
+    assert not external.exists()
+    external.write_bytes(response["body"])
+    modified = external.stat().st_mtime_ns
+    report = collect(late)
+    assert report["native_reuse_hold_reasons"] == {"native_name_without_save": 1}
+    assert report["saved_files"] == 0
+    recovered = recover(late)
+    assert recovered["recovery_counts"] == {"already_saved": 1}
+    assert collect(next_search)["reused_native_files"] == 1
+    assert external.stat().st_mtime_ns == modified
+    with closing(open_profiles(tmp_path / "db")) as db:
+        assert db.execute(
+            "SELECT filename,relative_path,comparison_only FROM native_saved_files"
+        ).fetchall() == [("from-dialog.png", "from-dialog.png", 0)]
+
+
+@pytest.mark.parametrize(
+    "case,expected",
+    [
+        ("same", "full_match"),
+        ("hidden_same", "stem_match"),
+        ("hidden_other", "different"),
+        ("unknown_extension", "different"),
+        ("disposition", "different"),
+        ("header", "different"),
+        ("changed", "saved_bytes_changed"),
+        ("missing", "saved_file_missing"),
+        ("corrupt", "saved_file_unverified"),
+        ("moved", "reference_changed"),
+    ],
+)
+def test_comparison_requires_matching_direct_evidence(
+    tmp_path, local_image_search, check_saved_name, case, expected
+):
+    collect, recover, response, ui = local_image_search
+    first, later = map(search_for, ("처음 저장", "대조 다음"))
+    original = response["body"]
+    ui.read_image_name.return_value = "image.png"
+    assert collect(first)["saved_files"] == 0 and recover(first)["saved_files"] == 1
+    base = tmp_path / "saved-images" / recorded_save.image_folder(first, "17", 1) / "image.png"
+    if case == "changed":
+        response["body"] = png("red")
+    elif case == "missing":
+        base.unlink()
+    elif case == "corrupt":
+        base.write_bytes(b"not PNG")
+    elif case == "moved":
+        with closing(open_profiles(tmp_path / "db")) as db, db:
+            db.execute("UPDATE search_body_images SET body_order=2")
+    elif case in {"header", "disposition"}:
+        response["headers"]["Content-Disposition"] = (
+            'inline; filename="other.png"' if case == "header" else "inline"
+        )
+
+    def dialog():
+        ui.browser_suggested_extension = ".png" if case in {"hidden_same", "hidden_other"} else None
+        return {
+            "same": "image.png",
+            "hidden_same": "image",
+            "hidden_other": "other",
+            "unknown_extension": "other",
+        }.get(case, "other.png")
+
+    ui.read_image_name.side_effect = dialog
+    checked = check_saved_name(first)
+    assert checked.get("saved_name_comparison", checked["status"]) == expected, checked
+    response["headers"].clear()
+    response["body"] = original
+    if case in {"missing", "corrupt"}:
+        base.write_bytes(original)
+    report = collect(later)
+    if case == "hidden_other":
+        assert checked["native_name_ambiguous"] and "자동 재사용" in summary_ko(checked)
+        assert report["native_reuse_hold_reasons"] == {"native_name_ambiguous": 1}
+    else:
+        assert report["reused_native_files"] == 1
+        with closing(open_profiles(tmp_path / "db")) as db:
+            assert db.execute(
+                "SELECT relative_path,comparison_only FROM native_saved_files"
+            ).fetchall() == [("image.png", 0)]
+
+
+def test_alpha129_upgrade_keeps_saved_paths(tmp_path):
+    path = tmp_path / "db"
+    with closing(open_profiles(path)) as db, db:
+        db.execute("ALTER TABLE native_saved_files DROP COLUMN comparison_only")
+        db.executemany(
+            """INSERT INTO native_saved_files VALUES
+            ('chrome','v','post','key','published','source',1,4,3,'image/png',?,?,?)""",
+            [
+                ("original.png", "hash1", None),
+                ("revision.png", "hash2", "revision-hash2/revision.png"),
+            ],
+        )
+    for _ in range(2):
+        with closing(open_profiles(path)) as db:
+            assert db.execute(
+                "SELECT filename,COALESCE(relative_path,filename),comparison_only"
+                " FROM native_saved_files ORDER BY filename"
+            ).fetchall() == [
+                ("original.png", "original.png", 0),
+                ("revision.png", "revision-hash2/revision.png", 0),
+            ]

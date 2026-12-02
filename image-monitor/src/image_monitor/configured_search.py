@@ -138,16 +138,23 @@ def _open_native_file_history(db):
         stable_key TEXT NOT NULL, published TEXT NOT NULL, source TEXT NOT NULL,
         body_order INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
         mime TEXT NOT NULL, filename TEXT NOT NULL, sha256 TEXT NOT NULL, relative_path TEXT,
+        comparison_only INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY(browser,post_url,version,published,stable_key,source,body_order,
                     width,height,mime,sha256,filename)
     ) WITHOUT ROWID""")
     if migrate:
         relative = "relative_path" if "relative_path" in columns else "filename"
         db.execute(f"""INSERT INTO native_saved_files
+                   (browser,version,post_url,stable_key,published,source,body_order,width,height,
+                    mime,filename,sha256,relative_path)
                    SELECT browser,version,post_url,stable_key,published,source,body_order,
                           width,height,mime,filename,sha256,{relative}
                    FROM previous_native_saved_files""")
         db.execute("DROP TABLE previous_native_saved_files")
+    elif columns and "comparison_only" not in columns:
+        db.execute(
+            "ALTER TABLE native_saved_files ADD COLUMN comparison_only INTEGER NOT NULL DEFAULT 0"
+        )
 
 
 def open_profiles(path):
@@ -242,7 +249,8 @@ def open_profiles(path):
         # measurement replaces the only native row for the image.
         db.execute("""CREATE TABLE IF NOT EXISTS legacy_native_base_files AS
                    SELECT browser,post_url,stable_key,published,source,body_order,filename,sha256
-                   FROM native_saved_files WHERE COALESCE(relative_path,filename)=filename""")
+                   FROM native_saved_files
+                   WHERE comparison_only=0 AND COALESCE(relative_path,filename)=filename""")
         db.execute("""CREATE INDEX IF NOT EXISTS legacy_native_base_lookup
                    ON legacy_native_base_files(browser,post_url,stable_key)""")
         gap_columns = {c[1] for c in db.execute("PRAGMA table_info(search_gap_progress)")}
@@ -1673,6 +1681,7 @@ def _native_hold_summary(result):
     labels = {
         "response_changed": "본문 이미지 내용 변경",
         "native_name_ambiguous": "같은 이미지 내용에 우클릭 이름 여러 개",
+        "native_name_without_save": "우클릭 이름으로 확인한 저장 경로 없음",
         "saved_file_missing": "저장 파일 없음",
         "saved_file_unverified": "기존 파일 검증 실패",
     }
@@ -2220,6 +2229,10 @@ def summary_ko(result):
             "different": "우클릭 저장 창의 이름과 실제 파일명이 다릅니다.",
         }
         parts.append(labels[result["saved_name_comparison"]])
+    if result.get("native_name_ambiguous"):
+        parts.append(
+            "같은 이미지 내용에 여러 우클릭 이름이 확인되어 다음 검색의 자동 재사용을 보류합니다."
+        )
     if pairs := result.get("response_name_comparisons"):
         labels = {"match": "일치", "different": "다름", "unavailable": "비교 자료 없음"}
         recorded = labels[pairs["recorded_to_disk"]]

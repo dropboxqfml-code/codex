@@ -819,12 +819,8 @@ def preview(
     if prefer_fresh and not session_only:
         priority = {}
         if reserve_retry_turn:
-            due = db.execute(
-                """SELECT post FROM search_candidates WHERE scope=? AND unavailable=0
-                   AND retry_after_utc<>'' AND retry_after_utc<=?
-                   ORDER BY retry_after_utc, first_seen, rowid LIMIT 1""",
-                (key, eligible_at),
-            ).fetchone()
+            query, params = _pending_query(key, None, False)
+            due = db.execute(_first_due_retry_sql(query), (*params, eligible_at)).fetchone()
             if due:
                 priority[due[0]] = "due_retry"
         newest = max(fresh, key=int) if fresh else ""
@@ -934,6 +930,13 @@ def _pending_query(key, post_range, retry_only, page_posts=None, date_position_o
     )
 
 
+def _first_due_retry_sql(query):
+    return (
+        "SELECT post" + query + " AND retry_after_utc<>'' AND retry_after_utc<=?"
+        " ORDER BY retry_after_utc, first_seen, rowid LIMIT 1"
+    )
+
+
 def _queued_candidates(
     db,
     key,
@@ -947,13 +950,22 @@ def _queued_candidates(
 ):
     query, params = _pending_query(key, post_range, retry_only, page_posts, date_position_only)
     order = "first_seen" if post_range is None else "first_seen DESC"
+    sort = f"attempts, {order}, uncertain, rowid"
+    priority = "0"
+    args = (*params, eligible_at, limit)
+    if date_position_only:
+        # Reserve one place in this batch. The retry and the regular picks must
+        # come from the same eligible queue, including any page/range filters.
+        priority = f"post IS ({_first_due_retry_sql(query)})"
+        sort = "due_retry DESC, " + sort
+        args = (*params, eligible_at, *args)
     queue = db.execute(
-        "SELECT post"
+        f"SELECT post, {priority} AS due_retry"
         + query
-        + f" AND retry_after_utc<=? ORDER BY attempts, {order}, uncertain, rowid LIMIT ?",
-        (*params, eligible_at, limit),
+        + f" AND retry_after_utc<=? ORDER BY {sort} LIMIT ?",
+        args,
     )
-    return {post_id: "queue" for (post_id,) in queue}
+    return {post: "due_retry" if due_retry else "queue" for post, due_retry in queue}
 
 
 def collect_backlog(
@@ -1076,6 +1088,7 @@ def _collect_candidates(
         turn = dict(status="waiting", stage="post", detail_pages=0, saved_files=0)
         if prefer_fresh:
             turn["prioritized_new_post"] = reason == "new"
+        if prefer_fresh or reason == "due_retry":
             turn["selection_reason"] = reason
         if present is not None:
             turn["candidate_on_current_page"] = post_id in present
@@ -2053,6 +2066,15 @@ def summary_ko(result):
             parts = ["사용자 요청으로 대기 글 수집을 중지했습니다."]
         if result.get("backlog_scope") == "date_position" and result["status"] == "queue_empty":
             parts = ["종료일 위치에서 발견한 대기 글이 없습니다."]
+        if result.get("backlog_scope") == "date_position" and result.get("post_results"):
+            first = result["post_results"][0]
+            if first.get("selection_reason") == "due_retry":
+                parts.append("재시도 시각이 된 글을 첫 수집 대상으로 선택했습니다.")
+                if counts := first.get("image_save_counts"):
+                    parts.append(
+                        f"이 글에서 기존 파일 {counts.get('already_saved', 0)}장 확인, "
+                        f"새 파일 {first['saved_files']}장 저장."
+                    )
         if result.get("backlog_scope") == "selected_page" and result["status"] == "queue_empty":
             parts = ["이 쪽에 처리할 대기 글이 없습니다."]
         if result.get("backlog_scope") == "latest_connected_gap_retries":

@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.124**다. alpha.123 사용자 Windows 시험은 238건 모두 통과했다. 같은 조사일의 두 검색 위치가 번갈아 반환되면 각 위치의 저장된 경계에서 재개한다. [alpha.124 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.124.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.125**다. alpha.124 사용자 Windows 시험은 249건 모두 통과했다. 날짜 조회로 발견한 글을 수집할 때 시각이 돌아온 재시도 한 건을 먼저 처리한다. [alpha.125 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.125.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.124 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.125 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -52,6 +52,7 @@
 | alpha.122 | 날짜 조회의 번호 범위가 마지막 15개로 고정된 뒤에도 경계 양쪽을 저장한다. 마지막 쪽을 읽은 뒤 다음 회차에서 끝의 두 쪽을 재확인하고 조사일을 옮긴다. |
 | alpha.123 | 마지막 두 쪽의 재확인을 기다리는 동안 날짜 조회 위치가 비거나 달라져도 기존 재개 위치를 보존한다. 새 첫 쪽에서 이어갈 경로나 끝을 확인하면 그 결과를 반영한다. |
 | alpha.124 | 한 조사일에 최근 두 검색 위치의 쪽·글·링크를 보존한다. 이전 위치가 돌아오면 저장된 경계를 대조한 뒤 이어 가고, 조사일이 끝나면 두 기록을 함께 정리한다. |
+| alpha.125 | 날짜 조회의 두 검색 위치에서 같은 글을 다시 발견해도 예약 시각을 유지한다. 재시도 시각이 되면 가장 오래 기다린 글에 수집 한 자리를 배정한다. |
 
 표에서 실사이트로 명시한 결과와 Windows의 로컬 시험 게시글 결과는 시험 대상이 다르다. 특히 Chrome·Edge의 로컬 이미지 이름 일치만으로 모든 갤러리 이미지의 실사이트 일치를 보장할 수 없다.
 
@@ -67,12 +68,12 @@
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 현재 Windows 인수 시험은 임시 DB와 로컬 시험 글을 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
 
-## alpha.124 시험과 새 세션의 첫 작업
+## alpha.125 시험과 새 세션의 첫 작업
 
-1. **alpha.123 사용자 Windows 결과.** `WINDOWS_TEST_RESULT-14018-16465.txt`에서 454.79초에 238건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_LOOKUP_POSITION_RECOVERY`를 확인했다.
-2. **두 검색 위치 교대.** coffee 갤러리에서 보관한 두 검색 위치의 HTML을 재생하고 같은 조사일에 위치가 교대하는 응답을 모의했다. 원래 위치가 돌아오자 alpha.123은 1쪽을 요청했다. alpha.124는 70·71쪽을 대조하고 조사일을 넘겼다. [검증 기록](validation.md)
-3. **Windows 인수.** 새 ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 정상 완료 표시는 `249/249 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_ALTERNATING_POSITIONS`다. [교대 재개 시험](../tests/test_date_alternating_positions.py)
-4. **다음 조사.** 같은 조사일에 서로 다른 두 검색 위치의 글이 겹치고, 공통 글의 본문 이미지 수집이 중간에 보류되는 경우를 확인한다. 다른 위치에서 그 글을 다시 발견한 뒤 재시도 시각과 이미 저장한 파일이 유지되는지 대조한다.
+1. **alpha.124 사용자 Windows 결과.** `WINDOWS_TEST_RESULT-20911-30894.txt`에서 480.88초에 249건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_ALTERNATING_POSITIONS`를 확인했다.
+2. **일부 이미지를 저장한 공통 글의 재시도.** 두 검색 위치의 공통 글에서 첫 파일을 저장하고 두 번째 이미지 응답 판독을 보류했다. 재시도 시각에 새 글 12건이 함께 대기할 때 alpha.124는 새 글 10건을 선택했다. alpha.125는 공통 글을 먼저 열고 기존 파일을 확인한 뒤 빠진 파일 한 장을 저장했다. [검증 기록](validation.md)
+3. **Windows 인수.** 새 ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 정상 완료 표시는 `256/256 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_SHARED_IMAGE_RETRY`다. [추가 시험 7건](../tests/test_date_shared_image_retry.py)
+4. **다음 조사.** 재시도 대기 중 원문이 바뀌어 이미지의 순서나 내용이 달라지는 경우를 대조한다. 먼저 저장한 파일의 경로·내용과 최종 수집 결과가 일치하는지 확인한다.
 
 새 세션에 전달할 문장 — **“dropboxqfml-code/codex의 artifacts/image-monitor-native-probe-20261114 브랜치에서 image-monitor/docs/session-handoff.ko.md를 먼저 읽고, 첨부한 최신 Windows TXT를 대조해 이어서 개발해.”**
 

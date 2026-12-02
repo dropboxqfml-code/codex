@@ -182,6 +182,30 @@ def _page_proof(urls, stamps):
     return sha256(json.dumps([urls, list(stamps.items())]).encode()).hexdigest()
 
 
+def _group_record(listing):
+    group = listing["period_navigation"].get("number_group")
+    if group and (proof := _page_proof([listing["url"], group], _post_times(listing))):
+        return dict(
+            page=listing["page"],
+            start=group["start"],
+            last=group["last"],
+            window=group["window"],
+            proof=proof,
+        )
+    return None
+
+
+def _adjacent_groups(left, right):
+    return (
+        right is not None
+        and right["page"] == left["page"] + 1
+        and left["window"] == right["window"]
+        and left["last"] == right["last"]
+        and right["start"] in (left["start"], left["start"] + 1)
+        and right["start"] <= left["page"] < right["page"] < left["start"] + 15
+    )
+
+
 def _valid_join(snapshots, shared, stamps):
     if not shared:
         return True
@@ -476,6 +500,8 @@ def scan_date_pages(
     previous_windows = []
     dated_proofs = []
     anchor = None
+    previous_group = None
+    recheck_previous = None
     if saved:
         number, position, boundary_json, history = saved
         checkpoint = json.loads(boundary_json)
@@ -510,6 +536,15 @@ def scan_date_pages(
                 search_type=profile.search,
             )
             anchor = checkpoint["scoped_boundary"]
+            if date_position is not None and (recheck_previous := checkpoint.get("previous_group")):
+                url = build_list_url(
+                    profile.kind,
+                    profile.gallery,
+                    profile.keyword,
+                    number - 1,
+                    position,
+                    search_type=profile.search,
+                )
             dated_proofs = checkpoint.get("dated_page_proofs", [])[: number - 1]
             previous_windows = json.loads(history)
         else:
@@ -540,6 +575,27 @@ def scan_date_pages(
         head = None
         number, position = listing["page"], listing["search_pos"]
         result["visited_pages"].append({"window": len(previous_windows) + 1, "page": number})
+        group = _group_record(listing) if date_position is not None else None
+        if recheck_previous is not None:
+            if group != recheck_previous:
+                with db:
+                    _remove_checkpoint(db, progress_key, saved)
+                return result | {"status": "period_restart"}
+            previous_group = group
+            recheck_previous = None
+            url = build_list_url(
+                profile.kind,
+                profile.gallery,
+                profile.keyword,
+                saved[0],
+                saved[1],
+                search_type=profile.search,
+            )
+            continue
+        if previous_group and not _adjacent_groups(previous_group, group):
+            with db:
+                _remove_checkpoint(db, progress_key, saved)
+            return result | {"status": "period_restart"}
         if (
             listing["status"] not in {"observed", "empty"}
             or listing["counts"]["list_containers"] != 1
@@ -593,6 +649,7 @@ def scan_date_pages(
             if (
                 boundary != anchor
                 or checkpoint.get("next_url", next_url) != next_url
+                or (checkpoint.get("number_group") and checkpoint["number_group"] != group)
                 or (old_proofs and old_proofs[-1] != proof)
             ):
                 # A changed page can skip unseen results. Replay from page one
@@ -600,6 +657,8 @@ def scan_date_pages(
                 with db:
                     _remove_checkpoint(db, progress_key, saved)
                 return result | {"status": "period_restart"}
+            if previous_group:
+                result["rechecked_group_pages"] = [previous_group["page"], number]
             result["resumed"] = True
             anchor = None
         if proof and len(dated_proofs) == number - 1:
@@ -652,6 +711,11 @@ def scan_date_pages(
             result["status"] = "period_unconfirmed"
             break
         progress = {"scoped_boundary": boundary, "next_url": next_url}
+        if group:
+            progress["number_group"] = group
+            if previous_group and previous_group["start"] != group["start"]:
+                progress["previous_group"] = previous_group
+        previous_group = group
         if dated_proofs:
             progress["dated_page_proofs"] = dated_proofs
         links = listing["pagination_candidates"]

@@ -174,6 +174,14 @@ def test_two_cycles_save_separate_owned_posts_and_resume_without_resaving(monkey
                 self._page = LocalPage(self._page)
                 return self
 
+            def inspect(self, candidate, observed_at):
+                result = super().inspect(candidate, observed_at)
+                pending = (result.get("snapshot") or {}).get("pending_images", [])
+                if pending:
+                    reasons = [(item["body_order"], item["reason"]) for item in pending]
+                    diagnostics.append(f"pending fixture images (order, reason): {reasons}")
+                return result
+
         def detail(*args, **options):
             result = run_candidate_trial(*args, backend_factory=LocalCandidate, **options)
             diagnostics.append(

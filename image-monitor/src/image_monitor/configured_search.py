@@ -1678,6 +1678,8 @@ def summary_ko(result):
                 text += "사이트가 알려 준 검색 위치가 바뀌어 새 위치의 첫 쪽부터 조사했습니다. "
             elif progress.get("resumed"):
                 text += "저장한 경계 글과 다음 링크를 다시 확인했습니다. "
+            if pair := progress.get("rechecked_group_pages"):
+                text += f"페이지 번호 묶음 경계의 {pair[0]}·{pair[1]}쪽을 다시 확인했습니다. "
             if checked := progress.get("confirmed_pages"):
                 text += "확인한 쪽 " + ", ".join(map(str, checked)) + ". "
             if rechecked := progress.get("dated_rechecked_pages"):

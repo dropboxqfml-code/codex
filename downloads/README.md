@@ -1,5 +1,11 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.121 Windows 날짜 조회 번호 묶음 경계 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.121.zip?raw=1)
+
+새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 날짜 조회의 번호 범위가 한 칸 이동한 지점에서 중지하고, 양쪽 페이지를 대조한 뒤 이어가는지 확인합니다. 정상 완료 표시는 216건 통과, 종료 코드 0, `RESULT: PERIOD_GROUP_EDGE_RESUME`입니다. [검증 기록](../image-monitor/docs/validation.md)
+
+alpha.121 ZIP을 새 폴더에 풀어 실행한 Linux Chromium 인수 시험은 499.02초에 216건 모두 통과했다. 건너뜀·선택 해제는 0건이었다. 관련 회귀 시험은 280건이 통과했고 Windows CMD 전용 3건은 Linux에서 건너뛰었다.
+
 [0.5.0-alpha.120 Windows 긴 날짜 조회 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.120.zip?raw=1)
 
 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 날짜 조회 4~10쪽의 중지·재개, 서버 대기, 페이지 변경, 기존 기록 보존을 확인합니다. 정상 완료 표시는 204건 통과, 종료 코드 0, `RESULT: PERIOD_LONG_DATE_RESUME`입니다. [검증 기록](../image-monitor/docs/validation.md)

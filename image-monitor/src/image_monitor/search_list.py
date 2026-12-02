@@ -1049,6 +1049,19 @@ LIST_DOM_JS = r"""(options) => {
       controls.every((el,i)=>i+1===n ? el===marker :
        el.matches('a[href]') && !el.childElementCount && text(el,32)===String(i+1)))
     periodNavigation.numbered_pages=controls.length;
+   if(plainTable && controls.length>=16 && controls.length<=20 &&
+      controls.at(-1)?.matches('a.search_next') && text(controls.at(-1),32)==='다음 검색'){
+    const icons={page_first:'처음',page_prev:'이전',page_next:'다음',page_end:'끝'};
+    periodNavigation.group_labels=controls.map(el=>{
+     if(el===marker)return 'current';
+     if(el===controls.at(-1))return 'window';
+     if(!el.matches('a[href]') || el.childElementCount)return null;
+     for(const [cls,label] of Object.entries(icons)){
+      if(el.matches('a.sp_pagingicon.'+cls) && el.textContent.trim()===label)return cls;
+     }
+     return !el.className && /^[0-9]+$/.test(text(el,32))?text(el,32):null;
+    });
+   }
    const backLabel=a=>{
     // The site's first/previous sprites give their text a zero-width range.
     if(a.matches('a.sp_pagingicon.page_first') && a.textContent.trim()==='처음')return true;
@@ -1146,6 +1159,49 @@ LIST_DOM_JS = r"""(options) => {
 }"""
 
 
+def _number_group(labels, links, snapshot, search_type):
+    """Bind a visible strip of fifteen page labels and its arrows to scoped destinations."""
+    if not snapshot["rows_complete"] or set(snapshot["counts"]["pagination_excluded"]) - {
+        "duplicate"
+    }:
+        return None
+    # current is the only non-anchor. Other controls must occur in the gallery's order.
+    if len(links) + 1 != len(labels) or labels.count("current") != 1:
+        return None
+    page = snapshot["page"]
+    start = page - labels.index("current") + (2 if labels[:2] == ["page_first", "page_prev"] else 0)
+    numbers = ["current" if n == page else str(n) for n in range(start, start + 15)]
+    leading = ["page_first", "page_prev"] if start > 1 else []
+    trailing = ["page_next", "page_end"] if "page_next" in labels else []
+    if start < 1 or labels != leading + numbers + trailing + ["window"]:
+        return None
+    last = start + 14
+    destinations = []
+    for role, entry in zip((v for v in labels if v != "current"), links, strict=True):
+        # parse_list_snapshot already checked all anchor URLs against the search scope.
+        link = validate_list_url(
+            _absolute_link(entry["href"], snapshot["url"]), search_type=search_type
+        )
+        n, position = link["page"], link["search_pos"]
+        if role == "window":
+            if n != 1 or position in (None, snapshot["search_pos"]):
+                return None
+        elif position != snapshot["search_pos"]:
+            return None
+        elif role.isdigit() and n != int(role):
+            return None
+        elif role == "page_first" and n != 1:
+            return None
+        elif role == "page_prev" and n >= start:
+            return None
+        elif role in ("page_next", "page_end") and n < start + 15:
+            return None
+        if role == "page_end":
+            last = n
+        destinations.append(link["canonical_url"])
+    return dict(start=start, last=last, window=destinations[-1], destinations=destinations)
+
+
 def inspect_list(
     page,
     *,
@@ -1235,6 +1291,11 @@ def inspect_list(
         ):
             snapshot["gallery_name"] = name
         if period_pagination and navigation:
+            labels = navigation.pop("group_labels", None)
+            if labels and (
+                group := _number_group(labels, raw["pagination"], snapshot, search_type)
+            ):
+                navigation["number_group"] = group
             snapshot["period_navigation"] = navigation
         return snapshot
     except DCSnapshotError:

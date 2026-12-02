@@ -70,7 +70,7 @@ def exercise_batch(tmp_path, monkeypatch, open_browser, case):
                         ),
                     )
                     seed.execute(
-                        "INSERT INTO image_collection_results VALUES(?,?,?,?,?)",
+                        "INSERT INTO image_collection_results VALUES(?,?,?,?,?,NULL)",
                         (scope, post, key, "chrome", "name_unresolved"),
                     )
             if case == "unresolved":

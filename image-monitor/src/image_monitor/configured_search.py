@@ -161,7 +161,8 @@ def open_profiles(path):
             ON search_body_images(post,stable_key,browser);
         CREATE TABLE IF NOT EXISTS image_collection_results (
             scope TEXT NOT NULL, post TEXT NOT NULL, stable_key TEXT NOT NULL,
-            browser TEXT NOT NULL, outcome TEXT NOT NULL, PRIMARY KEY(scope,post,stable_key,browser)
+            browser TEXT NOT NULL, outcome TEXT NOT NULL, held_sha256 TEXT,
+            PRIMARY KEY(scope,post,stable_key,browser)
         );
         CREATE TABLE IF NOT EXISTS saved_response_files (
             scope TEXT NOT NULL, post TEXT NOT NULL, stable_key TEXT NOT NULL,
@@ -172,7 +173,7 @@ def open_profiles(path):
             browser TEXT NOT NULL, version TEXT NOT NULL, post_url TEXT NOT NULL,
             stable_key TEXT NOT NULL, published TEXT NOT NULL, source TEXT NOT NULL,
             body_order INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
-            mime TEXT NOT NULL, filename TEXT NOT NULL, sha256 TEXT NOT NULL,
+            mime TEXT NOT NULL, filename TEXT NOT NULL, sha256 TEXT NOT NULL, relative_path TEXT,
             PRIMARY KEY(browser,post_url,stable_key)
         );
         CREATE TABLE IF NOT EXISTS saved_reference_holds (
@@ -215,6 +216,12 @@ def open_profiles(path):
     with db:
         # Serialize the schema check with another settings window opening the same database.
         db.execute("BEGIN IMMEDIATE")
+        outcome_columns = {c[1] for c in db.execute("PRAGMA table_info(image_collection_results)")}
+        if "held_sha256" not in outcome_columns:
+            db.execute("ALTER TABLE image_collection_results ADD COLUMN held_sha256 TEXT")
+        native_columns = {c[1] for c in db.execute("PRAGMA table_info(native_saved_files)")}
+        if "relative_path" not in native_columns:
+            db.execute("ALTER TABLE native_saved_files ADD COLUMN relative_path TEXT")
         gap_columns = {c[1] for c in db.execute("PRAGMA table_info(search_gap_progress)")}
         if "seek_url" not in gap_columns:
             db.execute("ALTER TABLE search_gap_progress ADD COLUMN seek_url TEXT")
@@ -1254,6 +1261,7 @@ def _inspect_candidate(
     collector = nullcontext()
     outcomes = {}
     file_records = {}
+    held_digests = {}
     if collect_root is not None:
         from image_monitor.recorded_save import (
             collect_images,
@@ -1353,6 +1361,7 @@ def _inspect_candidate(
                     collect_root,
                     result,
                     file_records=file_records,
+                    held_digests=held_digests,
                     native_files=native_file_candidates(
                         db, profile.browser, page.context.browser.version, expected, post, responses
                     ),
@@ -1447,9 +1456,9 @@ def _inspect_candidate(
         )
         db.executemany(
             """INSERT OR REPLACE INTO image_collection_results
-               (scope,post,stable_key,browser,outcome) VALUES (?,?,?,?,?)""",
+               (scope,post,stable_key,browser,outcome,held_sha256) VALUES (?,?,?,?,?,?)""",
             [
-                (key, post_id, stable, profile.browser, outcome)
+                (key, post_id, stable, profile.browser, outcome, held_digests.get(stable))
                 for stable, outcome in outcomes.items()
             ],
         )

@@ -1,5 +1,11 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.127 Windows 변경본 우클릭 저장명 재사용 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.127.zip?raw=1)
+
+새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 파일명이 사라진 응답에서 우클릭으로 확인한 변경본을 다른 검색이 정확히 재사용하는지 검사합니다. 정상 완료 표시는 280건 통과, 종료 코드 0, `RESULT: PERIOD_NATIVE_REVISION_REUSE`입니다. [검증 기록](../image-monitor/docs/validation.md)
+
+alpha.127의 저장·복구·설정·배포 회귀 시험은 Linux에서 195건 통과했다. Windows 네이티브 메뉴 3건과 CMD 전용 3건은 Linux에서 건너뛰었다. 새 인수 항목 13건은 Chromium과 모의 저장 창을 사용한다.
+
 [0.5.0-alpha.126 Windows 원문 수정 후 이미지 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.126.zip?raw=1)
 
 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 이미지 일부를 저장한 뒤 원문의 순서나 내용이 바뀌어도 기존 파일을 보존하고 현재 파일을 구분하는지 검사합니다. 정상 완료 표시는 267건 통과, 종료 코드 0, `RESULT: PERIOD_EDITED_IMAGE_RETRY`입니다. [검증 기록](../image-monitor/docs/validation.md)

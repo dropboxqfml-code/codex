@@ -244,7 +244,8 @@ def file_write_status(error):
 
 def native_file_candidates(db, browser, version, url, post, responses):
     rows = db.execute(
-        """SELECT stable_key,source,body_order,width,height,mime,filename,sha256
+        """SELECT stable_key,source,body_order,width,height,mime,filename,sha256,
+                  COALESCE(relative_path, filename)
            FROM native_saved_files WHERE browser=? AND version=? AND post_url=? AND published=?""",
         (browser, version, url, post["published_at"]),
     )
@@ -267,13 +268,15 @@ def native_file_candidates(db, browser, version, url, post, responses):
 
 def _native_reuse_hold(folder, proof, data):
     """Return the reason the recorded native file cannot be reused, or None on a match."""
-    name, digest = proof
-    if recorded_filename(name, None) != name:
+    name, digest, relative = proof
+    if not name or recorded_filename(name, None) != name:
         return "saved_file_unverified"
     if hashlib.sha256(data).hexdigest() != digest:
         return "response_changed"
+    if relative not in (name, f"revision-{digest}/{name}"):
+        return "saved_file_unverified"
     try:
-        target = _plain_path(folder / name)
+        target = _relative_path(folder, relative)
         target.stat()
         if _matching_saved_image(target, data, digest) is not None:
             return None
@@ -305,7 +308,16 @@ def _publish_collected_file(root, folder, name, data, image, result):
 
 
 def collect_images(
-    profile, post_id, images, read, root, result, *, native_files=None, file_records=None
+    profile,
+    post_id,
+    images,
+    read,
+    root,
+    result,
+    *,
+    native_files=None,
+    file_records=None,
+    held_digests=None,
 ):
     """Publish eligible images independently. Return the result for each inventory entry."""
     from playwright.sync_api import Error as BrowserError
@@ -320,39 +332,38 @@ def collect_images(
             else:
                 data, header = payload
                 name = recorded_filename(header, None)
+                order = image["body_order"]
+                key = image["stable_key"]
+                folder = image_folder(profile, post_id, order)
                 if name is None:
                     status = "name_unresolved"
-                    proof = (native_files or {}).get(image["stable_key"])
+                    proof = (native_files or {}).get(key)
                     if header is None and proof:
-                        folder = (
-                            root
-                            / "saved-images"
-                            / image_folder(profile, post_id, image["body_order"])
-                        )
-                        if reason := _native_reuse_hold(folder, proof, data):
+                        if reason := _native_reuse_hold(
+                            root / "saved-images" / folder, proof, data
+                        ):
                             holds = result.setdefault("native_reuse_hold_reasons", {})
                             holds[reason] = holds.get(reason, 0) + 1
                         else:
                             status = "already_saved"
+                            name, digest, relative = proof
                             result["reused_native_files"] = result.get("reused_native_files", 0) + 1
-                            if file_records is not None:
-                                file_records[image["stable_key"]] = (image["body_order"], *proof)
                 else:
-                    folder = image_folder(profile, post_id, image["body_order"])
                     publication = {}
                     status, relative, digest = _publish_collected_file(
                         root / "saved-images", folder, name, data, image, publication
                     )
-                    if status in {"body_saved", "already_saved"}:
-                        if file_records is not None:
-                            file_records[image["stable_key"]] = (
-                                image["body_order"],
-                                relative,
-                                digest,
-                            )
-                        if relative != name:
-                            result["revision_files"] = result.get("revision_files", 0) + 1
                     result["saved_files"] += publication.get("saved_files", 0)
+                if status in {"body_saved", "already_saved"}:
+                    if file_records is not None:
+                        file_records[key] = (order, relative, digest)
+                    if relative != name:
+                        result["revision_files"] = result.get("revision_files", 0) + 1
+                elif held_digests is not None and status in {
+                    "name_unresolved",
+                    "name_format_mismatch",
+                }:
+                    held_digests[key] = hashlib.sha256(data).hexdigest()
         except VerificationError:
             status = "invalid_image_bytes"
         except BrowserError:

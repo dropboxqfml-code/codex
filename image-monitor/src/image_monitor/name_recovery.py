@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from playwright.sync_api import Error as BrowserError
 
 from image_monitor import PUBLIC_VERSION
-from image_monitor.artifact_files import ArtifactError
+from image_monitor.artifact_files import ArtifactError, _plain_path
 from image_monitor.configured_search import INTERVAL, set_due, visit
 from image_monitor.dcinside import RAW_JS, parse_snapshot, validate_post_url
 from image_monitor.image_responses import (
@@ -64,7 +64,7 @@ def _excluded_references(post):
 def _recover_image(page, ui, target, order, responses, waits, read, result, profile, root, now):
     post, url, key, source, width, height, published = target
     if type(order) is not int or order < 1:
-        return "reference_changed", None
+        return "reference_changed", None, None
     try:
         measurement = measure_name(
             page, ui, target, responses, result, now, expected_order=order, waits=waits
@@ -80,36 +80,39 @@ def _recover_image(page, ui, target, order, responses, waits, read, result, prof
             result["native_cause_type"] = type(error.__cause__).__name__
         raise
     if measurement is None:
-        return "reference_changed", None
+        return "reference_changed", None, None
     name = recorded_filename(measurement[0], ui.browser_suggested_extension)
     if not name:
-        return "name_unresolved", None
+        return "name_unresolved", None, None
     result["stage"] = "image_response"
     try:
         payload = read(source)
     except BrowserError:
-        return "body_response_unavailable", None
+        return "body_response_unavailable", None, None
     if payload is None:
-        return "body_response_unavailable", None
+        return "body_response_unavailable", None, None
     result["stage"] = "verify_and_save"
     try:
-        outcome = publish_response(
-            root / "saved-images",
-            image_folder(profile, post, order),
-            name,
-            payload[0],
-            width,
-            height,
-            result,
-        )
+        save_root = root / "saved-images"
+        folder = image_folder(profile, post, order)
+        digest = hashlib.sha256(payload[0]).hexdigest()
+        revision = f"revision-{digest}"
+        relative = name
+        if _plain_path(save_root / folder / revision).is_dir():
+            folder /= revision
+            relative = f"{revision}/{name}"
+        outcome = publish_response(save_root, folder, name, payload[0], width, height, result)
     except VerificationError:
-        return "invalid_image_bytes", None
+        return "invalid_image_bytes", None, None
     except OSError as error:
-        return file_write_status(error), None
+        return file_write_status(error), None, None
     except ArtifactError:
-        return "file_write_failed", None
+        return "file_write_failed", None, None
+    if outcome not in {"body_saved", "already_saved"}:
+        return outcome, None, None
+    proof = None
     mime = direct_image_mime(source, responses)
-    if outcome in {"body_saved", "already_saved"} and mime and payload[1] is None:
+    if mime and payload[1] is None:
         proof = (
             profile.browser,
             page.context.browser.version,
@@ -122,10 +125,10 @@ def _recover_image(page, ui, target, order, responses, waits, read, result, prof
             height,
             mime,
             name,
-            hashlib.sha256(payload[0]).hexdigest(),
+            digest,
+            relative,
         )
-        return outcome, proof
-    return outcome, None
+    return outcome, (relative, digest), proof
 
 
 def _next_targets(db, scope, seen):
@@ -154,7 +157,7 @@ def _next_targets(db, scope, seen):
     ).fetchall()
 
 
-def _finish_hold(db, scope, target, order, current_order, outcome, proof=None):
+def _finish_hold(db, scope, target, order, current_order, outcome, record, proof=None):
     post_id, url, key, source, width, height, published = target
     with db:
         if current_order is not None and current_order != order:
@@ -172,7 +175,7 @@ def _finish_hold(db, scope, target, order, current_order, outcome, proof=None):
             db.execute(
                 """INSERT OR REPLACE INTO native_saved_files
                    (browser,version,post_url,stable_key,published,source,body_order,width,height,
-                    mime,filename,sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    mime,filename,sha256,relative_path) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 proof,
             )
         elif outcome in {"body_saved", "already_saved"}:
@@ -180,22 +183,50 @@ def _finish_hold(db, scope, target, order, current_order, outcome, proof=None):
                 "DELETE FROM native_saved_files WHERE browser=? AND post_url=? AND stable_key=?",
                 (scope[1], url, key),
             )
-        if outcome not in {"body_saved", "already_saved"} or current_order != order:
+        if record is None:
             return 0
-        # Other discoveries point at the same verified file only when their
-        # recorded post, browser and body occurrence match the one just saved.
-        return db.execute(
-            """UPDATE image_collection_results SET outcome='already_saved'
-               WHERE outcome IN ('name_unresolved','name_format_mismatch')
-               AND (scope,post,stable_key,browser) IN (
-                   SELECT i.scope,i.post,i.stable_key,i.browser
-                   FROM search_body_images i JOIN inspected_posts p USING(scope,post)
-                   WHERE i.post=? AND i.stable_key=? AND i.browser=? AND i.scope<>?
-                     AND i.post_url=? AND i.display_url=? AND i.body_order=?
-                     AND i.width=? AND i.height=? AND p.published=? AND p.decision='in_range'
-               )""",
-            (post_id, key, scope[1], scope[0], url, source, order, width, height, published),
-        ).rowcount
+        scopes = [scope[0]]
+        if current_order == order:
+            # Only share the exact file with held discoveries of the same occurrence.
+            linked = db.execute(
+                """UPDATE image_collection_results SET outcome='already_saved'
+                   WHERE outcome IN ('name_unresolved','name_format_mismatch')
+                   AND (held_sha256=? OR (held_sha256 IS NULL AND ?))
+                   AND (scope,post,stable_key,browser) IN (
+                       SELECT i.scope,i.post,i.stable_key,i.browser
+                       FROM search_body_images i JOIN inspected_posts p USING(scope,post)
+                       WHERE i.post=? AND i.stable_key=? AND i.browser=? AND i.scope<>?
+                         AND i.post_url=? AND i.display_url=? AND i.body_order=?
+                         AND i.width=? AND i.height=? AND p.published=? AND p.decision='in_range'
+                   ) RETURNING scope""",
+                # Pre-versioning holds did not record a response digest. Preserve their
+                # original base-file behavior, but never infer which revision they saw.
+                (
+                    record[1],
+                    "/" not in record[0],
+                    post_id,
+                    key,
+                    scope[1],
+                    scope[0],
+                    url,
+                    source,
+                    order,
+                    width,
+                    height,
+                    published,
+                ),
+            )
+            scopes.extend(found_scope for (found_scope,) in linked)
+        db.executemany(
+            """INSERT OR REPLACE INTO saved_response_files
+               (scope,post,stable_key,browser,body_order,relative_path,sha256)
+               VALUES(?,?,?,?,?,?,?)""",
+            [
+                (found_scope, post_id, key, scope[1], current_order, *record)
+                for found_scope in scopes
+            ],
+        )
+        return len(scopes) - 1
 
 
 def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sleep):
@@ -251,7 +282,7 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                 # If the same source also appears as a regular photo, revalidate
                 # that occurrence before saving it with the normal filename rules.
                 reason, current_order = exclusions.get((target[6], order, target[3]), (None, order))
-                proof = None
+                record = proof = None
                 if reason and current_order is None:
                     # Preserve the outcome already recorded for post link cards in older DBs.
                     outcome = (
@@ -263,7 +294,7 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                     try:
                         if ui is None:
                             ui = bind()
-                        outcome, proof = _recover_image(
+                        outcome, record, proof = _recover_image(
                             page,
                             ui,
                             target,
@@ -288,7 +319,7 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                 if outcome in {"body_saved", "already_saved"} or outcome.startswith("excluded_"):
                     try:
                         linked = _finish_hold(
-                            db, scope, target, order, current_order, outcome, proof
+                            db, scope, target, order, current_order, outcome, record, proof
                         )
                     except sqlite3.Error as error:
                         if getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_FULL:

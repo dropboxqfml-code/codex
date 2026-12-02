@@ -47,7 +47,7 @@ def seed_name_holds(db, origin, scope, url, clock, middle):
             ),
         )
         db.execute(
-            "INSERT INTO image_collection_results VALUES(?,?,?,?,?)",
+            "INSERT INTO image_collection_results VALUES(?,?,?,?,?,NULL)",
             (scope, "17", key, "chrome", outcome),
         )
 
@@ -82,7 +82,9 @@ def test_different_evidence_preserves_other_discovery(tmp_path, table, change):
             db.execute(f"UPDATE image_collection_results SET {change} WHERE scope='second'")
         query = "SELECT * FROM image_collection_results WHERE scope='second' ORDER BY stable_key"
         before = db.execute(query).fetchall()
-        linked = name_recovery._finish_hold(db, ("first", "chrome"), target, 1, 1, "body_saved")
+        linked = name_recovery._finish_hold(
+            db, ("first", "chrome"), target, 1, 1, "body_saved", ("x.png", "test-digest")
+        )
         assert linked == 0
         assert db.execute(query).fetchall() == before
 
@@ -243,11 +245,11 @@ def test_recover_names_after_missing_post(browser, tmp_path, monkeypatch, first)
                 ),
             )
             db.execute(
-                "INSERT INTO image_collection_results VALUES(?,?,?,?,?)",
+                "INSERT INTO image_collection_results VALUES(?,?,?,?,?,NULL)",
                 (scope, post, key, "chrome", "name_unresolved"),
             )
         db.execute(
-            "INSERT INTO image_collection_results VALUES(?,?,?,?,?)",
+            "INSERT INTO image_collection_results VALUES(?,?,?,?,?,NULL)",
             (scope, "17", "completed-image", "chrome", "body_saved"),
         )
     saved = tmp_path / "saved-images" / "normal-comic_new6" / "post-17" / "image-2" / "원본.jpg"

@@ -41,7 +41,7 @@ def add_saved_reference(db, scope, post_id, observed, *, order=1):
             ),
         )
         db.execute(
-            "INSERT INTO image_collection_results VALUES (?,?,?,?,?)",
+            "INSERT INTO image_collection_results VALUES (?,?,?,?,?,NULL)",
             (scope, post_id, key, "chrome", "body_saved"),
         )
     return url
@@ -110,7 +110,7 @@ def exercise_saved_name(
         ] == ("no_saved_reference")
         with db:
             db.execute(
-                "INSERT INTO image_collection_results VALUES (?,?,?,?,?)",
+                "INSERT INTO image_collection_results VALUES (?,?,?,?,?,NULL)",
                 (scope, "17", key, "chrome", outcomes[key]),
             )
 

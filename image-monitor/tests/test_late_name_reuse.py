@@ -213,6 +213,43 @@ def exercise_late_discovery(tmp_path, monkeypatch, background, native, change):
             )
         )
 
+        if change == "response":
+            base = next((tmp_path / "saved-images").rglob(NAMES[0]))
+            with closing(open_profiles(db_path)) as db:
+                edited = name_recovery.recover_names(
+                    db, late, None, tmp_path, now=clock.now, sleep=clock.sleep
+                )
+            assert edited["recovery_counts"] == {"body_saved": 1}, edited
+            assert edited["saved_files"] == 1 and edited["remaining_name_holds"] == 0
+            data = assets["/" + NAMES[0]][1]
+            digest = hashlib.sha256(data).hexdigest()
+            revision = base.parent / f"revision-{digest}" / NAMES[0]
+            assert revision.read_bytes() == data
+            timestamp = revision.stat().st_mtime_ns
+            following = SearchProfile.parse(
+                DEFAULTS | {"keyword": "세 번째 검색", "mode": "since", "start": "2026-11-01"}
+            )
+            replay = collect(following)
+            assert replay["reused_native_files"] == 3 and replay["saved_files"] == 0
+            assert revision.stat().st_mtime_ns == timestamp
+            assert (
+                hashlib.sha256(base.read_bytes()).hexdigest(),
+                base.stat().st_mtime_ns,
+            ) == files[NAMES[0]]
+            assert clicks == ["/" + n for n in [*NAMES, NAMES[0]]]
+            print(
+                json.dumps(
+                    dict(
+                        phase="native_only_edit",
+                        revision_sha256=digest,
+                        saved=edited["saved_files"],
+                        reused=replay["reused_native_files"],
+                        native_clicks=len(clicks),
+                        original_preserved=True,
+                    )
+                )
+            )
+
 
 @pytest.mark.parametrize(
     "change",
@@ -228,11 +265,12 @@ def exercise_late_discovery(tmp_path, monkeypatch, background, native, change):
     ],
 )
 def test_late_discovery(browser, tmp_path, monkeypatch, change):
-    names = iter(
-        [*NAMES[:2], NativeUIError("test dialog incomplete"), NAMES[2]]
-        if change == "dialog_interruption"
-        else NAMES
-    )
+    answers = list(NAMES)
+    if change == "dialog_interruption":
+        answers.insert(2, NativeUIError("test dialog incomplete"))
+    elif change == "response":
+        answers.append(NAMES[0])
+    names = iter(answers)
 
     @contextmanager
     def native(*_):

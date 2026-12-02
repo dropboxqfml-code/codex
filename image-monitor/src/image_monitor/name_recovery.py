@@ -5,6 +5,7 @@ import sqlite3
 import time
 from collections import Counter
 from datetime import UTC, datetime
+from pathlib import Path
 
 from playwright.sync_api import Error as BrowserError
 
@@ -21,13 +22,14 @@ from image_monitor.image_responses import (
 from image_monitor.name_trial import measure_name, reference_browser
 from image_monitor.native_ui import NativeDesktopUnavailable, NativeFocusError, NativeUIError
 from image_monitor.recorded_save import (
+    MAX_BYTES,
     displayed_responses,
     file_write_status,
     image_folder,
     publish_response,
     recorded_filename,
 )
-from image_monitor.validation import VerificationError
+from image_monitor.validation import VerificationError, verify_image
 
 PENDING = """FROM image_collection_results c
     JOIN search_body_images i USING(scope,post,stable_key,browser)
@@ -61,7 +63,55 @@ def _excluded_references(post):
     }
 
 
-def _recover_image(page, ui, target, order, responses, waits, read, result, profile, root, now):
+def _native_save_path(db, slot, target, order, browser, name, digest, direct):
+    """Choose a path for the measured name, keeping an attested base file intact."""
+    revision = f"revision-{digest}"
+    relative = f"{revision}/{name}"
+    revision_dir = _plain_path(slot / revision)
+    if _plain_path(revision_dir / name).exists():
+        return relative
+    if not direct:
+        return relative if revision_dir.is_dir() else name
+    post, url, key, source, _, _, published = target
+    rows = db.execute(
+        """SELECT f.sha256 FROM search_body_images i
+           JOIN saved_response_files f USING(scope,post,stable_key,browser,body_order)
+           JOIN inspected_posts p USING(scope,post)
+           WHERE i.post=:post AND i.post_url=:url AND i.stable_key=:key AND i.browser=:browser
+             AND i.display_url=:source AND i.body_order=:order AND p.published=:published
+             AND p.decision='in_range' AND f.relative_path=:name
+           UNION SELECT sha256 FROM legacy_native_base_files
+           WHERE post_url=:url AND stable_key=:key AND browser=:browser AND source=:source
+             AND body_order=:order AND published=:published AND filename=:name""",
+        dict(
+            post=post,
+            url=url,
+            key=key,
+            source=source,
+            order=order,
+            browser=browser,
+            published=published,
+            name=name,
+        ),
+    ).fetchall()
+    base = _plain_path(slot / name)
+    if not rows:
+        # A fresh dialog may suggest a second name for an existing revision.
+        return relative if revision_dir.is_dir() and not base.exists() else name
+    if rows == [(digest,)]:
+        return name
+    if len(rows) != 1:
+        return None
+    if not base.is_file() or not any(entry.name == name for entry in slot.iterdir()):
+        return None
+    try:
+        previous = verify_image(base, writer_finished=True, max_bytes=MAX_BYTES)
+    except VerificationError:
+        return None
+    return relative if previous.sha256 == rows[0][0] else None
+
+
+def _recover_image(db, page, ui, target, order, responses, waits, read, result, profile, root, now):
     post, url, key, source, width, height, published = target
     if type(order) is not int or order < 1:
         return "reference_changed", None, None
@@ -92,16 +142,19 @@ def _recover_image(page, ui, target, order, responses, waits, read, result, prof
     if payload is None:
         return "body_response_unavailable", None, None
     result["stage"] = "verify_and_save"
+    mime = direct_image_mime(source, responses) if payload[1] is None else None
     try:
         save_root = root / "saved-images"
         folder = image_folder(profile, post, order)
         digest = hashlib.sha256(payload[0]).hexdigest()
-        revision = f"revision-{digest}"
-        relative = name
-        if _plain_path(save_root / folder / revision).is_dir():
-            folder /= revision
-            relative = f"{revision}/{name}"
-        outcome = publish_response(save_root, folder, name, payload[0], width, height, result)
+        relative = _native_save_path(
+            db, save_root / folder, target, order, profile.browser, name, digest, mime
+        )
+        if relative is None:
+            return "save_name_conflict", None, None
+        outcome = publish_response(
+            save_root, folder / Path(relative).parent, name, payload[0], width, height, result
+        )
     except VerificationError:
         return "invalid_image_bytes", None, None
     except OSError as error:
@@ -111,8 +164,7 @@ def _recover_image(page, ui, target, order, responses, waits, read, result, prof
     if outcome not in {"body_saved", "already_saved"}:
         return outcome, None, None
     proof = None
-    mime = direct_image_mime(source, responses)
-    if mime and payload[1] is None:
+    if mime:
         proof = (
             profile.browser,
             page.context.browser.version,
@@ -295,6 +347,7 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                         if ui is None:
                             ui = bind()
                         outcome, record, proof = _recover_image(
+                            db,
                             page,
                             ui,
                             target,
@@ -329,6 +382,8 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                     else:
                         result["remaining_name_holds"] -= 1
                         result["linked_name_holds"] += linked
+                        if record and "/" in record[0]:
+                            result["revision_files"] = result.get("revision_files", 0) + 1
                 counts[outcome] = counts.get(outcome, 0) + 1
                 if outcome == "disk_full":
                     result["storage_stop_image_order"] = current_order or order
@@ -427,6 +482,7 @@ def recover_names(
         "saved_files",
         "detail_pages",
         "selected_images",
+        "revision_files",
         "linked_name_holds",
         "unavailable_posts",
         "focus_resumptions",

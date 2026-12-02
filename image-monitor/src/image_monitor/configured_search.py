@@ -222,6 +222,14 @@ def open_profiles(path):
         native_columns = {c[1] for c in db.execute("PRAGMA table_info(native_saved_files)")}
         if "relative_path" not in native_columns:
             db.execute("ALTER TABLE native_saved_files ADD COLUMN relative_path TEXT")
+        # Pre-alpha.127 native saves could have a verified filename and digest but
+        # no search-specific receipt. Preserve that base evidence before a new
+        # measurement replaces the only native row for the image.
+        db.execute("""CREATE TABLE IF NOT EXISTS legacy_native_base_files AS
+                   SELECT browser,post_url,stable_key,published,source,body_order,filename,sha256
+                   FROM native_saved_files WHERE COALESCE(relative_path,filename)=filename""")
+        db.execute("""CREATE INDEX IF NOT EXISTS legacy_native_base_lookup
+                   ON legacy_native_base_files(browser,post_url,stable_key)""")
         gap_columns = {c[1] for c in db.execute("PRAGMA table_info(search_gap_progress)")}
         if "seek_url" not in gap_columns:
             db.execute("ALTER TABLE search_gap_progress ADD COLUMN seek_url TEXT")
@@ -1900,6 +1908,12 @@ def summary_ko(result):
             if key.startswith("excluded_")
         }
         excluded = " " + _excluded_summary(exclusions) if exclusions else ""
+        revision_count = result.get("revision_files", 0)
+        revisions = (
+            f" 변경본 {revision_count}장은 해당 순번의 revision- 하위 폴더에 있습니다."
+            if revision_count
+            else ""
+        )
         linked = result.get("linked_name_holds", 0)
         shared = f" 다른 검색 조건의 보류 기록 {linked}건도 완료했습니다." if linked else ""
         missing = (
@@ -1912,7 +1926,7 @@ def summary_ko(result):
             f"{messages[result['status']]} 이번에 새로 저장 {result['saved_files']}장, "
             f"기존 파일 확인 {counts.get('already_saved', 0)}장, "
             f"{missing}이 검색에 남은 이름 보류 {result['remaining_name_holds']}장."
-            f"{excluded}{stop}{shared}"
+            f"{excluded}{stop}{shared}{revisions}"
         )
     if "monitor_cycles" in result:
         reason = (

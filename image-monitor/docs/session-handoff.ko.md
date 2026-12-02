@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.127**이다. alpha.126 사용자 Windows 시험은 267건 모두 통과했다. 다른 검색에서 같은 글을 발견하면 우클릭으로 확인한 변경본의 상대 경로와 현재 응답의 SHA-256을 대조한다. [alpha.127 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.127.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.128**이다. alpha.127 사용자 Windows 시험은 280건 모두 통과했다. 이미지 응답이 처음부터 파일명을 제공하지 않아도 우클릭 복구에서 원본의 저장 기록과 파일을 검증한 뒤 변경본을 별도로 저장한다. [alpha.128 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.128.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.127 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.128 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -55,6 +55,7 @@
 | alpha.125 | 날짜 조회의 두 검색 위치에서 같은 글을 다시 발견해도 예약 시각을 유지한다. 재시도 시각이 되면 가장 오래 기다린 글에 수집 한 자리를 배정한다. |
 | alpha.126 | 본문 수정으로 저장 순번이 겹치면 변경본을 SHA-256 하위 폴더에 저장한다. 재시도와 저장명 대조에서 현재 본문에 대응하는 파일을 확인한다. |
 | alpha.127 | 응답에서 파일명이 사라진 변경본을 우클릭으로 확인한 뒤 실제 경로를 기록한다. 같은 변경본을 본 다른 검색에서 해당 파일을 재사용한다. |
+| alpha.128 | 직접 이미지 응답의 우클릭 이름이 같고 내용이 바뀌면 원본 파일의 SHA-256을 저장 기록과 대조한 뒤 새 변경본 폴더에 저장한다. |
 
 표에서 실사이트로 명시한 결과와 Windows의 로컬 시험 게시글 결과는 시험 대상이 다르다. 특히 Chrome·Edge의 로컬 이미지 이름 일치만으로 모든 갤러리 이미지의 실사이트 일치를 보장할 수 없다.
 
@@ -70,12 +71,12 @@
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 현재 Windows 인수 시험은 임시 DB와 로컬 시험 글을 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
 
-## alpha.127 시험과 새 세션의 첫 작업
+## alpha.128 시험과 새 세션의 첫 작업
 
-1. **alpha.126 사용자 Windows 결과.** `WINDOWS_TEST_RESULT-9278-28117.txt`에서 530.96초에 267건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_EDITED_IMAGE_RETRY`를 확인했다.
-2. **변경본 재사용.** 응답 파일명이 사라진 글의 우클릭 이름이 원본과 같으면 변경본 폴더에서 현재 바이트를 확인한다. 새 제안명이면 그 이름으로 파일을 보존한다. 다른 검색의 보류 당시 바이트가 다르면 별도로 남는다. [검증 기록](validation.md)
-3. **Windows 인수.** 새 ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 정상 완료 표시는 `280/280 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_NATIVE_REVISION_REUSE`다. [추가 시험 13건](../tests/test_native_revision_reuse.py)
-4. **다음 조사.** 응답이 처음부터 파일명을 제공하지 않고 같은 우클릭 이름 아래 내용만 바뀐 경우를 확인한다. 변경본 폴더가 아직 없을 때 기존 저장 기록으로 원본을 검증하고 새 바이트를 보존할 수 있는지 조사한다.
+1. **alpha.127 사용자 Windows 결과.** `WINDOWS_TEST_RESULT-18481-6726.txt`에서 540.88초에 280건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_NATIVE_REVISION_REUSE`를 확인했다.
+2. **처음부터 우클릭으로 이름을 확인한 이미지.** 원본과 같은 이름으로 다른 바이트가 도착한 경우를 재현했다. 검색별 저장 기록이나 구버전 우클릭 기록에서 원본을 확인한 뒤 변경본을 저장한다. 원본이 누락되거나 다른 파일로 바뀌었으면 보류한다. [검증 기록](validation.md)
+3. **Windows 인수.** 새 ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 정상 완료 표시는 `294/294 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_NATIVE_ONLY_EDIT`다. 실제 Chrome 우클릭 메뉴는 별도 `TEST_BATCH_NAME_RECOVERY.cmd`의 응답 변경 시험에서 확인할 수 있다. [원본·변경본 시험](../tests/test_native_revision_reuse.py)
+4. **다음 조사.** 원본과 변경본의 우클릭 이름을 각각 확인한 뒤 서버가 과거 바이트로 되돌아가는 경우를 재현한다. 같은 브라우저에서 과거 확인 경로를 재사용할 조건과 동일 바이트에 여러 제안명이 관찰된 경우를 점검한다.
 
 새 세션에 전달할 문장 — **“dropboxqfml-code/codex의 artifacts/image-monitor-native-probe-20261114 브랜치에서 image-monitor/docs/session-handoff.ko.md를 먼저 읽고, 첨부한 최신 Windows TXT를 대조해 이어서 개발해.”**
 

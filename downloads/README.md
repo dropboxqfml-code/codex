@@ -1,5 +1,11 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.117 Windows 최신 2~3쪽과 날짜 조회 결과 대조 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.117.zip?raw=1)
+
+새 폴더에 압축을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 정상 완료 표시는 165건 통과, 종료 코드 0, `RESULT: PERIOD_LATEST_PAGES_WALK`입니다. alpha.116 사용자 Windows 시험은 155건 모두 통과했습니다. [검증 기록](../image-monitor/docs/validation.md)
+
+alpha.117 ZIP을 새 폴더에 풀어 실행한 Linux Chromium 인수 시험은 342.93초에 165건 모두 통과했다. 건너뜀·선택 해제는 0건이었다. 관련 추가 회귀 시험은 280건이 통과했고 Windows CMD 전용 3건은 Linux에서 건너뛰었다.
+
 [0.5.0-alpha.116 Windows 조사일까지의 한 쪽 검색 목록 대조 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.116.zip?raw=1)
 
 새 폴더에 압축을 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 최신 목록과 날짜 조회 목록에서 조사일까지의 일반 글이 일치할 때 전날로 이어가는지 확인합니다. 정상 완료 표시는 155건 통과, 종료 코드 0, `RESULT: PERIOD_DATED_SUBSET_WALK`입니다. [인수인계](../image-monitor/docs/session-handoff.ko.md)

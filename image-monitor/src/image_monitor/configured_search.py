@@ -1680,11 +1680,15 @@ def summary_ko(result):
                 text += "저장한 경계 글과 다음 링크를 다시 확인했습니다. "
             if checked := progress.get("confirmed_pages"):
                 text += "확인한 쪽 " + ", ".join(map(str, checked)) + ". "
+            if compared := progress.get("latest_compared_pages"):
+                text += "대조한 최신 목록 " + ", ".join(map(str, compared)) + "쪽. "
             if next_day := progress.get("next_lookup_date"):
                 if progress.get("date_window_end") == "empty":
                     text += "조회한 검색 구간에 일반 글이 없습니다. "
                 elif progress.get("date_window_end") == "unlisted_day":
                     text += "검색 위치가 없고 최신 한 쪽의 일반 글에도 조사일이 없습니다. "
+                elif progress.get("date_window_end") == "latest_numbered_pages":
+                    text += "최신 목록 전체에서 조사일까지의 글번호와 작성 시각이 일치합니다. "
                 elif progress.get("date_window_end") == "dated_subset":
                     text += "조사일까지 작성된 글의 번호와 작성 시각이 두 목록에서 일치합니다. "
                 elif progress.get("date_window_end") == "single_page":
@@ -1695,6 +1699,8 @@ def summary_ko(result):
                     text += "시작일까지 조회해 다음 회차는 종료일부터 다시 시작합니다. "
                 else:
                     text += f"다음 조사일은 {next_day}입니다. "
+            elif compared and progress["status"] == "period_unconfirmed":
+                text += "최신 목록과 날짜 조회 결과의 일치를 확인하지 못해 조사일을 유지합니다. "
             else:
                 text += {
                     "period_restart": "경계가 달라져 다음에 같은 날짜의 첫 쪽부터 확인합니다. ",

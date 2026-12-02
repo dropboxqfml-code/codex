@@ -1039,11 +1039,16 @@ LIST_DOM_JS = r"""(options) => {
     (node.nodeType===Node.TEXT_NODE && !node.textContent.trim()) ||
     node===marker || ownedLinks.includes(node);
    // Some populated gallery results show just the current number, even on a date lookup.
-   if(n===1 && !marker.hasAttributes() && marker.childElementCount===0 && ownedLinks.length===0 &&
+   const plainTable=!marker.hasAttributes() && marker.childElementCount===0 &&
       [...pager.group.childNodes].every(allowedNode) && selected.empty.length===0 &&
       !root.matches('.empty') && root.tBodies.length===1 && root.tBodies[0].matches('.listwrap2') &&
-      selected.rows.length===selected.tableRows.length)
-    periodNavigation.single_page=true;
+      selected.rows.length===selected.tableRows.length;
+   if(plainTable && n===1 && ownedLinks.length===0)periodNavigation.single_page=true;
+   const controls=[...pager.group.children];
+   if(plainTable && controls.length>=2 && controls.length<=3 &&
+      controls.every((el,i)=>i+1===n ? el===marker :
+       el.matches('a[href]') && !el.childElementCount && text(el,32)===String(i+1)))
+    periodNavigation.numbered_pages=controls.length;
    const backLabel=a=>{
     // The site's first/previous sprites give their text a zero-width range.
     if(a.matches('a.sp_pagingicon.page_first') && a.textContent.trim()==='처음')return true;

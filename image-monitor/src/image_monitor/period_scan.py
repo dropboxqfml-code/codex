@@ -146,6 +146,61 @@ def _matches_through_day(listing, head, day):
     return landed == expected and any(stamp[:10] == day for stamp in landed.values())
 
 
+def _latest_numbered_urls(listing):
+    total = listing["period_navigation"].get("numbered_pages", 0)
+    if (
+        not total
+        or listing["search_pos"] is not None
+        or not listing["rows_complete"]
+        or listing["counts"]["pagination_excluded"]
+    ):
+        return []
+    links = listing["pagination_candidates"]
+    pages = list(range(1, total + 1))
+    rest = [n for n in pages if n != listing["page"]]
+    if [link["page"] for link in links] != rest or any(
+        link["search_pos"] is not None for link in links
+    ):
+        return []
+    urls = [link["canonical_url"] for link in links]
+    urls.insert(listing["page"] - 1, listing["url"])
+    return urls
+
+
+def _compare_latest_pages(head, landing, day, read, result):
+    urls = _latest_numbered_urls(head)
+    if not urls or not _single_page_posts(landing):
+        return False
+    first = _post_times(head)
+    dated = _post_times(landing)
+    if (
+        not first
+        or not dated.keys() - first.keys()
+        or not any(t[:10] == day for t in dated.values())
+    ):
+        return False
+    result["latest_compared_pages"] = [1]
+    combined = first.copy()
+    for number, url in enumerate(urls[1:], 2):
+        listing = read(url)
+        if listing is None:
+            return None
+        if _latest_numbered_urls(listing) != urls:
+            return False
+        stamps = _post_times(listing)
+        if not stamps or combined.keys() & stamps.keys():
+            return False
+        combined.update(stamps)
+        result["latest_compared_pages"].append(number)
+    if dated != {post: stamp for post, stamp in combined.items() if stamp[:10] <= day}:
+        return False
+    # Recheck the first page before advancing in case rows shifted during pagination.
+    again = read(urls[0])
+    if again is None:
+        return None
+    return _latest_numbered_urls(again) == urls and _post_times(again) == first
+
+
 def _date_window_end(listing, lookup_head=None, lookup_day=None):
     if _numbered_window_ended(listing):
         return "numbered"
@@ -335,11 +390,30 @@ def scan_date_pages(
         if date_position is not None and successor is None:
             # Reset this day's page and advance the lookup date in the same commit.
             # A stale window may still queue rows but cannot advance another active date.
+            end_reason = _date_window_end(listing, lookup_head, lookup_day) if lookup_day else None
+            if not end_reason and lookup_head and lookup_day:
+
+                def read_latest(target):
+                    panel.update("날짜 조회 결과와 최신 목록을 대조 중")
+                    observed = _read_list(
+                        db, profile, page, target, result, now, panel.wait, panel.stopped
+                    )
+                    if observed is not None:
+                        result["list_pages"] += 1
+                    return observed
+
+                matched = _compare_latest_pages(
+                    lookup_head, listing, lookup_day, read_latest, result
+                )
+                if panel.stopped():
+                    return result | {"status": "cancelled"}
+                if matched is None:
+                    return result
+                if matched:
+                    end_reason = "latest_numbered_pages"
             with db:
                 db.execute("DELETE FROM period_scan_progress WHERE scope=?", (progress_key,))
-                if lookup_day and (
-                    end_reason := _date_window_end(listing, lookup_head, lookup_day)
-                ):
+                if end_reason:
                     result.update(_advance_lookup_day(db, profile, lookup_day, end_reason))
             result["status"] = "period_unconfirmed"
             break

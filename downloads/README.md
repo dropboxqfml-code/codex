@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.134 Windows 본문 이미지 열 장 검사 다운로드](image-monitor-windows-test-0.5.0-alpha.134.zip?raw=1)
+
+새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 정상 완료 표시는 399건 통과, 종료 코드 0, `RESULT: PERIOD_VISIBLE_IMAGE_DECODE`입니다. [검증 기록](../image-monitor/docs/validation.md)
+
 [0.5.0-alpha.133 Windows 이중 확장자 복구 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.133.zip?raw=1)
 
 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 정상 완료 표시는 389건 통과, 종료 코드 0, `RESULT: PERIOD_RECOVERY_DOUBLE_EXTENSION`입니다. [검증 기록](../image-monitor/docs/validation.md)

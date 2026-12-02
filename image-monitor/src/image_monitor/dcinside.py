@@ -592,17 +592,38 @@ RAW_JS = """root => {
    external:img.getAttribute('data-external-image')==='true',id_attributes:identifiers(img)}))};
 }""".replace("LINK_PREVIEW_REASON", LINK_PREVIEW_REASON_JS)
 
+IMAGE_READY_JS = """img => {
+ if(!img.isConnected||!img.complete||!img.currentSrc||!img.naturalWidth||!img.naturalHeight)
+  return false;
+ try{return ['data-src','data-original'].every(key=>{
+  const target=img.getAttribute(key);
+  return !target||new URL(target,document.baseURI).href===img.currentSrc;
+ });}catch{return false;}
+}"""
+
+# A read-only observation needs no stable click position for an already visible image.
+# Hit-testing the corners also accounts for clipped ancestors and overlapping elements.
+IN_VIEW_READY_JS = """img => {
+ if(!(IMAGE_READY)(img))return false;
+ const r=img.getBoundingClientRect();
+ if(r.width<2||r.height<2||r.left<0||r.top<0||
+    r.right>document.documentElement.clientWidth||r.bottom>document.documentElement.clientHeight)
+  return false;
+ return [r.left+1,r.right-1].every(x=>[r.top+1,r.bottom-1].every(y=>
+  document.elementFromPoint(x,y)===img));
+}""".replace("IMAGE_READY", IMAGE_READY_JS)
+
 LOAD_JS = """async (img, budget) => {
- const end=performance.now()+budget;
+ const end=performance.now()+budget, ready=IMAGE_READY;
  while(performance.now()<end){
-  const targets=['data-src','data-original'].map(key=>img.getAttribute(key)).filter(Boolean);
-  let lazy=false;try{lazy=targets.some(value=>
-   new URL(value,document.baseURI).href!==img.currentSrc);}catch(_e){lazy=true;}
-  if(img.isConnected&&!lazy&&img.complete&&img.naturalWidth>0&&img.naturalHeight>0){
-   let decoded=false;
+  if(ready(img)){
+   const source=img.currentSrc;
+   let decoded=false, timer;
    try{decoded=await Promise.race([img.decode().then(()=>true),
-    new Promise(resolve=>setTimeout(()=>resolve(false),Math.max(1,end-performance.now())))]);}
-   catch(_error){}
+    new Promise(resolve=>{
+     timer=setTimeout(()=>resolve(false),Math.max(1,end-performance.now()));})]);
+   }catch(_error){}finally{clearTimeout(timer);}
+   decoded=decoded&&img.currentSrc===source&&ready(img);
    return {decode_ok:decoded,complete:img.complete,natural_width:img.naturalWidth,
     natural_height:img.naturalHeight,display_url:img.currentSrc||img.src||null,
     loading_reason:decoded?null:'image_decode_failed'};
@@ -612,7 +633,7 @@ LOAD_JS = """async (img, budget) => {
  return {decode_ok:false,complete:img.complete,natural_width:img.naturalWidth,
   natural_height:img.naturalHeight,display_url:img.currentSrc||img.src||null,
   loading_reason:'image_loading_timed_out'};
-}"""
+}""".replace("IMAGE_READY", IMAGE_READY_JS)
 
 
 def inspect_post(
@@ -636,6 +657,9 @@ def inspect_post(
         raise DCSnapshotError("Invalid inspection options")
     deadline = time.monotonic() + timeout_ms / 1000
 
+    def remaining_ms():
+        return int((deadline - time.monotonic()) * 1000)
+
     def identity():
         current = validate_post_url(page.url)
         if current["canonical_url"] != target["canonical_url"]:
@@ -650,9 +674,7 @@ def inspect_post(
             from playwright.sync_api import TimeoutError as BrowserTimeout
 
             try:
-                body.first.wait_for(
-                    state="attached", timeout=max(1, int((deadline - time.monotonic()) * 1000))
-                )
+                body.first.wait_for(state="attached", timeout=max(1, remaining_ms()))
             except BrowserTimeout as error:
                 identity()
                 if body.count() == 0:
@@ -695,8 +717,7 @@ def inspect_post(
                 entry["excluded_reason"] = None
             if entry["excluded_reason"]:
                 continue
-            remaining = int((deadline - time.monotonic()) * 1000)
-            if remaining < 1:
+            if remaining_ms() < 1:
                 entry["loading_reason"] = "inspection_budget_exhausted"
                 continue
             if before_interaction is not None:
@@ -708,14 +729,22 @@ def inspect_post(
                     guard_failure = error
                     raise
             try:
-                image.scroll_into_view_if_needed(timeout=remaining)
+                if before_interaction is not None or not image.evaluate(IN_VIEW_READY_JS):
+                    remaining = remaining_ms()
+                    if remaining < 1:
+                        entry["loading_reason"] = "inspection_budget_exhausted"
+                        continue
+                    image.scroll_into_view_if_needed(timeout=remaining)
                 if not image.evaluate(
                     "(img, root) => root.isConnected && root.contains(img)", root
                 ):
                     raise DCSnapshotError(
                         "Post body changed during inspection", structure_issue="body_changed"
                     )
-                remaining = max(1, int((deadline - time.monotonic()) * 1000))
+                remaining = remaining_ms()
+                if remaining < 1:
+                    entry["loading_reason"] = "inspection_budget_exhausted"
+                    continue
                 entry.update(image.evaluate(LOAD_JS, remaining))
             except DCSnapshotError:
                 raise

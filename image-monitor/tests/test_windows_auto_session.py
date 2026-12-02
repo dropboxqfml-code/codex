@@ -10,6 +10,7 @@ from functools import partial
 from io import BytesIO
 from pathlib import Path
 from threading import Event, get_ident
+from time import perf_counter
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -33,6 +34,7 @@ from image_monitor import (
 )
 from image_monitor.candidate_browser import HeadlessCandidateBrowser
 from image_monitor.candidate_runtime import run_candidate_trial
+from image_monitor.dcinside import IN_VIEW_READY_JS, LOAD_JS
 from image_monitor.monitor_auto_discovery import run_auto_discovery
 from image_monitor.monitor_auto_session import run_auto_monitor
 from image_monitor.monitor_collect import collect_session_turn
@@ -44,6 +46,7 @@ pytestmark = windows_ci_only
 
 @pytest.mark.parametrize("lose_focus", [False, True], ids=["ten_in_one_run", "partial_post"])
 def test_two_cycles_save_separate_owned_posts_and_resume_without_resaving(monkeypatch, lose_focus):
+    from playwright.sync_api import ElementHandle
     from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
     clock = FakeClock(datetime.now(UTC) - timedelta(minutes=30))
@@ -175,11 +178,40 @@ def test_two_cycles_save_separate_owned_posts_and_resume_without_resaving(monkey
                 return self
 
             def inspect(self, candidate, observed_at):
-                result = super().inspect(candidate, observed_at)
+                # Keep timing on the test side. Each read-only body occurrence starts
+                # with the visibility check. The other two operations receive a budget.
+                stages = []
+                scroll = ElementHandle.scroll_into_view_if_needed
+                evaluate = ElementHandle.evaluate
+
+                def timed_scroll(handle, *, timeout):
+                    started = perf_counter()
+                    try:
+                        return scroll(handle, timeout=timeout)
+                    finally:
+                        stages.append(("scroll", round(1000 * (perf_counter() - started)), timeout))
+
+                def timed_evaluate(handle, expression, arg=None):
+                    if expression not in (IN_VIEW_READY_JS, LOAD_JS):
+                        return evaluate(handle, expression, arg)
+                    stage = "in_view" if expression == IN_VIEW_READY_JS else "load_decode"
+                    started = perf_counter()
+                    try:
+                        return evaluate(handle, expression, arg)
+                    finally:
+                        stages.append((stage, round(1000 * (perf_counter() - started)), arg))
+
+                with monkeypatch.context() as timing:
+                    timing.setattr(ElementHandle, "scroll_into_view_if_needed", timed_scroll)
+                    timing.setattr(ElementHandle, "evaluate", timed_evaluate)
+                    result = super().inspect(candidate, observed_at)
                 pending = (result.get("snapshot") or {}).get("pending_images", [])
                 if pending:
                     reasons = [(item["body_order"], item["reason"]) for item in pending]
                     diagnostics.append(f"pending fixture images (order, reason): {reasons}")
+                    diagnostics.append(
+                        f"inspection stages (stage, elapsed ms, budget ms): {stages}"
+                    )
                 return result
 
         def detail(*args, **options):

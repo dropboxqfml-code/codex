@@ -156,7 +156,9 @@ def test_held_date_drains_then_resumes_saved_page(browser, tmp_path):
         }
     hold = False
     resumed = run()
-    assert resumed["progress"]["resumed"] and pages == [1, 1, 2]
+    assert resumed["progress"]["resumed"] and pages == [1, 1, 2, 2, 1]
+    assert resumed["progress"]["dated_rechecked_pages"] == [2, 1]
+    assert "next_lookup_date" not in resumed["progress"]
     assert resumed["new_candidates"] == resumed["detail_pages"] == 1
     assert Counter(bodies) == Counter([*range(101, 113), 111])
     assert len(list(tmp_path.rglob("held.PNG"))) == 2

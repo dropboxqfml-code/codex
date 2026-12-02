@@ -1680,6 +1680,8 @@ def summary_ko(result):
                 text += "저장한 경계 글과 다음 링크를 다시 확인했습니다. "
             if checked := progress.get("confirmed_pages"):
                 text += "확인한 쪽 " + ", ".join(map(str, checked)) + ". "
+            if rechecked := progress.get("dated_rechecked_pages"):
+                text += "다시 확인한 날짜 조회 쪽 " + ", ".join(map(str, rechecked)) + ". "
             if compared := progress.get("latest_compared_pages"):
                 text += "대조한 최신 목록 " + ", ".join(map(str, compared)) + "쪽. "
             if next_day := progress.get("next_lookup_date"):
@@ -1701,6 +1703,8 @@ def summary_ko(result):
                     text += "시작일까지 조회해 다음 회차는 종료일부터 다시 시작합니다. "
                 else:
                     text += f"다음 조사일은 {next_day}입니다. "
+            elif changed := progress.get("dated_page_changed"):
+                text += f"날짜 조회 {changed}쪽이 저장 기록과 달라 조사일을 유지합니다. "
             elif compared and progress["status"] == "period_unconfirmed":
                 text += "최신 목록과 날짜 조회 결과의 일치를 확인하지 못해 조사일을 유지합니다. "
             else:

@@ -1,5 +1,11 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.119 Windows 여러 쪽짜리 날짜 조회 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.119.zip?raw=1)
+
+새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 여러 쪽인 날짜 조회를 중지 후 다시 열어, 앞서 읽은 글과 링크를 재확인하고 다음 조사일로 이동하는지 검사합니다. 정상 완료 표시는 189건 통과, 종료 코드 0, `RESULT: PERIOD_DATED_PAGES_WALK`입니다. [검증 기록](../image-monitor/docs/validation.md)
+
+최종 ZIP을 새 폴더에 풀어 실행한 Linux Chromium 인수 시험은 493.08초에 189건 모두 통과했다. 첫 빌드에서 대기열 시험이 발견한 불필요한 최신 2쪽 요청을 수정했다. 관련 회귀 시험은 280건이 통과했고 Windows CMD 전용 3건은 Linux에서 건너뛰었다.
+
 [0.5.0-alpha.118 Windows 중복된 검색 목록 경계 재확인 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.118.zip?raw=1)
 
 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 최신 검색 2~3쪽에서 겹치는 글을 재확인한 뒤 다음 조사일로 이어가는지 검사합니다. 정상 완료 표시는 176건 통과, 종료 코드 0, `RESULT: PERIOD_STABLE_OVERLAP_WALK`입니다. [검증 기록](../image-monitor/docs/validation.md)

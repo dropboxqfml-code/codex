@@ -325,6 +325,7 @@ def _inspect_reference(
             record_native_name,
             recorded_filename,
             saved_response_record,
+            usable_native_stem,
         )
 
     result["stage"] = "post"
@@ -379,7 +380,10 @@ def _inspect_reference(
                 mime = direct_image_mime(source, responses) if current_header is None else None
                 if result["status"] == "saved_name_checked" and mime:
                     name = recorded_filename(suggested, ui.browser_suggested_extension)
-                    if name:
+                    # "photo.png" can be the visible stem of the verified "photo.png.png".
+                    if name == suggested and result["saved_name_comparison"] == "stem_match":
+                        name = None
+                    if name or usable_native_stem(suggested):
                         with db:
                             ambiguous = record_native_name(
                                 db,
@@ -388,8 +392,9 @@ def _inspect_reference(
                                 target,
                                 order,
                                 mime,
-                                name,
+                                name or suggested,
                                 hashlib.sha256(data).hexdigest(),
+                                stem_only=name is None,
                             )
                         if ambiguous:
                             result["native_name_ambiguous"] = True

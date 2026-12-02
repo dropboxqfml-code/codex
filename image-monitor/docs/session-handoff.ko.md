@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.130**이다. alpha.129 사용자 Windows 시험은 313건 모두 통과했다. ‘저장 파일 이름 대조’에서 동일한 직접 응답에 다른 우클릭 이름이 확인되면 이후 검색은 자동 재사용을 보류한다. [alpha.130 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.130.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.131**이다. alpha.130 사용자 Windows 시험은 326건 모두 통과했다. 확장자를 확인할 수 없는 저장 창에서 읽은 이름 부분이 기존 이름과 양립하는지 확인해 자동 재사용에 반영한다. [alpha.131 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.131.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.130 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.131 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -58,6 +58,7 @@
 | alpha.128 | 직접 이미지 응답의 우클릭 이름이 같고 내용이 바뀌면 원본 파일의 SHA-256을 저장 기록과 대조한 뒤 새 변경본 폴더에 저장한다. |
 | alpha.129 | 직접 응답의 SHA-256별로 확인한 우클릭 이름과 경로를 보관한다. 과거 버전이 다시 나타나면 파일을 재검증하고, 같은 내용에 여러 이름이 관찰된 검색은 보류한다. |
 | alpha.130 | 대조에서 확인한 우클릭 이름을 응답별로 기록한다. 다른 이름이 관찰되면 해당 바이트의 자동 재사용을 보류하고, 실제 저장 경로는 복구 시 확인한다. |
+| alpha.131 | 저장 창의 확장자를 확정할 수 없으면 표시된 부분을 기록한다. 기존 저장 이름과 맞으면 경로와 바이트를 재검증하고, 모순되거나 전체 이름이 없으면 자동 재사용을 보류한다. |
 
 표에서 실사이트로 명시한 결과와 Windows의 로컬 시험 게시글 결과는 시험 대상이 다르다. 특히 Chrome·Edge의 로컬 이미지 이름 일치만으로 모든 갤러리 이미지의 실사이트 일치를 보장할 수 없다.
 
@@ -73,12 +74,12 @@
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 현재 Windows 인수 시험은 임시 DB와 로컬 시험 글을 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
 
-## alpha.130 시험과 새 세션의 첫 작업
+## alpha.131 시험과 새 세션의 첫 작업
 
-1. **alpha.129 사용자 Windows 결과.** `WINDOWS_TEST_RESULT-6266-24044.txt`에서 603.30초에 313건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_NATIVE_ROLLBACK_REUSE`를 확인했다.
-2. **저장 파일 이름 대조.** 파일명 헤더가 없는 직접 응답에서 현재 바이트와 디스크 파일을 대조한 뒤, 저장 창에서 확정한 이름을 기록한다. 같은 응답에 두 이름이 있으면 후속 검색을 보류하고, 과거 원본처럼 바이트가 다른 이미지의 기존 기록은 계속 이용한다. [검증 기록](validation.md)
-3. **Windows 인수.** 새 ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 정상 완료 표시는 `326/326 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_COMPARED_NATIVE_NAME`이다. 기간 인수는 모의 대화상자를 쓰며 Windows CI에는 실제 Chrome 저장 창에서 기존 파일과 다른 이름을 읽는 사례를 포함했다. [회귀 시험](../tests/test_native_revision_reuse.py)
-4. **다음 조사.** 저장 창에 확장자가 숨겨지고 파일 형식도 판독할 수 없을 때를 재현한다. 표시된 이름 부분만으로 기존 이름과 모순되는 경우와 같은 이름일 수 있는 경우를 구분해, 후속 자동 재사용에 반영할 근거를 점검한다.
+1. **alpha.130 사용자 Windows 결과.** `WINDOWS_TEST_RESULT-13813-25467.txt`에서 621.78초에 326건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_COMPARED_NATIVE_NAME`를 확인했다.
+2. **확장자를 읽을 수 없는 이름 대조.** `사진.v2.png`에 `사진.v2`가 표시되면 기존 저장 기록을 유지한다. `사진`처럼 다른 이름이 표시되면 같은 응답의 재사용을 보류한다. 표시된 부분만 알려진 상태에서는 복구가 전체 이름과 디스크 경로를 확인해야 재사용한다. [검증 기록](validation.md)
+3. **Windows 인수.** 새 ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 정상 완료 표시는 `353/353 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_NATIVE_HIDDEN_EXTENSION`이다. 기간 인수의 저장 창은 모의 입력을 사용한다. 실제 Windows Chrome 대조는 별도 CI에 포함된다. [회귀 시험](../tests/test_native_revision_reuse.py)
+4. **다음 조사.** 이름 대조 뒤에 ‘저장명 보류 복구’ 자체에서 확장자 없는 이름을 다시 읽었을 때를 확인한다. 전체 이름을 확정하지 못하고 복구를 끝낸 뒤에도 다른 검색이 이전 이름을 계속 재사용하는지, 그 복구에서 확보한 응답과 파일 정보로 판단할 수 있는지 점검한다.
 
 새 세션에 전달할 문장 — **“dropboxqfml-code/codex의 artifacts/image-monitor-native-probe-20261114 브랜치에서 image-monitor/docs/session-handoff.ko.md를 먼저 읽고, 첨부한 최신 Windows TXT를 대조해 이어서 개발해.”**
 

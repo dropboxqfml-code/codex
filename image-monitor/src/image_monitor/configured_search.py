@@ -138,7 +138,7 @@ def _open_native_file_history(db):
         stable_key TEXT NOT NULL, published TEXT NOT NULL, source TEXT NOT NULL,
         body_order INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
         mime TEXT NOT NULL, filename TEXT NOT NULL, sha256 TEXT NOT NULL, relative_path TEXT,
-        comparison_only INTEGER NOT NULL DEFAULT 0,
+        comparison_only INTEGER NOT NULL DEFAULT 0, stem_only INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY(browser,post_url,version,published,stable_key,source,body_order,
                     width,height,mime,sha256,filename)
     ) WITHOUT ROWID""")
@@ -151,10 +151,12 @@ def _open_native_file_history(db):
                           width,height,mime,filename,sha256,{relative}
                    FROM previous_native_saved_files""")
         db.execute("DROP TABLE previous_native_saved_files")
-    elif columns and "comparison_only" not in columns:
-        db.execute(
-            "ALTER TABLE native_saved_files ADD COLUMN comparison_only INTEGER NOT NULL DEFAULT 0"
-        )
+    elif columns:
+        for field in ("comparison_only", "stem_only"):
+            if field not in columns:
+                db.execute(
+                    f"ALTER TABLE native_saved_files ADD COLUMN {field} INTEGER NOT NULL DEFAULT 0"
+                )
 
 
 def open_profiles(path):
@@ -1682,6 +1684,7 @@ def _native_hold_summary(result):
         "response_changed": "본문 이미지 내용 변경",
         "native_name_ambiguous": "같은 이미지 내용에 우클릭 이름 여러 개",
         "native_name_without_save": "우클릭 이름으로 확인한 저장 경로 없음",
+        "native_extension_unconfirmed": "우클릭 이름의 확장자 미확인",
         "saved_file_missing": "저장 파일 없음",
         "saved_file_unverified": "기존 파일 검증 실패",
     }

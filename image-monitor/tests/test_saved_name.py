@@ -161,7 +161,10 @@ def exercise_saved_name(
         result = name_trial.run_name_trial(
             db, profile, None, tmp_path, saved_file=True, now=clock.now, sleep=clock.sleep
         )
-        assert result["status"] == "saved_name_checked", result
+        assert result["status"] == "saved_name_checked", {
+            key: result.get(key)
+            for key in ("stage", "native_stage", "error_type", "focus_stop_reason")
+        }
         assert result["missing_reference_statuses"] == ([404] if fallback == "404" else [])
         assert result["deleted_reference_notices"] == int(fallback == "notice")
         if fallback:

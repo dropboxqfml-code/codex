@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.131 Windows 확장자 숨김 파일명 대조 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.131.zip?raw=1)
+
+새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 정상 완료 표시는 353건 통과, 종료 코드 0, `RESULT: PERIOD_NATIVE_HIDDEN_EXTENSION`입니다. [검증 기록](../image-monitor/docs/validation.md)
+
 [0.5.0-alpha.130 Windows 저장 파일 이름 대조 후 재사용 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.130.zip?raw=1)
 
 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 정상 완료 표시는 326건 통과, 종료 코드 0, `RESULT: PERIOD_COMPARED_NATIVE_NAME`입니다. [검증 기록](../image-monitor/docs/validation.md)

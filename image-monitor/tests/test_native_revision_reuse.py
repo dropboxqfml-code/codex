@@ -528,7 +528,8 @@ def test_upgrade_keeps_only_fully_observed_history(tmp_path, local_image_search)
         "mime",
     ],
 )
-def test_unrelated_observation_does_not_make_a_name_ambiguous(tmp_path, field):
+@pytest.mark.parametrize("stem_only", [False, True], ids=["complete", "stem"])
+def test_unrelated_observation_does_not_make_a_name_ambiguous(tmp_path, field, stem_only):
     profile = search_for("기록 비교")
     source = "https://images.example/p.png"
     body = png("red")
@@ -550,11 +551,15 @@ def test_unrelated_observation_does_not_make_a_name_ambiguous(tmp_path, field):
         filename="p.png",
         sha256=digest,
         relative_path="p.png",
+        comparison_only=0,
+        stem_only=0,
     )
     other = row | {
         field: 2 if field in {"width", "height", "body_order"} else "unrelated",
-        "filename": "alias.png",
-        "relative_path": "alias.png",
+        "filename": "alias" if stem_only else "alias.png",
+        "relative_path": None if stem_only else "alias.png",
+        "comparison_only": int(stem_only),
+        "stem_only": int(stem_only),
     }
     image = dict(
         stable_key="k", display_url=source, body_order=1, natural_width=4, natural_height=3
@@ -563,9 +568,9 @@ def test_unrelated_observation_does_not_make_a_name_ambiguous(tmp_path, field):
         db.executemany(
             """INSERT INTO native_saved_files
             (browser,version,post_url,stable_key,published,source,body_order,width,height,
-             mime,filename,sha256,relative_path) VALUES(
+             mime,filename,sha256,relative_path,comparison_only,stem_only) VALUES(
             :browser,:version,:post_url,:stable_key,:published,:source,:body_order,:width,:height,
-            :mime,:filename,:sha256,:relative_path)""",
+            :mime,:filename,:sha256,:relative_path,:comparison_only,:stem_only)""",
             [row, other],
         )
         candidates = recorded_save.native_file_candidates(
@@ -629,7 +634,10 @@ def check_saved_name(tmp_path, image_search_clock):
     return check
 
 
-def test_comparison_conflict_holds_other_searches(tmp_path, local_image_search, check_saved_name):
+@pytest.mark.parametrize("compared", ["대조.png", "대조"])
+def test_comparison_conflict_holds_other_searches(
+    tmp_path, local_image_search, check_saved_name, compared
+):
     collect, recover, response, ui = local_image_search
     first, saved, pending, later, manual = map(
         search_for, ("원본", "변경본", "대기", "이후", "복구")
@@ -645,7 +653,7 @@ def test_comparison_conflict_holds_other_searches(tmp_path, local_image_search, 
         return {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in root.rglob("*") if p.is_file()}
 
     files = snapshot()
-    ui.read_image_name.return_value = "대조.png"
+    ui.read_image_name.return_value = compared
     checked = check_saved_name(saved)
     assert checked["saved_name_comparison"] == "different" and checked["saved_files"] == 0, checked
     for profile in (pending, later):
@@ -753,7 +761,7 @@ def test_comparison_requires_matching_direct_evidence(
     if case in {"missing", "corrupt"}:
         base.write_bytes(original)
     report = collect(later)
-    if case == "hidden_other":
+    if case in {"hidden_other", "unknown_extension"}:
         assert checked["native_name_ambiguous"] and "자동 재사용" in summary_ko(checked)
         assert report["native_reuse_hold_reasons"] == {"native_name_ambiguous": 1}
     else:
@@ -767,6 +775,7 @@ def test_comparison_requires_matching_direct_evidence(
 def test_alpha129_upgrade_keeps_saved_paths(tmp_path):
     path = tmp_path / "db"
     with closing(open_profiles(path)) as db, db:
+        db.execute("ALTER TABLE native_saved_files DROP COLUMN stem_only")
         db.execute("ALTER TABLE native_saved_files DROP COLUMN comparison_only")
         db.executemany(
             """INSERT INTO native_saved_files VALUES
@@ -785,3 +794,151 @@ def test_alpha129_upgrade_keeps_saved_paths(tmp_path):
                 ("original.png", "original.png", 0),
                 ("revision.png", "revision-hash2/revision.png", 0),
             ]
+
+
+@pytest.mark.parametrize("recovered,conflict", [("회의.v2.png", False), ("회의.png", True)])
+def test_hidden_stem_before_first_native_save(
+    tmp_path, local_image_search, check_saved_name, recovered, conflict
+):
+    collect, recover, response, ui = local_image_search
+    saved, waiting, manual, later = map(search_for, ("헤더", "보류", "수동", "이후"))
+    response["headers"]["Content-Disposition"] = 'inline; filename="header.png"'
+    assert collect(saved)["saved_files"] == 1
+    response["headers"].clear()
+    ui.read_image_name.return_value = "회의.v2"
+    for _ in range(2):
+        checked = check_saved_name(saved)
+        assert checked["saved_name_comparison"] == "different"
+        assert not checked.get("native_name_ambiguous")
+    folder = tmp_path / "saved-images" / recorded_save.image_folder(saved, "17", 1)
+    assert [p.name for p in folder.iterdir()] == ["header.png"]
+    with closing(open_profiles(tmp_path / "db")) as db:
+        assert db.execute(
+            "SELECT filename,stem_only,relative_path FROM native_saved_files"
+        ).fetchall() == [("회의.v2", 1, None)]
+    for profile in (waiting, manual):
+        assert collect(profile)["native_reuse_hold_reasons"] == {"native_extension_unconfirmed": 1}
+    ui.read_image_name.return_value = recovered
+    result = recover(manual)
+    assert result["saved_files"] == 1 and result["linked_name_holds"] == int(not conflict)
+    assert (folder / recovered).read_bytes() == response["body"]
+    replay = collect(later)
+    if conflict:
+        assert replay["native_reuse_hold_reasons"] == {"native_name_ambiguous": 1}
+    else:
+        assert replay["reused_native_files"] == 1
+
+
+@pytest.mark.parametrize(
+    "display,accepted,conflict",
+    [
+        ("사진.v2", True, False),
+        ("사진", True, True),
+        ("사진.V2", True, True),
+        ("aux .v2", False, False),
+        ("dir/name", False, False),
+        ("end.", False, False),
+        ("😀" * 126, False, False),
+        (" 😀", True, True),
+    ],
+    ids=[
+        "matching_dotted",
+        "prefix",
+        "case",
+        "reserved",
+        "path",
+        "trailing_dot",
+        "utf16_limit",
+        "leading_space",
+    ],
+)
+def test_partial_dialog_text_against_a_saved_name(
+    tmp_path, local_image_search, check_saved_name, display, accepted, conflict
+):
+    collect, recover, _, ui = local_image_search
+    saved, later = map(search_for, ("원본", "대조 다음"))
+    ui.read_image_name.return_value = "사진.v2.png"
+    assert collect(saved)["saved_files"] == 0 and recover(saved)["saved_files"] == 1
+    ui.read_image_name.return_value = display
+    result = check_saved_name(saved)
+    assert (
+        result["status"] == "saved_name_checked"
+        and bool(result.get("native_name_ambiguous")) == conflict
+    )
+    with closing(open_profiles(tmp_path / "db")) as db:
+        assert db.execute(
+            "SELECT filename,relative_path FROM native_saved_files WHERE stem_only"
+        ).fetchall() == ([(display, None)] if accepted else [])
+    report = collect(later)
+    if conflict:
+        assert report["native_reuse_hold_reasons"] == {"native_name_ambiguous": 1}
+    else:
+        assert report["reused_native_files"] == 1
+
+
+def test_alpha130_upgrade_keeps_comparison_only_name(tmp_path):
+    path = tmp_path / "db"
+    with closing(open_profiles(path)) as db, db:
+        db.execute("ALTER TABLE native_saved_files DROP COLUMN stem_only")
+        db.execute("""INSERT INTO native_saved_files VALUES
+            ('chrome','v','post','key','published','source',1,4,3,'image/png','other.png','hash',NULL,1)""")
+    for _ in range(2):
+        with closing(open_profiles(path)) as db:
+            assert db.execute(
+                "SELECT filename,relative_path,comparison_only,stem_only FROM native_saved_files"
+            ).fetchall() == [("other.png", None, 1, 0)]
+
+
+@pytest.mark.parametrize("stored", ["photo.png.png", "photo.png"])
+def test_visible_image_suffix_can_be_part_of_the_verified_stem(
+    tmp_path, local_image_search, check_saved_name, stored
+):
+    collect, recover, response, ui = local_image_search
+    saved, manual, later = map(search_for, ("연속 확장자", "복구", "이후"))
+    response["headers"]["Content-Disposition"] = 'inline; filename="photo.png.png"'
+    assert collect(saved)["saved_files"] == 1
+    response["headers"].clear()
+    ui.read_image_name.return_value = "photo.png"
+    assert check_saved_name(saved)["saved_name_comparison"] == "stem_match"
+    assert collect(manual)["native_reuse_hold_reasons"] == {"native_extension_unconfirmed": 1}
+    ui.read_image_name.return_value = stored
+    assert recover(manual)["recovery_counts"] == {
+        "already_saved" if stored == "photo.png.png" else "body_saved": 1
+    }
+    assert collect(later)["reused_native_files"] == 1
+    with closing(open_profiles(tmp_path / "db")) as db:
+        assert db.execute(
+            "SELECT filename,relative_path FROM native_saved_files WHERE NOT stem_only"
+        ).fetchall() == [(stored, stored)]
+
+
+@pytest.mark.parametrize(
+    "fields,conflict",
+    [
+        (["photo", "photo.png"], False),
+        (["photo", "other"], True),
+        (["photo.png", "photo.png.png", "photo"], True),
+    ],
+)
+def test_partial_observations_wait_for_a_complete_name(tmp_path, fields, conflict):
+    target = ("17", POST, "key", "https://images.example/p.png", 4, 3, "date")
+    with closing(open_profiles(tmp_path / "db")) as db, db:
+        for field in fields:
+            ambiguous = recorded_save.record_native_name(
+                db, "chrome", "v", target, 1, "image/png", field, "digest", stem_only=True
+            )
+        assert ambiguous == conflict
+        assert (
+            recorded_save.record_native_name(
+                db,
+                "chrome",
+                "v",
+                target,
+                1,
+                "image/png",
+                "photo.png",
+                "digest",
+                relative="photo.png",
+            )
+            == conflict
+        )

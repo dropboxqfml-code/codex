@@ -28,8 +28,19 @@ SUFFIX_FORMAT = {"." + suffix: fmt for fmt, suffix in EXTENSIONS.items()} | {
 }
 
 
+def _usable_native_text(text):
+    return bool(
+        text and usable_name(text) and text.partition(".")[0].rstrip().upper() not in RESERVED
+    )
+
+
+def usable_native_stem(text):
+    # Leave room for the shortest supported image suffix in a Windows filename.
+    return _usable_native_text(text) and len(text.encode("utf-16-le")) <= 502
+
+
 def recorded_filename(text, extension):
-    if not text or not usable_name(text) or text.partition(".")[0].rstrip().upper() in RESERVED:
+    if not _usable_native_text(text):
         return None
     suffix = PureWindowsPath(text).suffix.lower()
     if not suffix and extension in {".png", ".gif", ".bmp", ".webp"}:
@@ -242,8 +253,32 @@ def file_write_status(error):
     return "file_write_failed"
 
 
-def record_native_name(db, browser, version, target, order, mime, name, digest, *, relative=None):
-    """Record a dialog name and report whether this exact response has multiple names."""
+def _native_names_conflict(observations):
+    complete_names = set()
+    visible = set()
+    for name, stem_only in observations:
+        if stem_only:
+            visible.add(name)
+        else:
+            complete_names.add(name)
+    if len(complete_names) > 1:
+        return True
+    if complete_names:
+        name = complete_names.pop()
+        return not visible.issubset({name, PureWindowsPath(name).stem})
+    if len(visible) < 2:
+        return False
+    # Two different field values can show the same filename with and without its suffix.
+    return not any(
+        recorded_filename(name, None) and visible == {name, PureWindowsPath(name).stem}
+        for name in visible
+    )
+
+
+def record_native_name(
+    db, browser, version, target, order, mime, name, digest, *, relative=None, stem_only=False
+):
+    """Record a dialog observation and check the names known for this exact response."""
     _, url, key, source, width, height, published = target
     evidence = dict(
         browser=browser,
@@ -260,42 +295,44 @@ def record_native_name(db, browser, version, target, order, mime, name, digest, 
         digest=digest,
         relative=relative,
         comparison_only=int(relative is None),
+        stem_only=int(stem_only),
     )
     # Comparing a name must never overwrite a path attested by a completed save.
     db.execute(
         """INSERT INTO native_saved_files
                (browser,version,post_url,stable_key,published,source,body_order,width,height,
-                mime,filename,sha256,relative_path,comparison_only)
+                mime,filename,sha256,relative_path,comparison_only,stem_only)
                VALUES(:browser,:version,:url,:key,:published,:source,:body_order,:width,:height,
-                      :mime,:name,:digest,:relative,:comparison_only)
-               ON CONFLICT DO UPDATE SET relative_path=excluded.relative_path, comparison_only=0
-               WHERE excluded.comparison_only=0""",
+                      :mime,:name,:digest,:relative,:comparison_only,:stem_only)
+               ON CONFLICT DO UPDATE SET relative_path=excluded.relative_path,
+                   comparison_only=excluded.comparison_only, stem_only=excluded.stem_only
+               WHERE excluded.comparison_only=0
+                  OR (native_saved_files.stem_only=1 AND excluded.stem_only=0)""",
         evidence,
     )
-    return (
+    return _native_names_conflict(
         db.execute(
-            """SELECT 1 FROM native_saved_files
+            """SELECT filename,stem_only FROM native_saved_files
                WHERE browser=:browser AND post_url=:url AND version=:version
                  AND published=:published AND stable_key=:key AND source=:source
                  AND body_order=:body_order AND width=:width AND height=:height
-                 AND mime=:mime AND sha256=:digest AND filename<>:name LIMIT 1""",
+                 AND mime=:mime AND sha256=:digest""",
             evidence,
-        ).fetchone()
-        is not None
+        )
     )
 
 
 def native_file_candidates(db, browser, version, url, post, responses):
     rows = db.execute(
         """SELECT stable_key,source,body_order,width,height,mime,filename,sha256,
-                  CASE WHEN comparison_only=0 THEN COALESCE(relative_path, filename) END
+                  CASE WHEN comparison_only=0 THEN COALESCE(relative_path, filename) END, stem_only
            FROM native_saved_files WHERE browser=? AND version=? AND post_url=? AND published=?""",
         (browser, version, url, post["published_at"]),
     )
     known = {}
-    for key, source, order, width, height, mime, name, digest, relative in rows:
+    for key, source, order, width, height, mime, name, digest, relative, stem_only in rows:
         versions = known.setdefault((key, source, order, width, height, mime), {})
-        versions.setdefault(digest, []).append((name, relative))
+        versions.setdefault(digest, []).append((name, relative, stem_only))
     candidates = {}
     for image in post["images"]:
         source = image["display_url"]
@@ -316,9 +353,12 @@ def _verified_native_file(folder, versions, data, digest):
     matches = versions.get(digest)
     if not matches:
         return None, "response_changed"
-    if len(matches) != 1:
+    if _native_names_conflict((name, stem_only) for name, _, stem_only in matches):
         return None, "native_name_ambiguous"
-    name, relative = matches[0]
+    complete = next(((name, path) for name, path, stem_only in matches if not stem_only), None)
+    if complete is None:
+        return None, "native_extension_unconfirmed"
+    name, relative = complete
     if not name or recorded_filename(name, None) != name:
         return None, "saved_file_unverified"
     if relative is None:

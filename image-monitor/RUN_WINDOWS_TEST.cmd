@@ -90,9 +90,9 @@ goto new_log
 
 :period_resume_arguments
 if not "%~2"=="" exit /b 2
-set "CHECK_LABEL=Chrome reuse after comparing a saved filename with the native Save As dialog"
+set "CHECK_LABEL=Chrome filename reuse after checking a dialog name with a hidden extension"
 set "PERIOD_RESUME=1"
-set "WATCH_RESULT=PERIOD_COMPARED_NATIVE_NAME"
+set "WATCH_RESULT=PERIOD_NATIVE_HIDDEN_EXTENSION"
 set "WATCH_EXIT_CODE="
 goto new_log
 

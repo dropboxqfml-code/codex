@@ -1674,7 +1674,11 @@ def summary_ko(result):
         text = f"{label} {result['target_date']}의 빠른 이동. "
         progress = result.get("progress") or {}
         if progress:
-            if progress.get("date_position_changed"):
+            if number := progress.get("returning_position_page"):
+                text += (
+                    f"사이트가 이전 검색 위치를 다시 반환해 저장된 {number}쪽 기록에서 재개합니다. "
+                )
+            elif progress.get("date_position_changed"):
                 text += "사이트가 알려 준 검색 위치가 바뀌어 새 위치의 첫 쪽부터 조사했습니다. "
             elif progress.get("resumed"):
                 text += "저장한 경계 글과 다음 링크를 다시 확인했습니다. "

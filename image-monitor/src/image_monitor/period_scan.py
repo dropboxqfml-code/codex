@@ -104,15 +104,27 @@ def _lookup_progress_key(profile, day):
     return json.dumps(parts)
 
 
+def _date_checkpoints(saved):
+    """Unpack the current and previous positions from one compare-and-swap row."""
+    if not saved:
+        return None, None
+    page, position, boundary, history = saved
+    checkpoint = json.loads(boundary)
+    if isinstance(checkpoint, dict) and (previous := checkpoint.pop("previous_position", None)):
+        return (page, position, json.dumps(checkpoint), history), tuple(previous)
+    return saved, None
+
+
 def pending_group_end(db, profile, day):
-    row = db.execute(
-        "SELECT page,boundary FROM period_scan_progress WHERE scope=?",
+    saved = db.execute(
+        "SELECT page,search_pos,boundary,previous_windows FROM period_scan_progress WHERE scope=?",
         (_lookup_progress_key(profile, day),),
     ).fetchone()
-    if row:
-        checkpoint = json.loads(row[1])
-        if isinstance(checkpoint, dict) and checkpoint.get("confirm_group_end") is True:
-            return [row[0] - 1, row[0]]
+    for route in _date_checkpoints(saved):
+        if route:
+            checkpoint = json.loads(route[2])
+            if isinstance(checkpoint, dict) and checkpoint.get("confirm_group_end") is True:
+                return [route[0] - 1, route[0]]
     return None
 
 
@@ -329,10 +341,12 @@ def _compare_latest_pages(head, landing, day, proofs, read, result):
     return True
 
 
-def _replace_date_checkpoint(db, scope, day, key, saved, replacement):
+def _write_date_checkpoint(db, scope, day, key, saved, replacement):
     with db:
         if not _remove_checkpoint(db, key, saved, active_lookup=(scope, day)):
             return False
+        if replacement is None:
+            return True
         return db.execute(
             "INSERT OR IGNORE INTO period_scan_progress"
             "(scope,page,search_pos,boundary,previous_windows)"
@@ -340,6 +354,33 @@ def _replace_date_checkpoint(db, scope, day, key, saved, replacement):
             " (SELECT 1 FROM period_lookup_days WHERE scope=? AND lookup_day=?)",
             (key, *replacement, scope, day),
         ).rowcount
+
+
+def _replace_date_checkpoint(db, scope, day, key, saved, replacement):
+    current, previous = _date_checkpoints(saved)
+    page, position, boundary, history = replacement
+    if current and current[1] != position:
+        # Older, unscoped records already require a fresh start at page one.
+        old = json.loads(current[2])
+        previous = (
+            current
+            if isinstance(old, dict) and ("scoped_boundary" in old or "verification" in old)
+            else None
+        )
+    if previous:
+        checkpoint = json.loads(boundary)
+        checkpoint["previous_position"] = previous
+        replacement = (page, position, json.dumps(checkpoint), history)
+    if _write_date_checkpoint(db, scope, day, key, saved, replacement):
+        return replacement
+    return None
+
+
+def _restart_date_checkpoint(db, scope, day, key, saved, position):
+    # A failed recheck invalidates only the position actually observed.
+    if saved and saved[1] == position:
+        _, previous = _date_checkpoints(saved)
+        _write_date_checkpoint(db, scope, day, key, saved, previous)
 
 
 def _verify_long_date(db, profile, day, head, saved, checkpoint, read, stopped, limit, result):
@@ -357,8 +398,7 @@ def _verify_long_date(db, profile, day, head, saved, checkpoint, read, stopped, 
     latest_urls = _latest_urls(head, long_date=True)
     dated, latest = state["dated_reverse"], state["latest"]
     if _page_proof(latest_urls, _post_times(head)) != state["head_proof"]:
-        with db:
-            _remove_checkpoint(db, key, saved)
+        _restart_date_checkpoint(db, profile.identity(), day, key, saved, position)
         return result | {"status": "period_restart"}
 
     def next_page():
@@ -407,16 +447,19 @@ def _verify_long_date(db, profile, day, head, saved, checkpoint, read, stopped, 
         if stopped():
             return result | {"status": "cancelled"}
         result.setdefault("verification_reads", []).append([phase, number])
-        if not valid or state["latest_checked"] == len(latest_urls):
-            with db:
-                removed = _remove_checkpoint(db, key, saved)
-                if valid and removed:
-                    result.update(_advance_lookup_day(db, profile, day, "long_numbered_pages"))
-            return result | {"status": "period_unconfirmed" if valid else "period_restart"}
-        replacement = (total, position, json.dumps(checkpoint), history)
-        if not _replace_date_checkpoint(db, profile.identity(), day, key, saved, replacement):
+        if not valid:
+            _restart_date_checkpoint(db, profile.identity(), day, key, saved, position)
             return result | {"status": "period_restart"}
-        saved = replacement
+        if state["latest_checked"] == len(latest_urls):
+            with db:
+                if not _remove_checkpoint(db, key, saved, active_lookup=(profile.identity(), day)):
+                    return result | {"status": "period_restart"}
+                result.update(_advance_lookup_day(db, profile, day, "long_numbered_pages"))
+            return result | {"status": "period_unconfirmed"}
+        replacement = (total, position, json.dumps(checkpoint), history)
+        saved = _replace_date_checkpoint(db, profile.identity(), day, key, saved, replacement)
+        if not saved:
+            return result | {"status": "period_restart"}
     return result | {"status": "period_page_limit", "verification_next": next_page()}
 
 
@@ -511,6 +554,27 @@ def scan_date_pages(
     # Keep the prior cursor as the expected DB row until the new route has
     # a checkpoint or a verified end. An interrupted first read can be retried.
     position_changed = saved is not None and date_position is not None and saved[1] != date_position
+    current = saved
+    if date_position is not None and saved:
+        current, previous = _date_checkpoints(saved)
+        if position_changed and previous and previous[1] == date_position:
+            # Both positions were previously confirmed. Switch their roles atomically,
+            # then apply the same boundary and link checks as an uninterrupted resume.
+            saved = _replace_date_checkpoint(db, scope, lookup_day, progress_key, saved, previous)
+            if not saved:
+                return result | {"status": "period_restart"}
+            current = previous
+            position_changed = False
+            result["returning_position_page"] = current[0]
+
+    def restart():
+        if date_position is None:
+            with db:
+                _remove_checkpoint(db, progress_key, saved)
+        else:
+            _restart_date_checkpoint(db, scope, lookup_day, progress_key, saved, date_position)
+        return result | {"status": "period_restart"}
+
     previous_windows = []
     dated_proofs = []
     anchor = None
@@ -518,7 +582,7 @@ def scan_date_pages(
     recheck_previous = None
     confirm_group_end = False
     if saved and not position_changed:
-        number, position, boundary_json, history = saved
+        number, position, boundary_json, history = current
         checkpoint = json.loads(boundary_json)
         if (
             date_position is not None
@@ -592,12 +656,17 @@ def scan_date_pages(
         head = None
         number, position = listing["page"], listing["search_pos"]
         result["visited_pages"].append({"window": len(previous_windows) + 1, "page": number})
+        if (
+            listing["status"] not in {"observed", "empty"}
+            or listing["counts"]["list_containers"] != 1
+        ):
+            return result | {"status": "list_requires_review"}
+        if not listing["rows_complete"]:
+            return result | {"status": "partial_page"}
         group = _group_record(listing) if date_position is not None else None
         if recheck_previous is not None:
             if group != recheck_previous:
-                with db:
-                    _remove_checkpoint(db, progress_key, saved)
-                return result | {"status": "period_restart"}
+                return restart()
             previous_group = group
             recheck_previous = None
             url = build_list_url(
@@ -610,16 +679,7 @@ def scan_date_pages(
             )
             continue
         if previous_group and not _adjacent_groups(previous_group, group):
-            with db:
-                _remove_checkpoint(db, progress_key, saved)
-            return result | {"status": "period_restart"}
-        if (
-            listing["status"] not in {"observed", "empty"}
-            or listing["counts"]["list_containers"] != 1
-        ):
-            return result | {"status": "list_requires_review"}
-        if not listing["rows_complete"]:
-            return result | {"status": "partial_page"}
+            return restart()
         if changed_landing:
             result["date_position_changed"] = True
         if listing["status"] == "empty":
@@ -675,9 +735,7 @@ def scan_date_pages(
             ):
                 # A changed page can skip unseen results. Replay from page one
                 # next time; already queued or inspected posts remain deduplicated.
-                with db:
-                    _remove_checkpoint(db, progress_key, saved)
-                return result | {"status": "period_restart"}
+                return restart()
             if previous_group:
                 result["rechecked_group_pages"] = [previous_group["page"], number]
             result["resumed"] = True
@@ -692,9 +750,7 @@ def scan_date_pages(
             end_reason = _date_window_end(listing, lookup_head, lookup_day) if lookup_day else None
             if end_reason == "numbered" and listing["period_navigation"].get("number_group"):
                 if not group or not previous_group or group["last"] != number:
-                    with db:
-                        _remove_checkpoint(db, progress_key, saved)
-                    return result | {"status": "period_restart"}
+                    return restart()
                 if not confirm_group_end:
                     # Queue the last page now. Reobserve both sides of the final link
                     # before consuming the date, even if Stop arrived during this read.
@@ -757,14 +813,15 @@ def scan_date_pages(
                     return result
                 if matched:
                     end_reason = "latest_numbered_pages"
-            if end_reason or not changed_landing:
+            if end_reason:
                 with db:
                     if not _remove_checkpoint(
                         db, progress_key, saved, active_lookup=(scope, lookup_day)
                     ):
                         return result | {"status": "period_restart"}
-                    if end_reason:
-                        result.update(_advance_lookup_day(db, profile, lookup_day, end_reason))
+                    result.update(_advance_lookup_day(db, profile, lookup_day, end_reason))
+            elif not changed_landing:
+                _restart_date_checkpoint(db, scope, lookup_day, progress_key, saved, date_position)
             result["status"] = "period_unconfirmed"
             break
         progress = {"scoped_boundary": boundary, "next_url": next_url}
@@ -805,9 +862,10 @@ def scan_date_pages(
         # the same page without advancing beyond any uncommitted candidates.
         replacement = (number, position, json.dumps(progress), json.dumps(previous_windows))
         if date_position is not None and lookup_day:
-            if not _replace_date_checkpoint(
+            saved = _replace_date_checkpoint(
                 db, scope, lookup_day, progress_key, saved, replacement
-            ):
+            )
+            if not saved:
                 return result | {"status": "period_restart"}
         else:
             with db:
@@ -816,7 +874,7 @@ def scan_date_pages(
                     "(scope,page,search_pos,boundary,previous_windows) VALUES(?,?,?,?,?)",
                     (progress_key, *replacement),
                 )
-        saved = replacement
+            saved = replacement
         if successor is None:
             result["status"] = "period_unconfirmed"
             break

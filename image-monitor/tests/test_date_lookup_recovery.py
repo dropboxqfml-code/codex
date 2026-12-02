@@ -30,6 +30,8 @@ from image_monitor.date_position import scan_date_position
         "stop",
         "unverified_end",
         "replace",
+        "return_after_replace",
+        "return_after_partial",
         "verified_end",
         "concurrent_replace",
         "concurrent_day",
@@ -80,6 +82,8 @@ def test_lookup_before_final_pair(browser, tmp_path, case):
                 reply = {"empty": NO_POSITION, "invalid": {"result": "fail"}}.get(
                     case, {"result": "success", "data": other}
                 )
+            if phase == "empty":
+                reply = NO_POSITION
             route.fulfill(json=reply)
             return
         elif target in old_urls:
@@ -87,6 +91,8 @@ def test_lookup_before_final_pair(browser, tmp_path, case):
             visits.append((POSITION, n))
             panel.stop = phase == "setup" and n == 71
             rows = "".join(row(p, PROFILE.end if n == 71 else "2026-11-25") for p in posts(n))
+            if phase == "partial_return" and n == 70:
+                rows += row(500, PROFILE.end).replace(PREFIX + "500", PREFIX + "501")
             html = gallery(rows, pager(n), empty=False)
         elif target.startswith(PREFIX):
             bodies.append(int(target.removeprefix(PREFIX)))
@@ -106,7 +112,12 @@ def test_lookup_before_final_pair(browser, tmp_path, case):
             panel.stop = case == "stop"
             rows = row(posts(71)[0], PROFILE.end)
             nav = "<em>1</em>"
-            if case in {"replace", "concurrent_replace"}:
+            if case in {
+                "replace",
+                "return_after_replace",
+                "return_after_partial",
+                "concurrent_replace",
+            }:
                 nav += f'<a href="{url(2, other)}">2</a>'
             if n == 2:
                 nav = f'<a href="{url(1, other)}">1</a><em>2</em>' + next_window()
@@ -156,10 +167,22 @@ def test_lookup_before_final_pair(browser, tmp_path, case):
     original = read_state()
     assert original[0] == PROFILE.end and original[1][:2] == (71, POSITION) and not bodies
     result = run("probe")
-    if case == "replace":
+    if case in {"replace", "return_after_replace", "return_after_partial"}:
         assert visits == [(other, 1), (other, 2)] and result["status"] == "server_wait"
         assert read_state()[1][:2] == (1, other) and not bodies
         clock.sleep(600)
+        if case in {"return_after_replace", "return_after_partial"}:
+            if case == "return_after_partial":
+                assert run("partial_return")["status"] == "partial_page"
+                assert visits == [(POSITION, 70)]
+            assert run("empty")["held_group_end"] == [70, 71] and not visits
+            resumed = run("recover")
+            assert visits == [(POSITION, 70), (POSITION, 71)]
+            assert resumed["progress"]["rechecked_group_pages"] == [70, 71]
+            if case == "return_after_replace":
+                assert resumed["progress"]["returning_position_page"] == 71
+            assert read_state() == (PROFILE.start, None) and sorted(bodies) == posts(71)
+            return
         resumed = run("continue_new")
         assert resumed["progress"]["resumed"] and visits == [(other, 1), (other, 2)]
         assert read_state() == (PROFILE.start, None) and sorted(bodies) == posts(71)

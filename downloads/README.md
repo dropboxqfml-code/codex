@@ -1,5 +1,11 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.124 Windows 두 검색 위치 교대 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.124.zip?raw=1)
+
+새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 같은 조사일에 두 검색 위치가 번갈아 돌아와도 저장된 쪽에서 이어 가고 공통 글의 본문을 한 번만 처리하는지 검사합니다. 정상 완료 표시는 249건 통과, 종료 코드 0, `RESULT: PERIOD_ALTERNATING_POSITIONS`입니다. [검증 기록](../image-monitor/docs/validation.md)
+
+alpha.124 ZIP을 새 폴더에 풀어 Linux Chromium에서 실행한 인수 시험은 576.29초에 249건 모두 통과했다. 건너뜀과 선택 해제는 0건이었다. 별도 회귀 시험은 280건이 통과했고 Windows CMD 전용 3건은 Linux에서 건너뛰었다.
+
 [0.5.0-alpha.123 Windows 날짜 조회 위치 복구 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.123.zip?raw=1)
 
 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 날짜 조회의 검색 위치가 비거나 바뀐 뒤 기존 두 쪽의 재확인과 대기 글 처리를 이어가는지 검사합니다. 정상 완료 표시는 238건 통과, 종료 코드 0, `RESULT: PERIOD_LOOKUP_POSITION_RECOVERY`입니다. [검증 기록](../image-monitor/docs/validation.md)

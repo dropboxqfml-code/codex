@@ -28,6 +28,7 @@ from image_monitor.date_position import scan_date_position
         "distant_repeat",
         "replaced",
         "cursor_change",
+        "cursor_returns",
         "eleven",
         "single_latest",
         "missing_older",
@@ -140,10 +141,12 @@ def test_resume_long_date(browser, tmp_path, case):
             verification = True
             assert info["verification_next"] == ("dated_reverse", total)
             assert f"날짜 조회 {total}쪽" in summary_ko(result)
-            if case == "cursor_change":
+            if case in {"cursor_change", "cursor_returns"}:
                 cursor = "-999"
                 assert run()["progress"]["date_position_changed"] and visits[1] == (cursor, 1)
-                break
+                if case == "cursor_change":
+                    break
+                cursor = "-455"
         elif verification:
             resumed.extend(info.get("verification_reads", []))
             if result["status"] in {"cancelled", "server_wait"}:
@@ -160,7 +163,7 @@ def test_resume_long_date(browser, tmp_path, case):
             break
     else:
         pytest.fail("verification never finished")
-    good = case in {"four", "ten", "wait", "stop", "single_latest", "legacy"}
+    good = case in {"four", "ten", "wait", "stop", "single_latest", "legacy", "cursor_returns"}
     with closing(open_profiles(path)) as db:
         assert db.execute("SELECT lookup_day FROM period_lookup_days").fetchone() == (
             PROFILE.start if good else PROFILE.end,

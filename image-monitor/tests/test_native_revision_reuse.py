@@ -27,6 +27,17 @@ def search_for(word):
     return SearchProfile.parse(DEFAULTS | {"keyword": word, "mode": "since", "start": "2026-11-01"})
 
 
+def install_old_native_table(db, *, with_path):
+    db.execute("DROP TABLE native_saved_files")
+    optional_path = "relative_path TEXT," if with_path else ""
+    db.execute(f"""CREATE TABLE native_saved_files (
+        browser TEXT NOT NULL, version TEXT NOT NULL, post_url TEXT NOT NULL,
+        stable_key TEXT NOT NULL, published TEXT NOT NULL, source TEXT NOT NULL,
+        body_order INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
+        mime TEXT NOT NULL, filename TEXT NOT NULL, sha256 TEXT NOT NULL, {optional_path}
+        PRIMARY KEY(browser,post_url,stable_key))""")
+
+
 @pytest.fixture
 def local_image_search(browser, tmp_path, monkeypatch):
     clock = Clock()
@@ -189,7 +200,7 @@ def test_later_search_checks_exact_native_evidence(tmp_path, case, reason):
     db_path = tmp_path / "db"
     with closing(open_profiles(db_path)) as db, db:
         if case == "alpha126":
-            db.execute("ALTER TABLE native_saved_files DROP COLUMN relative_path")
+            install_old_native_table(db, with_path=False)
             db.execute("ALTER TABLE image_collection_results DROP COLUMN held_sha256")
         db.execute(
             """INSERT INTO native_saved_files
@@ -371,3 +382,220 @@ def test_native_only_edits(tmp_path, local_image_search, case):
                 "SELECT relative_path,sha256 FROM saved_response_files WHERE scope=?",
                 (first.identity(),),
             ).fetchone() == (name, original_hash)
+
+
+@pytest.mark.parametrize("restored", ["original", "revision", "missing", "corrupt", "unknown"])
+def test_server_restores_earlier_native_bytes(tmp_path, local_image_search, restored):
+    collect, recover, response, ui = local_image_search
+    name = "우클릭.png"
+    ui.read_image_name.return_value = name
+    history = []
+    for index, color in enumerate(("navy", "green", "red")):
+        profile = search_for(f"버전 {index}")
+        data = response["body"] = png(color)
+        assert collect(profile)["image_save_counts"] == {"name_unresolved": 1}
+        assert recover(profile)["recovery_counts"] == {"body_saved": 1}
+        digest = hashlib.sha256(data).hexdigest()
+        relative = f"revision-{digest}/{name}" if index else name
+        slot = tmp_path / "saved-images" / recorded_save.image_folder(profile, "17", 1)
+        history.append((data, relative, slot / relative))
+
+    response["body"], relative, target = history[0 if restored == "original" else 1]
+    if restored == "missing":
+        target.unlink()
+    elif restored == "corrupt":
+        target.write_bytes(png("black"))
+    elif restored == "unknown":
+        response["body"] = png("yellow")
+
+    def snapshot():
+        return {p: (p.read_bytes(), p.stat().st_mtime_ns) for _, _, p in history if p.exists()}
+
+    before = snapshot()
+    late = search_for("되돌아온 글")
+    report = collect(late)
+    assert ui.read_image_name.call_count == 3 and report["saved_files"] == 0
+    expected_reason = {
+        "missing": "saved_file_missing",
+        "corrupt": "saved_file_unverified",
+        "unknown": "response_changed",
+    }.get(restored)
+    with closing(open_profiles(tmp_path / "db")) as db:
+        record = db.execute(
+            "SELECT relative_path,sha256 FROM saved_response_files WHERE scope=?",
+            (late.identity(),),
+        ).fetchone()
+        if expected_reason:
+            assert report["image_save_counts"] == {"name_unresolved": 1}
+            assert report["native_reuse_hold_reasons"] == {expected_reason: 1}
+            assert record is None
+        else:
+            assert report["image_save_counts"] == {"already_saved": 1}
+            assert report["reused_native_files"] == 1
+            assert record == (relative, hashlib.sha256(response["body"]).hexdigest())
+    assert snapshot() == before
+
+
+@pytest.mark.parametrize("missing_alternate", [False, True])
+def test_two_observed_names_hold_other_searches(tmp_path, local_image_search, missing_alternate):
+    collect, recover, response, ui = local_image_search
+    first, second, pending, late, manual = map(
+        search_for, ("원본", "새 이름", "대기", "다음", "수동")
+    )
+    ui.read_image_name.return_value = "first.png"
+    assert collect(first)["image_save_counts"] == {"name_unresolved": 1}
+    assert recover(first)["saved_files"] == 1
+    slot = tmp_path / "saved-images" / recorded_save.image_folder(first, "17", 1)
+    base = slot / "first.png"
+    base.rename(slot / "held.png")
+    for waiting in (second, pending):
+        assert collect(waiting)["native_reuse_hold_reasons"] == {"saved_file_missing": 1}
+    (slot / "held.png").rename(base)
+    ui.read_image_name.return_value = "second.png"
+    observed = recover(second)
+    assert observed["saved_files"] == 1 and observed["linked_name_holds"] == 0
+    alternate = slot / "second.png"
+    assert alternate.read_bytes() == base.read_bytes() == response["body"]
+    if missing_alternate:
+        alternate.unlink()
+    report = collect(late)
+    assert report["native_reuse_hold_reasons"] == {"native_name_ambiguous": 1}
+    assert "우클릭 이름 여러 개" in summary_ko(report)
+    ui.read_image_name.return_value = "first.png"
+    confirmed = recover(late)
+    assert confirmed["recovery_counts"] == {"already_saved": 1}
+    assert confirmed["linked_name_holds"] == 0
+    assert collect(manual)["native_reuse_hold_reasons"] == {"native_name_ambiguous": 1}
+    assert ui.read_image_name.call_count == 3
+    with closing(open_profiles(tmp_path / "db")) as db:
+        assert db.execute("SELECT count(*) FROM native_saved_files").fetchone() == (2,)
+        assert db.execute(
+            "SELECT outcome FROM image_collection_results WHERE scope=?", (pending.identity(),)
+        ).fetchone() == ("name_unresolved",)
+        assert db.execute(
+            "SELECT relative_path FROM saved_response_files WHERE scope=?", (late.identity(),)
+        ).fetchone() == ("first.png",)
+
+
+def test_upgrade_keeps_only_fully_observed_history(tmp_path, local_image_search):
+    collect, recover, response, ui = local_image_search
+    first, second, third, replay, unknown = map(
+        search_for, ("원본", "수정", "새 수정", "롤백", "옛 파일")
+    )
+    ui.read_image_name.return_value = "image.png"
+    original = response["body"]
+    assert collect(first)["saved_files"] == 0 and recover(first)["saved_files"] == 1
+    edited = response["body"] = png("green")
+    assert collect(second)["saved_files"] == 0 and recover(second)["saved_files"] == 1
+    db_path = tmp_path / "db"
+    with closing(open_profiles(db_path)) as db, db:
+        # alpha.128 had both on-disk receipts, but retained only the latest native observation.
+        row = db.execute(
+            "SELECT * FROM native_saved_files WHERE sha256=?", (hashlib.sha256(edited).hexdigest(),)
+        ).fetchone()
+        install_old_native_table(db, with_path=True)
+        db.execute("INSERT INTO native_saved_files VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", row)
+    response["body"] = png("red")
+    assert collect(third)["image_save_counts"] == {"name_unresolved": 1}
+    assert recover(third)["saved_files"] == 1
+    response["body"] = edited
+    assert collect(replay)["reused_native_files"] == 1
+    response["body"] = original
+    assert collect(unknown)["image_save_counts"] == {"name_unresolved": 1}
+    assert ui.read_image_name.call_count == 3
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "browser",
+        "version",
+        "post_url",
+        "published",
+        "stable_key",
+        "source",
+        "body_order",
+        "width",
+        "height",
+        "mime",
+    ],
+)
+def test_unrelated_observation_does_not_make_a_name_ambiguous(tmp_path, field):
+    profile = search_for("기록 비교")
+    source = "https://images.example/p.png"
+    body = png("red")
+    digest = hashlib.sha256(body).hexdigest()
+    slot = tmp_path / "saved-images" / recorded_save.image_folder(profile, "17", 1)
+    slot.mkdir(parents=True)
+    (slot / "p.png").write_bytes(body)
+    row = dict(
+        browser="chrome",
+        version="v",
+        post_url=POST,
+        stable_key="k",
+        published="published",
+        source=source,
+        body_order=1,
+        width=4,
+        height=3,
+        mime="image/png",
+        filename="p.png",
+        sha256=digest,
+        relative_path="p.png",
+    )
+    other = row | {
+        field: 2 if field in {"width", "height", "body_order"} else "unrelated",
+        "filename": "alias.png",
+        "relative_path": "alias.png",
+    }
+    image = dict(
+        stable_key="k", display_url=source, body_order=1, natural_width=4, natural_height=3
+    )
+    with closing(open_profiles(tmp_path / "db")) as db, db:
+        db.executemany(
+            """INSERT INTO native_saved_files VALUES(
+            :browser,:version,:post_url,:stable_key,:published,:source,:body_order,:width,:height,
+            :mime,:filename,:sha256,:relative_path)""",
+            [row, other],
+        )
+        candidates = recorded_save.native_file_candidates(
+            db,
+            "chrome",
+            "v",
+            POST,
+            {"images": [image], "published_at": "published"},
+            {source: ImageResponse("no_usable_name", None, source, "image/png", 200)},
+        )
+    report = {"saved_files": 0}
+    records = {}
+    assert recorded_save.collect_images(
+        profile,
+        "17",
+        [image],
+        lambda _: (body, None),
+        tmp_path,
+        report,
+        native_files=candidates,
+        file_records=records,
+    ) == {"k": "already_saved"}
+    assert records["k"] == (1, "p.png", digest)
+
+
+def test_non_direct_recovery_invalidates_previous_reuse(tmp_path, local_image_search):
+    collect, recover, response, ui = local_image_search
+    first, second, changed, late = map(search_for, ("처음", "두 번째", "간접", "이후"))
+    ui.read_image_name.return_value = "picture.png"
+    original = response["body"]
+    assert collect(first)["saved_files"] == 0 and recover(first)["saved_files"] == 1
+    response["body"] = png("green")
+    assert collect(second)["saved_files"] == 0 and recover(second)["saved_files"] == 1
+    response["headers"]["Content-Disposition"] = "inline"
+    ui.read_image_name.return_value = "fresh.png"
+    assert collect(changed)["image_save_counts"] == {"name_unresolved": 1}
+    assert recover(changed)["saved_files"] == 1
+    response["headers"].clear()
+    response["body"] = original
+    assert collect(late)["image_save_counts"] == {"name_unresolved": 1}
+    with closing(open_profiles(tmp_path / "db")) as db:
+        assert db.execute("SELECT count(*) FROM native_saved_files").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM saved_response_files").fetchone() == (3,)

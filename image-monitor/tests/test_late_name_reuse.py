@@ -136,6 +136,7 @@ def exercise_late_discovery(tmp_path, monkeypatch, background, native, change):
         files = fingerprint()
         assert set(files) == set(NAMES)
         if change == "response":
+            original_image = assets["/" + NAMES[0]]
             stream = BytesIO()
             Image.new("RGB", (4, 3), "green").save(stream, format="PNG")
             assets["/" + NAMES[0]] = ("image/png", stream.getvalue())
@@ -231,6 +232,15 @@ def exercise_late_discovery(tmp_path, monkeypatch, background, native, change):
             )
             replay = collect(following)
             assert replay["reused_native_files"] == 3 and replay["saved_files"] == 0
+            assets["/" + NAMES[0]] = original_image
+            restored = SearchProfile.parse(
+                DEFAULTS | {"keyword": "원본 복귀", "mode": "since", "start": "2026-11-01"}
+            )
+            original_report = collect(restored)
+            assert (
+                original_report["reused_native_files"] == 3 and original_report["saved_files"] == 0
+            )
+            assert original_report.get("revision_files", 0) == 0
             assert revision.stat().st_mtime_ns == timestamp
             assert (
                 hashlib.sha256(base.read_bytes()).hexdigest(),
@@ -244,6 +254,7 @@ def exercise_late_discovery(tmp_path, monkeypatch, background, native, change):
                         revision_sha256=digest,
                         saved=edited["saved_files"],
                         reused=replay["reused_native_files"],
+                        restored_reused=original_report["reused_native_files"],
                         native_clicks=len(clicks),
                         original_preserved=True,
                     )

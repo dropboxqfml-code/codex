@@ -249,7 +249,10 @@ def native_file_candidates(db, browser, version, url, post, responses):
            FROM native_saved_files WHERE browser=? AND version=? AND post_url=? AND published=?""",
         (browser, version, url, post["published_at"]),
     )
-    known = {tuple(row[:6]): row[6:] for row in rows}
+    known = {}
+    for key, source, order, width, height, mime, name, digest, relative in rows:
+        versions = known.setdefault((key, source, order, width, height, mime), {})
+        versions.setdefault(digest, []).append((name, relative))
     candidates = {}
     for image in post["images"]:
         source = image["display_url"]
@@ -266,25 +269,27 @@ def native_file_candidates(db, browser, version, url, post, responses):
     return candidates
 
 
-def _native_reuse_hold(folder, proof, data):
-    """Return the reason the recorded native file cannot be reused, or None on a match."""
-    name, digest, relative = proof
+def _verified_native_file(folder, versions, data, digest):
+    matches = versions.get(digest)
+    if not matches:
+        return None, "response_changed"
+    if len(matches) != 1:
+        return None, "native_name_ambiguous"
+    name, relative = matches[0]
     if not name or recorded_filename(name, None) != name:
-        return "saved_file_unverified"
-    if hashlib.sha256(data).hexdigest() != digest:
-        return "response_changed"
+        return None, "saved_file_unverified"
     if relative not in (name, f"revision-{digest}/{name}"):
-        return "saved_file_unverified"
+        return None, "saved_file_unverified"
     try:
         target = _relative_path(folder, relative)
         target.stat()
         if _matching_saved_image(target, data, digest) is not None:
-            return None
+            return (name, relative), None
     except FileNotFoundError:
-        return "saved_file_missing"
+        return None, "saved_file_missing"
     except (OSError, ArtifactError):
-        return "saved_file_unverified"
-    return "saved_file_unverified"
+        return None, "saved_file_unverified"
+    return None, "saved_file_unverified"
 
 
 def _publish_collected_file(root, folder, name, data, image, result):
@@ -337,16 +342,18 @@ def collect_images(
                 folder = image_folder(profile, post_id, order)
                 if name is None:
                     status = "name_unresolved"
-                    proof = (native_files or {}).get(key)
-                    if header is None and proof:
-                        if reason := _native_reuse_hold(
-                            root / "saved-images" / folder, proof, data
-                        ):
+                    digest = hashlib.sha256(data).hexdigest()
+                    versions = (native_files or {}).get(key)
+                    if header is None and versions:
+                        record, reason = _verified_native_file(
+                            root / "saved-images" / folder, versions, data, digest
+                        )
+                        if reason:
                             holds = result.setdefault("native_reuse_hold_reasons", {})
                             holds[reason] = holds.get(reason, 0) + 1
                         else:
                             status = "already_saved"
-                            name, digest, relative = proof
+                            name, relative = record
                             result["reused_native_files"] = result.get("reused_native_files", 0) + 1
                 else:
                     publication = {}
@@ -363,7 +370,7 @@ def collect_images(
                     "name_unresolved",
                     "name_format_mismatch",
                 }:
-                    held_digests[key] = hashlib.sha256(data).hexdigest()
+                    held_digests[key] = digest
         except VerificationError:
             status = "invalid_image_bytes"
         except BrowserError:

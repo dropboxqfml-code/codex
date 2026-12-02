@@ -165,20 +165,20 @@ def _recover_image(db, page, ui, target, order, responses, waits, read, result, 
         return outcome, None, None
     proof = None
     if mime:
-        proof = (
-            profile.browser,
-            page.context.browser.version,
-            url,
-            key,
-            published,
-            source,
-            order,
-            width,
-            height,
-            mime,
-            name,
-            digest,
-            relative,
+        proof = dict(
+            browser=profile.browser,
+            version=page.context.browser.version,
+            post_url=url,
+            stable_key=key,
+            published=published,
+            source=source,
+            body_order=order,
+            width=width,
+            height=height,
+            mime=mime,
+            filename=name,
+            sha256=digest,
+            relative_path=relative,
         )
     return outcome, (relative, digest), proof
 
@@ -223,13 +223,26 @@ def _finish_hold(db, scope, target, order, current_order, outcome, record, proof
                WHERE scope=? AND browser=? AND post=? AND stable_key=?""",
             (outcome, *scope, post_id, key),
         )
+        shareable = current_order == order
         if proof is not None:
             db.execute(
                 """INSERT OR REPLACE INTO native_saved_files
                    (browser,version,post_url,stable_key,published,source,body_order,width,height,
-                    mime,filename,sha256,relative_path) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    mime,filename,sha256,relative_path)
+                   VALUES(:browser,:version,:post_url,:stable_key,:published,:source,:body_order,
+                          :width,:height,:mime,:filename,:sha256,:relative_path)""",
                 proof,
             )
+            if shareable:
+                other_name = db.execute(
+                    """SELECT 1 FROM native_saved_files
+                       WHERE browser=:browser AND post_url=:post_url AND version=:version
+                         AND published=:published AND stable_key=:stable_key AND source=:source
+                         AND body_order=:body_order AND width=:width AND height=:height
+                         AND mime=:mime AND sha256=:sha256 AND filename<>:filename LIMIT 1""",
+                    proof,
+                ).fetchone()
+                shareable = other_name is None
         elif outcome in {"body_saved", "already_saved"}:
             db.execute(
                 "DELETE FROM native_saved_files WHERE browser=? AND post_url=? AND stable_key=?",
@@ -238,7 +251,7 @@ def _finish_hold(db, scope, target, order, current_order, outcome, record, proof
         if record is None:
             return 0
         scopes = [scope[0]]
-        if current_order == order:
+        if shareable:
             # Only share the exact file with held discoveries of the same occurrence.
             linked = db.execute(
                 """UPDATE image_collection_results SET outcome='already_saved'

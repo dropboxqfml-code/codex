@@ -1,5 +1,11 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.129 Windows 원본·과거 변경본 복귀 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.129.zip?raw=1)
+
+새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 정상 완료 표시는 313건 통과, 종료 코드 0, `RESULT: PERIOD_NATIVE_ROLLBACK_REUSE`입니다. 실제 Chrome 우클릭 시험은 별도 `TEST_BATCH_NAME_RECOVERY.cmd`로 실행할 수 있습니다. [검증 기록](../image-monitor/docs/validation.md)
+
+alpha.129의 저장·복구·설정·배포 회귀 시험은 Linux에서 171건이 통과했다. Windows 네이티브 메뉴 3건과 CMD 전용 3건은 Linux에서 건너뛰었다. 구버전 DB 이관을 중단한 뒤 여러 연결에서 재시도해 기존 우클릭 기록이 한 건으로 보존되는 것도 확인했다.
+
 [0.5.0-alpha.128 Windows 우클릭 이미지 원본·변경본 보존 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.128.zip?raw=1)
 
 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 정상 완료 표시는 294건 통과, 종료 코드 0, `RESULT: PERIOD_NATIVE_ONLY_EDIT`입니다. 별도 `TEST_BATCH_NAME_RECOVERY.cmd`에서는 실제 Chrome 우클릭 메뉴로 변경본을 저장합니다. [검증 기록](../image-monitor/docs/validation.md)

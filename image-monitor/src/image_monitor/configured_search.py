@@ -126,6 +126,30 @@ class SearchProfile:
         )
 
 
+def _open_native_file_history(db):
+    """Retain complete dialog observations that can distinguish an earlier response."""
+    columns = {c[1]: c[5] for c in db.execute("PRAGMA table_info(native_saved_files)")}
+    # Old releases retained at most one observation per browser, post and image.
+    migrate = bool(columns) and not columns.get("sha256")
+    if migrate:
+        db.execute("ALTER TABLE native_saved_files RENAME TO previous_native_saved_files")
+    db.execute("""CREATE TABLE IF NOT EXISTS native_saved_files (
+        browser TEXT NOT NULL, version TEXT NOT NULL, post_url TEXT NOT NULL,
+        stable_key TEXT NOT NULL, published TEXT NOT NULL, source TEXT NOT NULL,
+        body_order INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
+        mime TEXT NOT NULL, filename TEXT NOT NULL, sha256 TEXT NOT NULL, relative_path TEXT,
+        PRIMARY KEY(browser,post_url,version,published,stable_key,source,body_order,
+                    width,height,mime,sha256,filename)
+    ) WITHOUT ROWID""")
+    if migrate:
+        relative = "relative_path" if "relative_path" in columns else "filename"
+        db.execute(f"""INSERT INTO native_saved_files
+                   SELECT browser,version,post_url,stable_key,published,source,body_order,
+                          width,height,mime,filename,sha256,{relative}
+                   FROM previous_native_saved_files""")
+        db.execute("DROP TABLE previous_native_saved_files")
+
+
 def open_profiles(path):
     db = sqlite3.connect(_plain_path(path))
     db.executescript("""
@@ -168,13 +192,6 @@ def open_profiles(path):
             scope TEXT NOT NULL, post TEXT NOT NULL, stable_key TEXT NOT NULL,
             browser TEXT NOT NULL, body_order INTEGER NOT NULL, relative_path TEXT NOT NULL,
             sha256 TEXT NOT NULL, PRIMARY KEY(scope,post,stable_key,browser)
-        );
-        CREATE TABLE IF NOT EXISTS native_saved_files (
-            browser TEXT NOT NULL, version TEXT NOT NULL, post_url TEXT NOT NULL,
-            stable_key TEXT NOT NULL, published TEXT NOT NULL, source TEXT NOT NULL,
-            body_order INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
-            mime TEXT NOT NULL, filename TEXT NOT NULL, sha256 TEXT NOT NULL, relative_path TEXT,
-            PRIMARY KEY(browser,post_url,stable_key)
         );
         CREATE TABLE IF NOT EXISTS saved_reference_holds (
             scope TEXT NOT NULL, browser TEXT NOT NULL, post TEXT NOT NULL,
@@ -219,9 +236,7 @@ def open_profiles(path):
         outcome_columns = {c[1] for c in db.execute("PRAGMA table_info(image_collection_results)")}
         if "held_sha256" not in outcome_columns:
             db.execute("ALTER TABLE image_collection_results ADD COLUMN held_sha256 TEXT")
-        native_columns = {c[1] for c in db.execute("PRAGMA table_info(native_saved_files)")}
-        if "relative_path" not in native_columns:
-            db.execute("ALTER TABLE native_saved_files ADD COLUMN relative_path TEXT")
+        _open_native_file_history(db)
         # Pre-alpha.127 native saves could have a verified filename and digest but
         # no search-specific receipt. Preserve that base evidence before a new
         # measurement replaces the only native row for the image.
@@ -1657,6 +1672,7 @@ def _native_hold_summary(result):
     reasons = result.get("native_reuse_hold_reasons", {})
     labels = {
         "response_changed": "본문 이미지 내용 변경",
+        "native_name_ambiguous": "같은 이미지 내용에 우클릭 이름 여러 개",
         "saved_file_missing": "저장 파일 없음",
         "saved_file_unverified": "기존 파일 검증 실패",
     }

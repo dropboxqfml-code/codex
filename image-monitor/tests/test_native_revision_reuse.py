@@ -903,15 +903,28 @@ def test_visible_image_suffix_can_be_part_of_the_verified_stem(
     ui.read_image_name.return_value = "photo.png"
     assert check_saved_name(saved)["saved_name_comparison"] == "stem_match"
     assert collect(manual)["native_reuse_hold_reasons"] == {"native_extension_unconfirmed": 1}
+    folder = tmp_path / "saved-images" / recorded_save.image_folder(saved, "17", 1)
+    first = folder / "photo.png.png"
+    stamp = first.stat().st_mtime_ns
     ui.read_image_name.return_value = stored
-    assert recover(manual)["recovery_counts"] == {
-        "already_saved" if stored == "photo.png.png" else "body_saved": 1
-    }
+    if stored == "photo.png":
+        for _ in range(2):
+            result = recover(manual)
+            assert result["recovery_counts"] == {"name_unresolved": 1}, result
+            assert result["possible_hidden_suffixes"] == 1 and "마지막 확장자" in summary_ko(result)
+            assert result["remaining_name_holds"] == 1 and result["linked_name_holds"] == 0
+        assert collect(search_for("여전히 보류"))["native_reuse_hold_reasons"] == {
+            "native_extension_unconfirmed": 1
+        }
+        assert not (folder / stored).exists()
+        ui.read_image_name.return_value = "photo.png.png"
+    assert recover(manual)["recovery_counts"] == {"already_saved": 1}
     assert collect(later)["reused_native_files"] == 1
+    assert list(folder.iterdir()) == [first] and first.stat().st_mtime_ns == stamp
     with closing(open_profiles(tmp_path / "db")) as db:
         assert db.execute(
             "SELECT filename,relative_path FROM native_saved_files WHERE NOT stem_only"
-        ).fetchall() == [(stored, stored)]
+        ).fetchall() == [("photo.png.png", "photo.png.png")]
 
 
 @pytest.mark.parametrize(
@@ -1160,3 +1173,168 @@ def test_recovery_stem_ignores_redirected_bytes(browser, tmp_path, monkeypatch):
         assert all("/final/" + name in hits for name in NAMES)
         assert not result.get("observed_recovery_stems")
         assert db.execute("SELECT count(*) FROM native_saved_files").fetchone() == (0,)
+
+
+@pytest.mark.parametrize(
+    "revision,visible", [(False, "photo.png"), (True, "photo.png"), (True, "sample_%25.jpg")]
+)
+def test_header_receipt_prevents_shorter_recovery_without_a_comparison(
+    tmp_path, local_image_search, revision, visible
+):
+    collect, recover, response, ui = local_image_search
+    base, saved, pending, other = map(search_for, ("원본", "현재", "복구", "다른 보류"))
+    full = visible + ".png"
+    response["headers"]["Content-Disposition"] = f'inline; filename="{full}"'
+    if revision:
+        assert collect(base)["saved_files"] == 1
+        response["body"] = png("green")
+    assert collect(saved)["saved_files"] == 1
+    slot = tmp_path / "saved-images" / recorded_save.image_folder(saved, "17", 1)
+    files = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in slot.rglob("*") if p.is_file()}
+    response["headers"].clear()
+    assert collect(pending)["saved_files"] == 0
+    ui.read_image_name.return_value = visible
+    result = recover(pending)
+    assert result["remaining_name_holds"] == 1 and result["observed_recovery_stems"] == 1
+    assert not result["saved_files"] and not result["linked_name_holds"]
+    assert collect(other)["native_reuse_hold_reasons"] == {"native_extension_unconfirmed": 1}
+    ui.read_image_name.return_value = full
+    confirmed = recover(pending)
+    assert (
+        confirmed["recovery_counts"] == {"already_saved": 1} and confirmed["linked_name_holds"] == 1
+    )
+    replay = collect(search_for("다시 검색"))
+    assert replay["reused_native_files"] == 1 and replay.get("revision_files", 0) == int(revision)
+    assert {
+        p: (p.read_bytes(), p.stat().st_mtime_ns) for p in slot.rglob("*") if p.is_file()
+    } == files
+
+
+@pytest.mark.parametrize("restored", [True, False])
+def test_native_longer_name_keeps_shorter_recovery_on_hold(tmp_path, local_image_search, restored):
+    collect, recover, _, ui = local_image_search
+    saved, pending, later = map(search_for, ("저장", "복구", "재검색"))
+    full = "사진.png.png"
+    ui.read_image_name.return_value = full
+    assert collect(saved)["saved_files"] == 0 and recover(saved)["saved_files"] == 1
+    slot = tmp_path / "saved-images" / recorded_save.image_folder(saved, "17", 1)
+    path = slot / full
+    backup = tmp_path / "backup"
+    path.rename(backup)
+    assert collect(pending)["native_reuse_hold_reasons"] == {"saved_file_missing": 1}
+    if restored:
+        backup.rename(path)
+    ui.read_image_name.return_value = "사진.png"
+    result = recover(pending)
+    assert (
+        result["recovery_counts"] == {"name_unresolved": 1} and result["remaining_name_holds"] == 1
+    )
+    assert not (slot / "사진.png").exists()
+    replay = collect(later)
+    if restored:
+        assert replay["reused_native_files"] == 1
+    else:
+        assert replay["native_reuse_hold_reasons"] == {"saved_file_missing": 1}
+
+
+def test_existing_short_receipt_and_long_header_need_confirmation(
+    tmp_path, local_image_search, check_saved_name
+):
+    collect, recover, response, ui = local_image_search
+    shorter, longer, pending, later = map(
+        search_for, ("기존 짧은 이름", "긴 이름", "재검색", "이후")
+    )
+    ui.read_image_name.return_value = "photo.png"
+    assert collect(shorter)["saved_files"] == 0 and recover(shorter)["saved_files"] == 1
+    assert collect(search_for("긴 이름 발견 전"))["reused_native_files"] == 1
+    response["headers"]["Content-Disposition"] = 'inline; filename="photo.png.png"'
+    assert collect(longer)["saved_files"] == 1
+    response["headers"].clear()
+    slot = tmp_path / "saved-images" / recorded_save.image_folder(shorter, "17", 1)
+    files = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in slot.rglob("*") if p.is_file()}
+    assert {p.name for p in files} == {"photo.png", "photo.png.png"}
+    assert check_saved_name(shorter)["saved_name_comparison"] == "full_match"
+    assert collect(pending)["native_reuse_hold_reasons"] == {"native_extension_unconfirmed": 1}
+    assert recover(pending)["recovery_counts"] == {"name_unresolved": 1}
+    ui.read_image_name.return_value = "photo.png.png"
+    assert recover(pending)["recovery_counts"] == {"already_saved": 1}
+    assert collect(later)["native_reuse_hold_reasons"] == {"native_name_ambiguous": 1}
+    assert {
+        p: (p.read_bytes(), p.stat().st_mtime_ns) for p in slot.rglob("*") if p.is_file()
+    } == files
+
+
+def test_other_revision_can_use_a_complete_short_name(tmp_path, local_image_search):
+    collect, recover, response, ui = local_image_search
+    saved, pending, later = map(search_for, ("저장", "수정", "수정 재검색"))
+    response["headers"]["Content-Disposition"] = 'inline; filename="photo.png.png"'
+    assert collect(saved)["saved_files"] == 1
+    response["headers"].clear()
+    response["body"] = png("orange")
+    assert collect(pending)["saved_files"] == 0
+    ui.read_image_name.return_value = "photo.png"
+    assert recover(pending)["saved_files"] == 1
+    assert collect(later)["reused_native_files"] == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "post",
+        "post_url",
+        "stable_key",
+        "source",
+        "order",
+        "width",
+        "height",
+        "published",
+        "browser",
+        "digest",
+        "path",
+        "header",
+        "decision",
+        "case",
+    ],
+)
+def test_only_matching_header_receipts_explain_a_shorter_field(tmp_path, change):
+    target = ("17", POST, "key", "https://images.example/test.png", 4, 3, "date")
+    with closing(open_profiles(tmp_path / "db")) as db, db:
+        db.execute("INSERT INTO inspected_posts VALUES ('scope','17','date','in_range',1)")
+        db.execute(
+            """INSERT INTO search_body_images VALUES
+            ('scope','17','key',?,1,?,4,3,'time','chrome','header_name','photo.png.png')""",
+            (POST, target[3]),
+        )
+        db.execute(
+            "INSERT INTO saved_response_files VALUES "
+            "('scope','17','key','chrome',1,'revision-digest/photo.png.png','digest')"
+        )
+
+        def observed():
+            return recorded_save.may_hide_saved_extension(
+                db, "chrome", "v", target, 1, "image/png", "photo.png", "digest"
+            )
+
+        assert observed()
+        table, clause = {
+            "post": ("search_body_images", "post='18'"),
+            "post_url": ("search_body_images", "post_url='other'"),
+            "stable_key": ("search_body_images", "stable_key='alias'"),
+            "source": ("search_body_images", "display_url='other'"),
+            "order": ("search_body_images", "body_order=2"),
+            "width": ("search_body_images", "width=5"),
+            "height": ("search_body_images", "height=6"),
+            "published": ("inspected_posts", "published='later'"),
+            "browser": ("search_body_images", "browser='edge'"),
+            "digest": ("saved_response_files", "sha256='other'"),
+            "path": ("saved_response_files", "relative_path='revision-other/photo.png.png'"),
+            "header": ("search_body_images", "response_status='no_usable_name'"),
+            "decision": ("inspected_posts", "decision='out_of_range'"),
+            "case": ("search_body_images", "header_name='Photo.png.png'"),
+        }[change]
+        db.execute(f"UPDATE {table} SET {clause}")
+        if change == "case":
+            db.execute("UPDATE saved_response_files SET relative_path='Photo.png.png'")
+        if change == "digest":
+            db.execute("UPDATE saved_response_files SET relative_path='photo.png.png'")
+        assert not observed()

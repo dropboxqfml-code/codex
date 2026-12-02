@@ -1,5 +1,5 @@
-﻿보류 이미지 저장명 복구에서 확장자를 읽지 못한 경우의 재검색 시험 (0.5.0-alpha.132)
+﻿저장 창에서 마지막 확장자가 숨겨질 때의 중복 파일 방지 시험 (0.5.0-alpha.133)
 
 1. 새 폴더에 압축을 풀고 image-monitor 폴더에서 TEST_PERIOD_RESUME.cmd를 실행하세요. 설치된 Chrome과 임시 DB를 사용하며 직접 클릭할 필요는 없습니다.
-2. 기간 인수 시험의 모의 저장 창에서 기존 파일명과 일치하거나 충돌하는 이름 부분을 제시합니다. 복구 당시 이미지 내용, 다른 검색의 보류 상태, 기존 파일의 보존과 재검색 결과를 검사합니다.
-3. 정상 완료 시 TXT 끝에 Period acceptance: 368/368 passed, 0 skipped, 0 deselected가 나오고 종료 코드 0과 RESULT: PERIOD_RECOVERY_NAME_STEM이 이어집니다. 자동으로 열리는 WINDOWS_TEST_RESULT-…txt를 보내 주세요.
+2. 모의 저장 창에 photo.png가 표시되고 같은 이미지가 photo.png.png로 저장된 경우를 검사합니다. 짧은 이름이 반복되어도 새 파일이 생기지 않고, 전체 이름을 읽은 뒤에는 원본·변경본의 기존 경로와 내용을 확인해 복구합니다.
+3. 정상 완료 시 TXT 끝에 Period acceptance: 389/389 passed, 0 skipped, 0 deselected가 나오고 종료 코드 0과 RESULT: PERIOD_RECOVERY_DOUBLE_EXTENSION이 이어집니다. 자동으로 열리는 WINDOWS_TEST_RESULT-…txt를 보내 주세요.

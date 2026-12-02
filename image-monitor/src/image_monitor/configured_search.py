@@ -1947,6 +1947,10 @@ def summary_ko(result):
         stems = ""
         if observed := result.get("observed_recovery_stems"):
             stems = f" 확장자 미확인 이름 {observed}건을 기록했습니다."
+        if hidden := result.get("possible_hidden_suffixes"):
+            stems += (
+                f" {hidden}장은 기존 파일명의 마지막 확장자가 숨겨졌을 수 있어 복구를 보류했습니다."
+            )
         if conflicts := result.get("conflicting_recovery_stems"):
             stems += f" 이름이 충돌한 {conflicts}장은 다음 검색에서도 자동 재사용을 보류합니다."
         missing = (

@@ -26,6 +26,7 @@ from image_monitor.recorded_save import (
     displayed_responses,
     file_write_status,
     image_folder,
+    may_hide_saved_extension,
     publish_response,
     record_native_name,
     recorded_filename,
@@ -146,7 +147,21 @@ def _recover_image(db, page, ui, target, order, responses, waits, read, result, 
         return "body_response_unavailable" if name else "name_unresolved", None, None
     mime = direct_image_mime(source, responses) if payload[1] is None else None
     digest = hashlib.sha256(payload[0]).hexdigest()
-    if not name:
+    hidden_suffix = (
+        mime
+        and name == suggested
+        and may_hide_saved_extension(
+            db,
+            profile.browser,
+            page.context.browser.version,
+            target,
+            order,
+            mime,
+            suggested,
+            digest,
+        )
+    )
+    if not name or hidden_suffix:
         if mime:
             # This identifies the displayed response, even if the held search saw older bytes.
             # A partial name has no saved path and cannot complete a hold.
@@ -163,6 +178,8 @@ def _recover_image(db, page, ui, target, order, responses, waits, read, result, 
                     stem_only=True,
                 )
             result["observed_recovery_stems"] = result.get("observed_recovery_stems", 0) + 1
+            if hidden_suffix:
+                result["possible_hidden_suffixes"] = result.get("possible_hidden_suffixes", 0) + 1
             if conflict:
                 result["conflicting_recovery_stems"] = (
                     result.get("conflicting_recovery_stems", 0) + 1
@@ -504,6 +521,7 @@ def recover_names(
         "unavailable_posts",
         "focus_resumptions",
         "observed_recovery_stems",
+        "possible_hidden_suffixes",
         "conflicting_recovery_stems",
     ):
         if any(key in turn for turn in turns.values()):

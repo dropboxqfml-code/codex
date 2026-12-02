@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.132**이다. alpha.131 사용자 Windows 시험은 353건 모두 통과했다. 저장명 복구에서 확장자를 확인하지 못해도 검증한 본문 이미지의 표시 이름을 기록한다. [alpha.132 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.132.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.133**이다. alpha.132 사용자 Windows 시험은 368건 모두 통과했다. 복구 창에 표시된 이름이 같은 이미지의 긴 파일명에서 마지막 확장자를 뺀 값이면 짧은 이름으로 새 파일을 만드는 일을 보류한다. [alpha.133 시험 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.133.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.132 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.133 시험과 새 세션의 첫 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -60,6 +60,7 @@
 | alpha.130 | 대조에서 확인한 우클릭 이름을 응답별로 기록한다. 다른 이름이 관찰되면 해당 바이트의 자동 재사용을 보류하고, 실제 저장 경로는 복구 시 확인한다. |
 | alpha.131 | 저장 창의 확장자를 확정할 수 없으면 표시된 부분을 기록한다. 기존 저장 이름과 맞으면 경로와 바이트를 재검증하고, 모순되거나 전체 이름이 없으면 자동 재사용을 보류한다. |
 | alpha.132 | 보류 복구 중 읽은 이름 부분을 현재 직접 응답의 내용과 연결한다. 이름 충돌은 후속 검색에 반영하고, 전체 이름을 확인하지 못한 복구는 계속 보류한다. |
+| alpha.133 | 같은 직접 응답의 우클릭 관찰 및 헤더로 저장한 경로와 표시 이름을 대조한다. 마지막 확장자가 숨겨졌을 수 있으면 짧은 이름의 새 저장과 해당 이름의 자동 재사용을 보류한다. |
 
 표에서 실사이트로 명시한 결과와 Windows의 로컬 시험 게시글 결과는 시험 대상이 다르다. 특히 Chrome·Edge의 로컬 이미지 이름 일치만으로 모든 갤러리 이미지의 실사이트 일치를 보장할 수 없다.
 
@@ -75,12 +76,12 @@
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 현재 Windows 인수 시험은 임시 DB와 로컬 시험 글을 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
 
-## alpha.132 시험과 새 세션의 첫 작업
+## alpha.133 시험과 새 세션의 첫 작업
 
-1. **alpha.131 사용자 Windows 결과.** `WINDOWS_TEST_RESULT-19861-8571.txt`에서 661.25초에 353건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_NATIVE_HIDDEN_EXTENSION`을 확인했다.
-2. **복구에서 읽은 이름 부분.** 파일명 헤더가 없는 직접 응답의 바이트를 읽을 수 있고 본문 순번·주소·크기가 일치할 때 현재 바이트의 SHA-256에 이름 부분을 기록한다. 저장 파일을 만들거나 다른 검색의 보류를 완료하는 데에는 전체 이름이 필요하다. 같은 내용의 기존 이름과 충돌하면 다음 검색에서 자동 재사용을 보류한다. [검증 기록](validation.md)
-3. **Windows 인수.** 새 ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 정상 완료 표시는 `368/368 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_RECOVERY_NAME_STEM`이다. 기간 인수의 저장 창은 모의 입력을 사용한다. [회귀 시험](../tests/test_native_revision_reuse.py)
-4. **다음 조사.** 전체 이름을 확정할 수 없던 복구를 다시 시도할 때 저장 창에 `photo.png`가 나타나고, 같은 이미지의 기존 파일명이 `photo.png.png`인 경우를 조사한다. 대조에서 확인한 이름과 경로가 복구에서도 두 이름을 구분할 근거가 되는지 점검한다.
+1. **alpha.132 사용자 Windows 결과.** `WINDOWS_TEST_RESULT-29031-10769.txt`에서 700.93초에 368건 통과, 건너뜀·선택 해제 0건, 종료 코드 0, `RESULT: PERIOD_RECOVERY_NAME_STEM`을 확인했다.
+2. **이중 확장자 복구.** 같은 게시물의 같은 본문 이미지와 SHA-256에 `photo.png.png`가 확인돼 있으면 `photo.png`가 두 번 표시돼도 전체 이름을 확정할 수 없다. 파일명 헤더로 저장한 경로도 이 판단에 사용한다. 전체 이름을 확인하면 파일 내용과 저장 경로를 다시 검증한다. [검증 기록](validation.md)
+3. **Windows 인수.** 새 ZIP의 `TEST_PERIOD_RESUME.cmd`를 실행한다. 정상 완료 표시는 `389/389 passed, 0 skipped, 0 deselected`, 종료 코드 0, `RESULT: PERIOD_RECOVERY_DOUBLE_EXTENSION`이다. 기간 인수의 저장 창은 모의 입력을 사용한다. [회귀 시험](../tests/test_native_revision_reuse.py)
+4. **다음 조사.** Windows CI에서 이미지 열 장짜리 글의 자동 감시 시험이 간헐적으로 검사 시한을 넘긴다. alpha.132 첫 시도에서는 7번째 이미지 로딩이 끝나지 않았고 뒤의 3장은 검사 시한이 소진됐다. 같은 커밋의 재시도에서 전경·저장 단계는 통과했다. 로컬 시험 글을 이용해 스크롤·디코드의 개별 소요 시간과 남은 검사 시간을 구분한 뒤 재현 조건을 좁힌다. [Windows 실행](https://github.com/dropboxqfml-code/codex/actions/runs/46950611743)
 
 새 세션에 전달할 문장 — **“dropboxqfml-code/codex의 artifacts/image-monitor-native-probe-20261114 브랜치에서 image-monitor/docs/session-handoff.ko.md를 먼저 읽고, 첨부한 최신 Windows TXT를 대조해 이어서 개발해.”**
 

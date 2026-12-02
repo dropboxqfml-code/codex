@@ -90,9 +90,9 @@ goto new_log
 
 :period_resume_arguments
 if not "%~2"=="" exit /b 2
-set "CHECK_LABEL=Chrome filename reuse after held-image recovery reads a partial dialog name"
+set "CHECK_LABEL=Chrome recovery when a visible image suffix may be part of a longer filename"
 set "PERIOD_RESUME=1"
-set "WATCH_RESULT=PERIOD_RECOVERY_NAME_STEM"
+set "WATCH_RESULT=PERIOD_RECOVERY_DOUBLE_EXTENSION"
 set "WATCH_EXIT_CODE="
 goto new_log
 

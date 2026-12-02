@@ -322,6 +322,7 @@ def _inspect_reference(
             compare_saved_file,
             displayed_responses,
             image_folder,
+            may_hide_saved_extension,
             record_native_name,
             recorded_filename,
             saved_response_record,
@@ -380,8 +381,20 @@ def _inspect_reference(
                 mime = direct_image_mime(source, responses) if current_header is None else None
                 if result["status"] == "saved_name_checked" and mime:
                     name = recorded_filename(suggested, ui.browser_suggested_extension)
-                    # "photo.png" can be the visible stem of the verified "photo.png.png".
-                    if name == suggested and result["saved_name_comparison"] == "stem_match":
+                    digest = hashlib.sha256(data).hexdigest()
+                    if name == suggested and (
+                        result["saved_name_comparison"] == "stem_match"
+                        or may_hide_saved_extension(
+                            db,
+                            profile.browser,
+                            page.context.browser.version,
+                            target,
+                            order,
+                            mime,
+                            suggested,
+                            digest,
+                        )
+                    ):
                         name = None
                     if name or usable_native_stem(suggested):
                         with db:
@@ -393,7 +406,7 @@ def _inspect_reference(
                                 order,
                                 mime,
                                 name or suggested,
-                                hashlib.sha256(data).hexdigest(),
+                                digest,
                                 stem_only=name is None,
                             )
                         if ambiguous:

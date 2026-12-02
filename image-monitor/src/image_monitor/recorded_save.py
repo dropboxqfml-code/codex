@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
+from typing import NamedTuple
 from urllib.parse import urldefrag
 
 from image_monitor import PUBLIC_VERSION
@@ -275,12 +276,10 @@ def _native_names_conflict(observations):
     )
 
 
-def record_native_name(
-    db, browser, version, target, order, mime, name, digest, *, relative=None, stem_only=False
-):
-    """Record a dialog observation and check the names known for this exact response."""
-    _, url, key, source, width, height, published = target
-    evidence = dict(
+def _native_response_key(browser, version, target, order, mime, digest):
+    post, url, key, source, width, height, published = target
+    return dict(
+        post=post,
         browser=browser,
         version=version,
         url=url,
@@ -291,8 +290,59 @@ def record_native_name(
         published=published,
         body_order=order,
         mime=mime,
-        name=name,
         digest=digest,
+    )
+
+
+def _native_observations(db, evidence):
+    return db.execute(
+        """SELECT filename,stem_only FROM native_saved_files
+           WHERE browser=:browser AND post_url=:url AND version=:version
+             AND published=:published AND stable_key=:key AND source=:source
+             AND body_order=:body_order AND width=:width AND height=:height
+             AND mime=:mime AND sha256=:digest""",
+        evidence,
+    )
+
+
+def _header_stems(db, browser, post_id, url, published, key=None):
+    # A saved response header is an alternative explanation of the field text,
+    # not evidence that the dialog supplied the header's complete filename.
+    receipts = db.execute(
+        """SELECT DISTINCT i.stable_key,i.display_url,i.body_order,i.width,i.height,
+                           f.sha256,i.header_name
+           FROM search_body_images i
+           JOIN saved_response_files f USING(scope,post,stable_key,browser,body_order)
+           JOIN inspected_posts p USING(scope,post)
+           WHERE i.browser=? AND i.post=? AND i.post_url=? AND p.published=?
+             AND p.decision='in_range' AND i.response_status='header_name'
+             AND (? IS NULL OR i.stable_key=?)
+             AND f.relative_path IN (i.header_name,
+                                     'revision-' || f.sha256 || '/' || i.header_name)""",
+        (browser, post_id, url, published, key, key),
+    )
+    return {(*identity, PureWindowsPath(leaf).stem) for *identity, leaf in receipts}
+
+
+def may_hide_saved_extension(db, browser, version, target, order, mime, name, digest):
+    """Check whether this field text could omit the suffix of an observed name."""
+    evidence = _native_response_key(browser, version, target, order, mime, digest)
+    for observed, stem_only in _native_observations(db, evidence):
+        if (observed if stem_only else PureWindowsPath(observed).stem) == name:
+            return True
+    post_id, url, key, source, width, height, published = target
+    return (key, source, order, width, height, digest, name) in _header_stems(
+        db, browser, post_id, url, published, key
+    )
+
+
+def record_native_name(
+    db, browser, version, target, order, mime, name, digest, *, relative=None, stem_only=False
+):
+    """Record a dialog observation and check the names known for this exact response."""
+    evidence = _native_response_key(browser, version, target, order, mime, digest)
+    evidence.update(
+        name=name,
         relative=relative,
         comparison_only=int(relative is None),
         stem_only=int(stem_only),
@@ -310,16 +360,14 @@ def record_native_name(
                   OR (native_saved_files.stem_only=1 AND excluded.stem_only=0)""",
         evidence,
     )
-    return _native_names_conflict(
-        db.execute(
-            """SELECT filename,stem_only FROM native_saved_files
-               WHERE browser=:browser AND post_url=:url AND version=:version
-                 AND published=:published AND stable_key=:key AND source=:source
-                 AND body_order=:body_order AND width=:width AND height=:height
-                 AND mime=:mime AND sha256=:digest""",
-            evidence,
-        )
-    )
+    return _native_names_conflict(_native_observations(db, evidence))
+
+
+class _NativeFile(NamedTuple):
+    name: str
+    relative: str | None
+    stem_only: bool
+    may_hide_header_suffix: bool
 
 
 def native_file_candidates(db, browser, version, url, post, responses):
@@ -328,11 +376,23 @@ def native_file_candidates(db, browser, version, url, post, responses):
                   CASE WHEN comparison_only=0 THEN COALESCE(relative_path, filename) END, stem_only
            FROM native_saved_files WHERE browser=? AND version=? AND post_url=? AND published=?""",
         (browser, version, url, post["published_at"]),
+    ).fetchall()
+    if not rows:
+        return {}
+    stems = _header_stems(
+        db,
+        browser,
+        post.get("post_id") or validate_post_url(url)["post_id"],
+        url,
+        post["published_at"],
     )
     known = {}
     for key, source, order, width, height, mime, name, digest, relative, stem_only in rows:
         versions = known.setdefault((key, source, order, width, height, mime), {})
-        versions.setdefault(digest, []).append((name, relative, stem_only))
+        possible_stem = (key, source, order, width, height, digest, name) in stems
+        versions.setdefault(digest, []).append(
+            _NativeFile(name, relative, stem_only, possible_stem)
+        )
     candidates = {}
     for image in post["images"]:
         source = image["display_url"]
@@ -353,12 +413,12 @@ def _verified_native_file(folder, versions, data, digest):
     matches = versions.get(digest)
     if not matches:
         return None, "response_changed"
-    if _native_names_conflict((name, stem_only) for name, _, stem_only in matches):
+    if _native_names_conflict((item.name, item.stem_only) for item in matches):
         return None, "native_name_ambiguous"
-    complete = next(((name, path) for name, path, stem_only in matches if not stem_only), None)
-    if complete is None:
+    complete = next((item for item in matches if not item.stem_only), None)
+    if complete is None or complete.may_hide_header_suffix:
         return None, "native_extension_unconfirmed"
-    name, relative = complete
+    name, relative = complete.name, complete.relative
     if not name or recorded_filename(name, None) != name:
         return None, "saved_file_unverified"
     if relative is None:

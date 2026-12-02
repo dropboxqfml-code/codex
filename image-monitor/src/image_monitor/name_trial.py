@@ -320,6 +320,7 @@ def _inspect_reference(
             compare_saved_file,
             displayed_responses,
             image_folder,
+            saved_response_record,
         )
 
     result["stage"] = "post"
@@ -366,6 +367,7 @@ def _inspect_reference(
                         folder,
                         data,
                         suggested,
+                        record=saved_response_record(db, profile, post_id, target[2], order),
                         recorded_header=recorded_header,
                         current_header=current_header,
                     )

@@ -90,9 +90,9 @@ goto new_log
 
 :period_resume_arguments
 if not "%~2"=="" exit /b 2
-set "CHECK_LABEL=Chrome fixed-period shared post image retry"
+set "CHECK_LABEL=Chrome fixed-period image retry after a post edit"
 set "PERIOD_RESUME=1"
-set "WATCH_RESULT=PERIOD_SHARED_IMAGE_RETRY"
+set "WATCH_RESULT=PERIOD_EDITED_IMAGE_RETRY"
 set "WATCH_EXIT_CODE="
 goto new_log
 
@@ -768,8 +768,8 @@ goto finish_watch_result
 
 :start_period_resume
 echo Checking current and historical searches and fixed-period resume in background Chrome...
->>"%LOG_FILE%" echo STAGE: period_shared_image_retry
-"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python scripts\period_acceptance.py -v -s tests/test_period_resume.py tests/test_period_scan.py::test_period_search_pages tests/test_period_scan.py::test_period_gallery_pager tests/test_period_empty.py tests/test_since_history.py tests/test_period_recheck.py tests/test_period_subject_rows.py tests/test_date_position.py tests/test_configured_search.py::test_configured_form_in_a_real_browser[date-position-action] tests/test_date_position_resume.py tests/test_configured_search.py::test_configured_form_in_a_real_browser[date-resume-action] tests/test_date_position_days.py tests/test_date_position_empty.py tests/test_date_position_single.py tests/test_date_position_unlisted.py tests/test_date_position_backlog.py tests/test_date_position_subset.py tests/test_date_position_latest_pages.py tests/test_date_position_dated_pages.py tests/test_long_date_verification.py tests/test_date_group_edge.py tests/test_date_group_end.py tests/test_date_lookup_recovery.py tests/test_date_alternating_positions.py tests/test_date_shared_image_retry.py >>"%LOG_FILE%" 2>&1
+>>"%LOG_FILE%" echo STAGE: period_edited_image_retry
+"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python scripts\period_acceptance.py -v -s tests/test_period_resume.py tests/test_period_scan.py::test_period_search_pages tests/test_period_scan.py::test_period_gallery_pager tests/test_period_empty.py tests/test_since_history.py tests/test_period_recheck.py tests/test_period_subject_rows.py tests/test_date_position.py tests/test_configured_search.py::test_configured_form_in_a_real_browser[date-position-action] tests/test_date_position_resume.py tests/test_configured_search.py::test_configured_form_in_a_real_browser[date-resume-action] tests/test_date_position_days.py tests/test_date_position_empty.py tests/test_date_position_single.py tests/test_date_position_unlisted.py tests/test_date_position_backlog.py tests/test_date_position_subset.py tests/test_date_position_latest_pages.py tests/test_date_position_dated_pages.py tests/test_long_date_verification.py tests/test_date_group_edge.py tests/test_date_group_end.py tests/test_date_lookup_recovery.py tests/test_date_alternating_positions.py tests/test_date_shared_image_retry.py tests/test_date_edited_images.py >>"%LOG_FILE%" 2>&1
 set "WATCH_EXIT_CODE=%ERRORLEVEL%"
 >>"%LOG_FILE%" echo Period acceptance exit code: %WATCH_EXIT_CODE%
 goto finish_watch_result

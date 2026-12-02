@@ -347,7 +347,7 @@ def monitor(
                 report["picture_priority_saved_files"] += post["saved_files"]
         if reasons := turn.get("excluded_image_reasons"):
             report.setdefault("excluded_image_reasons", Counter()).update(reasons)
-        for field in ("response_deferred_posts", "date_deferred_posts"):
+        for field in ("response_deferred_posts", "date_deferred_posts", "revision_files"):
             if count := turn.get(field):
                 report[field] = report.get(field, 0) + count
         if count := turn.get("image_deferred_posts"):

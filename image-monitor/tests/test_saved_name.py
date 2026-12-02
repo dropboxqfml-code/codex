@@ -47,7 +47,9 @@ def add_saved_reference(db, scope, post_id, observed, *, order=1):
     return url
 
 
-def exercise_saved_name(tmp_path, monkeypatch, session, *, current_header=None, fallback=False):
+def exercise_saved_name(
+    tmp_path, monkeypatch, session, *, current_header=None, fallback=False, revision=False
+):
     clock = Clock()
     profile = SearchProfile.parse(DEFAULTS)
     scope = profile.identity()
@@ -61,11 +63,27 @@ def exercise_saved_name(tmp_path, monkeypatch, session, *, current_header=None, 
         image = dict(
             body_order=1, display_url=source, stable_key=key, natural_width=4, natural_height=3
         )
+        records = {}
+        if revision:
+            slot = tmp_path / "saved-images" / "normal-comic_new6" / "post-17" / "image-1"
+            slot.mkdir(parents=True)
+            (slot / leaf).write_bytes(data + b"old")
         outcomes = collect_images(
-            profile, "17", [image], lambda _: (data, leaf), tmp_path, {"saved_files": 0}
+            profile,
+            "17",
+            [image],
+            lambda _: (data, leaf),
+            tmp_path,
+            {"saved_files": 0},
+            file_records=records,
         )
         assert outcomes == {key: "body_saved"}
         with db:
+            if revision:
+                db.execute(
+                    "INSERT INTO saved_response_files VALUES(?,?,?,?,?,?,?)",
+                    (scope, "17", key, "chrome", *records[key]),
+                )
             db.execute(
                 "INSERT INTO inspected_posts VALUES (?,?,?,?,?)",
                 (scope, "17", "2026-11-14T10:20:30+09:00", "in_range", 1),
@@ -158,7 +176,11 @@ def exercise_saved_name(tmp_path, monkeypatch, session, *, current_header=None, 
         assert leaf not in json.dumps(result) and "수집 당시" in summary_ko(result)
         assert db.execute("SELECT count(*) FROM image_name_checks").fetchone()[0] == 0
         files = [p for p in (tmp_path / "saved-images").rglob("*") if p.is_file()]
-        assert len(files) == 1 and files[0].name == leaf and files[0].read_bytes() == data
+        if revision:
+            assert len(files) == 2 and (slot / leaf).read_bytes() == data + b"old"
+            assert (slot / records[key][1]).read_bytes() == data
+        else:
+            assert len(files) == 1 and files[0].name == leaf and files[0].read_bytes() == data
         return result["saved_name_comparison"]
 
 

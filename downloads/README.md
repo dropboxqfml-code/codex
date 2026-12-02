@@ -1,5 +1,11 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.126 Windows 원문 수정 후 이미지 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.126.zip?raw=1)
+
+새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 이미지 일부를 저장한 뒤 원문의 순서나 내용이 바뀌어도 기존 파일을 보존하고 현재 파일을 구분하는지 검사합니다. 정상 완료 표시는 267건 통과, 종료 코드 0, `RESULT: PERIOD_EDITED_IMAGE_RETRY`입니다. [검증 기록](../image-monitor/docs/validation.md)
+
+alpha.126 ZIP을 새 폴더에 풀어 Linux Chromium에서 실행한 인수 시험은 785.40초에 267건 모두 통과했다. 건너뜀과 선택 해제는 0건이었다. 별도 회귀 시험은 352건이 통과했고 Windows CMD 전용 3건은 Linux에서 건너뛰었다.
+
 [0.5.0-alpha.125 Windows 공통 글 이미지 재시도 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.125.zip?raw=1)
 
 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 날짜 조회 중 이미지를 일부 저장한 글이 다른 검색 위치에 다시 나와도 예약 시각을 지키고 남은 파일을 저장하는지 확인합니다. 정상 완료 표시는 256건 통과, 종료 코드 0, `RESULT: PERIOD_SHARED_IMAGE_RETRY`입니다. [검증 기록](../image-monitor/docs/validation.md)

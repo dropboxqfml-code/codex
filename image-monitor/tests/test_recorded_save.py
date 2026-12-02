@@ -57,7 +57,8 @@ def test_save_publication_preserves_conflict_and_checks_format(tmp_path):
     assert target.read_bytes() == b"existing"
 
 
-def test_generic_response_uses_previous_mismatching_native_name_once(browser, tmp_path):
+@pytest.mark.parametrize("revision", [False, True])
+def test_generic_response_uses_previous_mismatching_native_name_once(browser, tmp_path, revision):
     profile = SearchProfile.parse(DEFAULTS)
     scope = profile.identity()
     url = "https://gall.dcinside.com/board/view/?id=comic_new6&no=17"
@@ -112,20 +113,41 @@ def test_generic_response_uses_previous_mismatching_native_name_once(browser, tm
                     "different",
                 ),
             )
+        slot = tmp_path / "saved-images" / "normal-comic_new6" / "post-17" / "image-1"
+        name = "원하는 이름.PNG"
+        folder = slot
+        if revision:
+            digest = hashlib.sha256(png).hexdigest()
+            folder = slot / ("revision-" + digest)
+            slot.mkdir(parents=True)
+            (slot / name).write_bytes(png + b"old")
+            with db:
+                db.execute(
+                    "INSERT INTO saved_response_files VALUES(?,?,?,?,?,?,?)",
+                    (scope, "17", key, "chrome", 1, f"revision-{digest}/{name}", digest),
+                )
         report = run()
         assert report["status"] == "body_saved", report
         assert (
             report["saved_files"] == 1 and report["detail_pages"] == 1 and report["list_pages"] == 0
         )
         assert hits.count(image_path) == 1
-        outputs = list((tmp_path / "saved-images").rglob("*.PNG"))
-        assert len(outputs) == 1 and outputs[0].name == "원하는 이름.PNG"
-        assert outputs[0].read_bytes() == png
+        assert (folder / name).read_bytes() == png
+        if revision:
+            assert (slot / name).read_bytes() == png + b"old"
+        else:
+            assert list(slot.rglob("*.PNG")) == [folder / name]
         assert "원하는 이름" not in json.dumps(report, ensure_ascii=False)
         clock += timedelta(minutes=2)
         again = run()
         assert again["status"] == "already_saved" and again["saved_files"] == 0
         clock += timedelta(minutes=2)
+        if revision:
+            assets[image_path] = ("application/octet-stream", png + b"edited")
+            assert run()["status"] == "reference_changed"
+            assert (folder / name).read_bytes() == png
+            assets[image_path] = ("application/octet-stream", png)
+            clock += timedelta(minutes=2)
         with db:
             db.execute("UPDATE search_body_images SET width=5")
         assert run()["status"] == "reference_changed"

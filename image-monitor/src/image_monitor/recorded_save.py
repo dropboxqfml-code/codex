@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urldefrag
 
 from image_monitor import PUBLIC_VERSION
-from image_monitor.artifact_files import ArtifactError, _plain_path, _publish
+from image_monitor.artifact_files import ArtifactError, _plain_path, _publish, _relative_path
 from image_monitor.configured_search import INTERVAL, set_due, visit
 from image_monitor.dcinside import inspect_post, validate_post_url
 from image_monitor.image_responses import direct_image_mime, disposition_name, usable_name
@@ -159,7 +159,12 @@ def publish_response(root, folder, name, data, width, height, result):
         if _plain_path(target).exists():
             # A second collector may have published the same response during staging.
             return "already_saved" if _matching_saved_image(target, data) else "save_name_conflict"
-        _publish(staged, target, verified.to_dict())
+        try:
+            _publish(staged, target, verified.to_dict())
+        except (ArtifactError, FileExistsError) as error:
+            if isinstance(error, ArtifactError) and str(error) != "destination_exists":
+                raise
+            return "already_saved" if _matching_saved_image(target, data) else "save_name_conflict"
         result["saved_files"] = result.get("saved_files", 0) + 1
         return "body_saved"
 
@@ -174,25 +179,45 @@ def _compare_response_names(left, right):
     return "match" if left == right else "different"
 
 
-def compare_saved_file(folder, data, suggested, *, recorded_header=None, current_header=None):
-    """Compare the native field with the on-disk name only for byte-identical images."""
+def saved_response_record(db, profile, post, key, order):
+    return db.execute(
+        "SELECT relative_path,sha256 FROM saved_response_files"
+        " WHERE scope=? AND post=? AND stable_key=? AND browser=? AND body_order=?",
+        (profile.identity(), post, key, profile.browser, order),
+    ).fetchone()
+
+
+def compare_saved_file(
+    folder, data, suggested, *, recorded_header=None, current_header=None, record=None
+):
+    """Compare the native field with the verified file for this recorded image."""
+    digest = hashlib.sha256(data).hexdigest()
     try:
-        entries = (
-            entry
-            for entry in _plain_path(folder).iterdir()
-            if entry.suffix.lower() in SUFFIX_FORMAT
-        )
-        path = next(entries, None)
-        if path is None:
-            return {"status": "saved_file_missing"}
-        if next(entries, None) is not None:
-            return {"status": "saved_file_ambiguous"}
+        if record is not None:
+            relative, recorded_digest = record
+            if recorded_digest != digest:
+                return {"status": "saved_bytes_changed"}
+            path = _relative_path(folder, relative)
+            if not any(p.name == path.name for p in path.parent.iterdir()):
+                return {"status": "saved_file_missing"}
+        else:
+            # Older and native-only records identify a folder, not a specific file.
+            entries = (
+                entry
+                for entry in _plain_path(folder).iterdir()
+                if entry.suffix.lower() in SUFFIX_FORMAT
+            )
+            path = next(entries, None)
+            if path is None:
+                return {"status": "saved_file_missing"}
+            if next(entries, None) is not None:
+                return {"status": "saved_file_ambiguous"}
         verified = verify_image(_plain_path(path), writer_finished=True, max_bytes=MAX_BYTES)
     except FileNotFoundError:
         return {"status": "saved_file_missing"}
     except (ArtifactError, OSError, VerificationError):
         return {"status": "saved_file_unverified"}
-    if verified.sha256 != hashlib.sha256(data).hexdigest():
+    if verified.sha256 != digest:
         return {"status": "saved_bytes_changed"}
     if path.name == suggested:
         comparison = "full_match"
@@ -259,7 +284,29 @@ def _native_reuse_hold(folder, proof, data):
     return "saved_file_unverified"
 
 
-def collect_images(profile, post_id, images, read, root, result, *, native_files=None):
+def _publish_collected_file(root, folder, name, data, image, result):
+    # A post edit can give a different response the same name in the same body
+    # slot. Keep the original and make replays of each version deterministic.
+    digest = hashlib.sha256(data).hexdigest()
+    revision = Path("revision-" + digest)
+    slot = _plain_path(root / folder)
+    versioned = _plain_path(slot / revision / name).exists() or (
+        slot.is_dir()
+        and not _plain_path(slot / name).exists()
+        and any(entry.suffix.lower() in SUFFIX_FORMAT for entry in slot.iterdir())
+    )
+    relative = revision / name if versioned else Path(name)
+    dimensions = (image["natural_width"], image["natural_height"])
+    status = publish_response(root, folder / relative.parent, name, data, *dimensions, result)
+    if status == "save_name_conflict" and not versioned:
+        relative = revision / name
+        status = publish_response(root, folder / revision, name, data, *dimensions, result)
+    return status, relative.as_posix(), digest
+
+
+def collect_images(
+    profile, post_id, images, read, root, result, *, native_files=None, file_records=None
+):
     """Publish eligible images independently. Return the result for each inventory entry."""
     from playwright.sync_api import Error as BrowserError
 
@@ -288,18 +335,23 @@ def collect_images(profile, post_id, images, read, root, result, *, native_files
                         else:
                             status = "already_saved"
                             result["reused_native_files"] = result.get("reused_native_files", 0) + 1
+                            if file_records is not None:
+                                file_records[image["stable_key"]] = (image["body_order"], *proof)
                 else:
                     folder = image_folder(profile, post_id, image["body_order"])
                     publication = {}
-                    status = publish_response(
-                        root / "saved-images",
-                        folder,
-                        name,
-                        data,
-                        image["natural_width"],
-                        image["natural_height"],
-                        publication,
+                    status, relative, digest = _publish_collected_file(
+                        root / "saved-images", folder, name, data, image, publication
                     )
+                    if status in {"body_saved", "already_saved"}:
+                        if file_records is not None:
+                            file_records[image["stable_key"]] = (
+                                image["body_order"],
+                                relative,
+                                digest,
+                            )
+                        if relative != name:
+                            result["revision_files"] = result.get("revision_files", 0) + 1
                     result["saved_files"] += publication.get("saved_files", 0)
         except VerificationError:
             status = "invalid_image_bytes"
@@ -369,7 +421,8 @@ def run_recorded_save(
             result["detail_pages"] = 1
             try:
                 post = inspect_post(page, expected_url=url, observed_at=now())
-                if not matching_recorded_image(post, key, source, width, height, stamp):
+                image = matching_recorded_image(post, key, source, width, height, stamp)
+                if not image or image["body_order"] != order:
                     return result | {"status": "reference_changed"}
                 result["stage"] = "image_response"
                 payload = read(source)
@@ -383,9 +436,15 @@ def run_recorded_save(
             result["header_comparison"] = "full_match" if header_name == name else "different"
         result["stage"] = "verify_and_save"
         folder = image_folder(profile, post_id, order)
-        status = publish_response(
-            work_root / "saved-images", folder, name, data, width, height, result
-        )
+        save_root = work_root / "saved-images"
+        if record := saved_response_record(db, profile, post_id, key, order):
+            relative, digest = record
+            if digest != hashlib.sha256(data).hexdigest():
+                return result | {"status": "reference_changed"}
+            if Path(relative).name == name:
+                target = _relative_path(save_root / folder, relative)
+                folder = target.parent.relative_to(save_root.absolute())
+        status = publish_response(save_root, folder, name, data, width, height, result)
         return result | {"stage": "complete", "status": status}
     except VerificationError:
         return result | {"status": "invalid_image_bytes"}

@@ -163,6 +163,11 @@ def open_profiles(path):
             scope TEXT NOT NULL, post TEXT NOT NULL, stable_key TEXT NOT NULL,
             browser TEXT NOT NULL, outcome TEXT NOT NULL, PRIMARY KEY(scope,post,stable_key,browser)
         );
+        CREATE TABLE IF NOT EXISTS saved_response_files (
+            scope TEXT NOT NULL, post TEXT NOT NULL, stable_key TEXT NOT NULL,
+            browser TEXT NOT NULL, body_order INTEGER NOT NULL, relative_path TEXT NOT NULL,
+            sha256 TEXT NOT NULL, PRIMARY KEY(scope,post,stable_key,browser)
+        );
         CREATE TABLE IF NOT EXISTS native_saved_files (
             browser TEXT NOT NULL, version TEXT NOT NULL, post_url TEXT NOT NULL,
             stable_key TEXT NOT NULL, published TEXT NOT NULL, source TEXT NOT NULL,
@@ -1170,6 +1175,7 @@ def _collect_candidates(
             "observed_image_responses",
             "response_filename_hints",
             "reused_native_files",
+            "revision_files",
         ):
             if field in turn:
                 result[field] = result.get(field, 0) + turn[field]
@@ -1247,6 +1253,7 @@ def _inspect_candidate(
         result["queue_wait_seconds"] = max(0, int(now().timestamp()) - row[0])
     collector = nullcontext()
     outcomes = {}
+    file_records = {}
     if collect_root is not None:
         from image_monitor.recorded_save import (
             collect_images,
@@ -1345,6 +1352,7 @@ def _inspect_candidate(
                     read,
                     collect_root,
                     result,
+                    file_records=file_records,
                     native_files=native_file_candidates(
                         db, profile.browser, page.context.browser.version, expected, post, responses
                     ),
@@ -1398,6 +1406,8 @@ def _inspect_candidate(
         return result | {"status": "disk_full"}
     if "file_write_failed" in outcomes.values():
         return result | {"status": "collection_retry"}
+    if "save_name_conflict" in outcomes.values():
+        return result | {"status": "save_name_conflict"}
     if "body_response_unavailable" in outcomes.values():
         return result | {"status": "image_response_pending"}
     images = post["images"] if decision == "in_range" else []
@@ -1441,6 +1451,14 @@ def _inspect_candidate(
             [
                 (key, post_id, stable, profile.browser, outcome)
                 for stable, outcome in outcomes.items()
+            ],
+        )
+        db.executemany(
+            "INSERT OR REPLACE INTO saved_response_files"
+            "(scope,post,stable_key,browser,body_order,relative_path,sha256) VALUES(?,?,?,?,?,?,?)",
+            [
+                (key, post_id, stable, profile.browser, *record)
+                for stable, record in file_records.items()
             ],
         )
         removed = db.execute(
@@ -1961,6 +1979,8 @@ def summary_ko(result):
                 text += (
                     " 첫 쪽의 글이 모두 감시 시작 전이어서 그 쪽을 이번 감시의 기준으로 삼았습니다."
                 )
+        if count := result.get("revision_files"):
+            text += f" 현재 본문 이미지 {count}장은 해당 순번의 revision- 하위 폴더에 있습니다."
         if unresolved := result["image_save_counts"].get("name_unresolved", 0):
             text += f" 파일명을 확정하지 못해 보류한 이미지 {unresolved}장."
         if result.get("missing_post_outcomes"):
@@ -2135,6 +2155,8 @@ def summary_ko(result):
         parts.append(
             f"새로 저장 {result['saved_files']}장, 기존 파일 {existing}장, 보류 {deferred}장."
         )
+    if count := result.get("revision_files"):
+        parts.append(f"현재 본문 이미지 {count}장은 해당 순번의 revision- 하위 폴더에 있습니다.")
     if result["status"] in {"body_saved", "already_saved"} or result.get("saved_files"):
         parts.append(r"저장 폴더는 %LOCALAPPDATA%\ImageMonitorSearch\saved-images 입니다.")
     if result.get("focus_resume") == "resumed":

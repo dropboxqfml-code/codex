@@ -1944,6 +1944,11 @@ def summary_ko(result):
         )
         linked = result.get("linked_name_holds", 0)
         shared = f" 다른 검색 조건의 보류 기록 {linked}건도 완료했습니다." if linked else ""
+        stems = ""
+        if observed := result.get("observed_recovery_stems"):
+            stems = f" 확장자 미확인 이름 {observed}건을 기록했습니다."
+        if conflicts := result.get("conflicting_recovery_stems"):
+            stems += f" 이름이 충돌한 {conflicts}장은 다음 검색에서도 자동 재사용을 보류합니다."
         missing = (
             f"원문을 열 수 없는 글 {result['unavailable_posts']}건에서 "
             f"이름 보류 {counts['post_unavailable']}장 제외, "
@@ -1954,7 +1959,7 @@ def summary_ko(result):
             f"{messages[result['status']]} 이번에 새로 저장 {result['saved_files']}장, "
             f"기존 파일 확인 {counts.get('already_saved', 0)}장, "
             f"{missing}이 검색에 남은 이름 보류 {result['remaining_name_holds']}장."
-            f"{excluded}{stop}{shared}{revisions}"
+            f"{excluded}{stop}{shared}{revisions}{stems}"
         )
     if "monitor_cycles" in result:
         reason = (

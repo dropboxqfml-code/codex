@@ -146,6 +146,16 @@ def exercise_batch(tmp_path, monkeypatch, open_browser, case):
         assert sessions == 1
         selected = [row["post"] for row in first["batch_posts"]]
         assert selected == [post for post, _ in visits]
+        if case == "partial_names":
+            assert selected == POSTS[:3] and first["status"] == "recovery_batch_checked"
+            assert first["observed_recovery_stems"] == 2
+            assert first["saved_files"] == 1 and first["remaining_name_holds"] == 3
+            assert "확장자 미확인 이름 2건" in summary_ko(first)
+            saved = fingerprint("19")
+            after = run()
+            assert after["saved_files"] == 3 and after["remaining_name_holds"] == 0
+            assert not after.get("observed_recovery_stems") and fingerprint("19") == saved
+            return
         if case == "server_wait":
             assert selected == POSTS[:2] and first["status"] == "server_wait"
             assert first["saved_files"] == 1 and first["remaining_name_holds"] == 3
@@ -212,16 +222,27 @@ def exercise_batch(tmp_path, monkeypatch, open_browser, case):
 
 
 @pytest.mark.parametrize(
-    "case", ["normal", "unresolved", "server_wait", "deleted", "locked", "overlap"]
+    "case", ["normal", "unresolved", "server_wait", "deleted", "locked", "overlap", "partial_names"]
 )
 def test_batch_name_recovery(browser, tmp_path, monkeypatch, case):
+    hidden = set(POSTS[:2]) if case == "partial_names" else set()
+
     @contextmanager
     def open_browser(*_):
         with browser.new_context() as ctx:
             page = ctx.new_page()
             page.add_init_script("document.addEventListener('contextmenu', e=>e.preventDefault())")
             ui = MagicMock(spec=WindowsUI)
-            ui.read_image_name.side_effect = lambda: IMAGES[POSTS.index(page.url.split("-")[-1])][1]
+
+            def dialog_name():
+                post = page.url.split("-")[-1]
+                leaf = IMAGES[POSTS.index(post)][1]
+                if post in hidden:
+                    hidden.remove(post)
+                    return leaf.rsplit(".", 1)[0]
+                return leaf
+
+            ui.read_image_name.side_effect = dialog_name
             yield page, lambda: ui
 
     exercise_batch(tmp_path, monkeypatch, open_browser, case)

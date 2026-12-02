@@ -116,5 +116,5 @@ def test_period_cmd_verdict(tmp_path, selector, code):
     lines = log.read_text("utf-8").splitlines()
     assert f"Period acceptance exit code: {code}" in lines
     verdict = "STOPPED - " if code else ""
-    assert lines[-1] == f"RESULT: {verdict}PERIOD_NATIVE_HIDDEN_EXTENSION"
+    assert lines[-1] == f"RESULT: {verdict}PERIOD_RECOVERY_NAME_STEM"
     assert result.stdout.splitlines().count(f'OPEN_RESULT="{log}"') == 1

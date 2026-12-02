@@ -7,9 +7,11 @@ from unittest.mock import MagicMock
 import pytest
 from test_configured_search import Clock
 from test_date_edited_images import png
-from test_late_name_reuse import POST
+from test_late_name_reuse import NAMES, POST
+from test_name_trial import LocalPage
 from test_search_backlog import Panel, seed
 from test_search_list import browser as browser
+from test_windows_post_pipeline import fixture_assets, serve_fixtures
 
 from image_monitor import name_recovery, name_trial, recorded_save
 from image_monitor.configured_search import (
@@ -942,3 +944,219 @@ def test_partial_observations_wait_for_a_complete_name(tmp_path, fields, conflic
             )
             == conflict
         )
+
+
+@pytest.mark.parametrize("display,conflict", [("원본.v2", False), ("다른이름", True)])
+def test_recovery_stem_affects_next_search(tmp_path, local_image_search, display, conflict):
+    collect, recover, response, ui = local_image_search
+    saved, pending, waiting, later = map(search_for, ("저장", "복구", "대기", "다음"))
+    ui.read_image_name.return_value = "원본.v2.png"
+    assert collect(saved)["saved_files"] == 0 and recover(saved)["saved_files"] == 1
+    slot = tmp_path / "saved-images" / recorded_save.image_folder(saved, "17", 1)
+    path = slot / "원본.v2.png"
+    backup = tmp_path / "backup"
+    path.rename(backup)
+    for profile in (pending, waiting):
+        assert collect(profile)["native_reuse_hold_reasons"] == {"saved_file_missing": 1}
+    backup.rename(path)
+    stamp = path.stat().st_mtime_ns
+    ui.read_image_name.return_value = display
+    for _ in range(2):
+        result = recover(pending)
+        assert result["recovery_counts"] == {"name_unresolved": 1}, result
+        assert result["saved_files"] == result["linked_name_holds"] == 0
+        assert result["remaining_name_holds"] == 1
+    replay = collect(later)
+    if conflict:
+        assert replay["native_reuse_hold_reasons"] == {"native_name_ambiguous": 1}, replay
+    else:
+        assert replay["reused_native_files"] == 1
+    assert list(slot.iterdir()) == [path]
+    assert path.stat().st_mtime_ns == stamp and path.read_bytes() == response["body"]
+    with closing(open_profiles(tmp_path / "db")) as db:
+        assert db.execute(
+            "SELECT filename,relative_path FROM native_saved_files WHERE stem_only"
+        ).fetchall() == [(display, None)]
+        for profile in (waiting, pending):
+            assert db.execute(
+                "SELECT outcome,held_sha256 FROM image_collection_results WHERE scope=?",
+                (profile.identity(),),
+            ).fetchone() == ("name_unresolved", hashlib.sha256(response["body"]).hexdigest())
+
+
+def test_recovery_stem_uses_live_revision_instead_of_held_digest(tmp_path, local_image_search):
+    collect, recover, response, ui = local_image_search
+    saved, pending, restored, revised = map(
+        search_for, ("저장", "변경본 보류", "원본 복귀", "변경본 재검색")
+    )
+    ui.read_image_name.return_value = "original.png"
+    assert collect(saved)["saved_files"] == 0 and recover(saved)["saved_files"] == 1
+    original = response["body"]
+    changed = response["body"] = png("green")
+    assert collect(pending)["native_reuse_hold_reasons"] == {"response_changed": 1}
+    response["body"] = original
+    ui.read_image_name.return_value = "another"
+    result = recover(pending)
+    assert result["conflicting_recovery_stems"] == 1 and result["remaining_name_holds"] == 1
+    assert collect(restored)["native_reuse_hold_reasons"] == {"native_name_ambiguous": 1}
+    response["body"] = changed
+    assert collect(revised)["native_reuse_hold_reasons"] == {"response_changed": 1}
+    with closing(open_profiles(tmp_path / "db")) as db:
+        assert db.execute(
+            "SELECT sha256,relative_path FROM native_saved_files WHERE stem_only"
+        ).fetchone() == (hashlib.sha256(original).hexdigest(), None)
+        assert db.execute(
+            "SELECT held_sha256 FROM image_collection_results WHERE scope=?", (pending.identity(),)
+        ).fetchone() == (hashlib.sha256(changed).hexdigest(),)
+    ui.read_image_name.return_value = "original.png"
+    assert recover(pending)["revision_files"] == 1
+    assert collect(search_for("변경본 재사용"))["reused_native_files"] == 1
+
+
+@pytest.mark.parametrize("full,conflict", [("photo.v2.png", False), ("photo.png", True)])
+def test_recovery_stem_before_any_saved_file(tmp_path, local_image_search, full, conflict):
+    collect, recover, _, ui = local_image_search
+    pending, waiting, later = map(search_for, ("첫 보류", "다음 보류", "재검색"))
+    assert collect(pending)["image_save_counts"] == {"name_unresolved": 1}
+    ui.read_image_name.return_value = "photo.v2"
+    result = recover(pending)
+    assert result["observed_recovery_stems"] == 1
+    assert "확장자 미확인" in summary_ko(result) and "photo.v2" not in str(result)
+    assert result["saved_files"] == 0 and not (tmp_path / "saved-images").exists()
+    assert collect(waiting)["native_reuse_hold_reasons"] == {"native_extension_unconfirmed": 1}
+    ui.read_image_name.return_value = full
+    fixed = recover(pending)
+    assert fixed["saved_files"] == 1 and fixed["linked_name_holds"] == int(not conflict)
+    check = collect(later)
+    if conflict:
+        assert check["native_reuse_hold_reasons"] == {"native_name_ambiguous": 1}
+    else:
+        assert check["reused_native_files"] == 1
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "header",
+        "disposition",
+        "missing_body",
+        "read_error",
+        "payload_header",
+        "wrong_order",
+        "reserved",
+        "path",
+    ],
+)
+def test_recovery_stem_requires_a_usable_direct_response(
+    tmp_path, local_image_search, monkeypatch, case
+):
+    collect, recover, response, ui = local_image_search
+    pending, later = map(search_for, ("보류", "새 검색"))
+    assert collect(pending)["image_save_counts"] == {"name_unresolved": 1}
+    ui.read_image_name.return_value = {"path": "dir/invalid", "reserved": "NUL"}.get(case, "view")
+    if case in {"header", "disposition"}:
+        response["headers"]["Content-Disposition"] = (
+            'inline; filename="new.png"' if case == "header" else "inline"
+        )
+    if case == "wrong_order":
+        with closing(open_profiles(tmp_path / "db")) as db, db:
+            db.execute("UPDATE search_body_images SET body_order=2")
+    if case in {"missing_body", "read_error", "payload_header"}:
+
+        @contextmanager
+        def unavailable(*_):
+            def read(_):
+                if case == "read_error":
+                    raise name_recovery.BrowserError("response expired")
+                return (response["body"], "header.png") if case == "payload_header" else None
+
+            yield read
+
+        monkeypatch.setattr(name_recovery, "displayed_responses", unavailable)
+    result = recover(pending)
+    expected = "reference_changed" if case == "wrong_order" else "name_unresolved"
+    assert result["recovery_counts"] == {expected: 1} and result["remaining_name_holds"] == 1
+    assert not result.get("observed_recovery_stems") and not (tmp_path / "saved-images").exists()
+    with closing(open_profiles(tmp_path / "db")) as db:
+        assert db.execute("SELECT count(*) FROM native_saved_files").fetchone() == (0,)
+    response["headers"].clear()
+    replay = collect(later)
+    assert replay["saved_files"] == 0 and not replay.get("native_reuse_hold_reasons")
+
+
+def test_recovery_stem_retries_after_checkpoint_error(tmp_path, local_image_search, monkeypatch):
+    import sqlite3
+
+    collect, recover, _, ui = local_image_search
+    pending = search_for("중단")
+    assert collect(pending)["image_save_counts"] == {"name_unresolved": 1}
+    ui.read_image_name.return_value = "partial"
+    persist = name_recovery.record_native_name
+
+    def interrupted(*args, **kwargs):
+        persist(*args, **kwargs)
+        error = sqlite3.OperationalError("injected storage failure")
+        error.sqlite_errorcode = sqlite3.SQLITE_FULL
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setattr(name_recovery, "record_native_name", interrupted)
+        result = recover(pending)
+    assert result["status"] == "disk_full" and result["storage_stop_image_order"] == 1
+    assert result["remaining_name_holds"] == 1 and not result.get("observed_recovery_stems")
+    with closing(open_profiles(tmp_path / "db")) as db:
+        assert db.execute("SELECT count(*) FROM native_saved_files").fetchone() == (0,)
+    assert recover(pending)["observed_recovery_stems"] == 1
+    assert collect(search_for("재개 후"))["native_reuse_hold_reasons"] == {
+        "native_extension_unconfirmed": 1
+    }
+
+
+def test_recovery_stem_ignores_redirected_bytes(browser, tmp_path, monkeypatch):
+    profile = search_for("리디렉션")
+    clock = Clock()
+    assets = fixture_assets("보류 이미지 시험")
+    for leaf in NAMES:
+        assets["/final/" + leaf] = assets["/" + leaf]
+    ui = MagicMock(spec=WindowsUI)
+    ui.read_image_name.return_value = "partial"
+    with serve_fixtures(assets) as (origin, hits), closing(open_profiles(tmp_path / "db")) as db:
+        with browser.new_context() as ctx:
+            seed(db, profile, clock.now(), ["17"])
+            collected = collect_backlog(
+                db,
+                profile,
+                LocalPage(ctx.new_page(), POST, origin),
+                tmp_path,
+                Panel(clock),
+                now=clock.now,
+            )
+            assert collected["image_save_counts"] == {"name_unresolved": 3}
+
+        @contextmanager
+        def redirected(*_):
+            with browser.new_context() as ctx:
+                page = ctx.new_page()
+                page.add_init_script(
+                    "document.addEventListener('contextmenu', e=>e.preventDefault())"
+                )
+                page.route(
+                    origin + "/render-*",
+                    lambda route: route.fulfill(
+                        status=302,
+                        headers={"Location": "/final/" + route.request.url.rsplit("/", 1)[1]},
+                    ),
+                )
+                yield LocalPage(page, POST, origin), lambda: ui
+
+        monkeypatch.setattr(name_recovery, "reference_browser", redirected)
+        result = name_recovery.recover_names(
+            db, profile, None, tmp_path, now=clock.now, sleep=clock.sleep
+        )
+        assert (
+            result["recovery_counts"] == {"name_unresolved": 3}
+            and ui.read_image_name.call_count == 3
+        )
+        assert all("/final/" + name in hits for name in NAMES)
+        assert not result.get("observed_recovery_stems")
+        assert db.execute("SELECT count(*) FROM native_saved_files").fetchone() == (0,)

@@ -29,6 +29,7 @@ from image_monitor.recorded_save import (
     publish_response,
     record_native_name,
     recorded_filename,
+    usable_native_stem,
 )
 from image_monitor.validation import VerificationError, verify_image
 
@@ -132,22 +133,45 @@ def _recover_image(db, page, ui, target, order, responses, waits, read, result, 
         raise
     if measurement is None:
         return "reference_changed", None, None
-    name = recorded_filename(measurement[0], ui.browser_suggested_extension)
-    if not name:
+    suggested = measurement[0]
+    name = recorded_filename(suggested, ui.browser_suggested_extension)
+    if not name and not (usable_native_stem(suggested) and direct_image_mime(source, responses)):
         return "name_unresolved", None, None
     result["stage"] = "image_response"
     try:
         payload = read(source)
     except BrowserError:
-        return "body_response_unavailable", None, None
+        payload = None
     if payload is None:
-        return "body_response_unavailable", None, None
-    result["stage"] = "verify_and_save"
+        return "body_response_unavailable" if name else "name_unresolved", None, None
     mime = direct_image_mime(source, responses) if payload[1] is None else None
+    digest = hashlib.sha256(payload[0]).hexdigest()
+    if not name:
+        if mime:
+            # This identifies the displayed response, even if the held search saw older bytes.
+            # A partial name has no saved path and cannot complete a hold.
+            with db:
+                conflict = record_native_name(
+                    db,
+                    profile.browser,
+                    page.context.browser.version,
+                    target,
+                    order,
+                    mime,
+                    suggested,
+                    digest,
+                    stem_only=True,
+                )
+            result["observed_recovery_stems"] = result.get("observed_recovery_stems", 0) + 1
+            if conflict:
+                result["conflicting_recovery_stems"] = (
+                    result.get("conflicting_recovery_stems", 0) + 1
+                )
+        return "name_unresolved", None, None
+    result["stage"] = "verify_and_save"
     try:
         save_root = root / "saved-images"
         folder = image_folder(profile, post, order)
-        digest = hashlib.sha256(payload[0]).hexdigest()
         relative = _native_save_path(
             db, save_root / folder, target, order, profile.browser, name, digest, mime
         )
@@ -328,15 +352,15 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                 # that occurrence before saving it with the normal filename rules.
                 reason, current_order = exclusions.get((target[6], order, target[3]), (None, order))
                 record = proof = None
-                if reason and current_order is None:
-                    # Preserve the outcome already recorded for post link cards in older DBs.
-                    outcome = (
-                        "excluded_link_preview"
-                        if reason == "post_link_preview"
-                        else f"excluded_{reason}"
-                    )
-                else:
-                    try:
+                try:
+                    if reason and current_order is None:
+                        # Preserve the outcome already recorded for post link cards in older DBs.
+                        outcome = (
+                            "excluded_link_preview"
+                            if reason == "post_link_preview"
+                            else f"excluded_{reason}"
+                        )
+                    else:
                         if ui is None:
                             ui = bind()
                         outcome, record, proof = _recover_image(
@@ -353,30 +377,30 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                             root,
                             now,
                         )
-                    except (NativeDesktopUnavailable, NativeFocusError) as error:
-                        if isinstance(error, NativeDesktopUnavailable):
-                            result["focus_stop_reason"] = "desktop_unavailable"
-                        elif result.get("focus_resume") == "timed_out":
-                            result["focus_stop_reason"] = "resume_timeout"
-                        result["focus_stop_post"] = post_id
-                        result["focus_stop_image_order"] = current_order or order
-                        result["focus_unattempted_images"] = len(targets) - index - 1
-                        return "recovery_focus_interrupted"
-                if outcome in {"body_saved", "already_saved"} or outcome.startswith("excluded_"):
-                    try:
+                    if outcome in {"body_saved", "already_saved"} or outcome.startswith(
+                        "excluded_"
+                    ):
                         linked = _finish_hold(
                             db, scope, target, order, current_order, outcome, record, proof
                         )
-                    except sqlite3.Error as error:
-                        if getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_FULL:
-                            raise
-                        result["storage_checkpoint_error"] = "SQLITE_FULL"
-                        outcome = "disk_full"
-                    else:
                         result["remaining_name_holds"] -= 1
                         result["linked_name_holds"] += linked
                         if record and "/" in record[0]:
                             result["revision_files"] = result.get("revision_files", 0) + 1
+                except (NativeDesktopUnavailable, NativeFocusError) as error:
+                    if isinstance(error, NativeDesktopUnavailable):
+                        result["focus_stop_reason"] = "desktop_unavailable"
+                    elif result.get("focus_resume") == "timed_out":
+                        result["focus_stop_reason"] = "resume_timeout"
+                    result["focus_stop_post"] = post_id
+                    result["focus_stop_image_order"] = current_order or order
+                    result["focus_unattempted_images"] = len(targets) - index - 1
+                    return "recovery_focus_interrupted"
+                except sqlite3.Error as error:
+                    if getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_FULL:
+                        raise
+                    result["storage_checkpoint_error"] = "SQLITE_FULL"
+                    outcome = "disk_full"
                 counts[outcome] = counts.get(outcome, 0) + 1
                 if outcome == "disk_full":
                     result["storage_stop_image_order"] = current_order or order
@@ -479,6 +503,8 @@ def recover_names(
         "linked_name_holds",
         "unavailable_posts",
         "focus_resumptions",
+        "observed_recovery_stems",
+        "conflicting_recovery_stems",
     ):
         if any(key in turn for turn in turns.values()):
             summary[key] = sum(turn.get(key, 0) for turn in turns.values())

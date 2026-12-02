@@ -1,5 +1,11 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.132 Windows 보류 복구 후 파일명 재사용 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.132.zip?raw=1)
+
+새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 정상 완료 표시는 368건 통과, 종료 코드 0, `RESULT: PERIOD_RECOVERY_NAME_STEM`입니다. [검증 기록](../image-monitor/docs/validation.md)
+
+저장·복구·설정·배포 관련 Linux 회귀 시험은 224건이 통과했다. 실제 Windows 메뉴 또는 CMD가 필요한 6건은 Linux에서 건너뛰었다. SQLite 용량 제한에 걸린 복구를 다시 실행한 별도 시험에서도 파일을 만들지 않고 이름 부분만 한 건 기록했다.
+
 [0.5.0-alpha.131 Windows 확장자 숨김 파일명 대조 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.131.zip?raw=1)
 
 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 정상 완료 표시는 353건 통과, 종료 코드 0, `RESULT: PERIOD_NATIVE_HIDDEN_EXTENSION`입니다. [검증 기록](../image-monitor/docs/validation.md)

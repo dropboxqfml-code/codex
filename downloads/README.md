@@ -1,5 +1,11 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.120 Windows 긴 날짜 조회 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.120.zip?raw=1)
+
+새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 날짜 조회 4~10쪽의 중지·재개, 서버 대기, 페이지 변경, 기존 기록 보존을 확인합니다. 정상 완료 표시는 204건 통과, 종료 코드 0, `RESULT: PERIOD_LONG_DATE_RESUME`입니다. [검증 기록](../image-monitor/docs/validation.md)
+
+alpha.120 ZIP을 새 폴더에 풀어 실행한 Linux Chromium 인수 시험은 443.80초에 204건 모두 통과했다. 건너뜀과 선택 해제는 0건이었다. 추가 회귀 시험은 280건이 통과했고 Windows CMD 전용 3건은 Linux에서 건너뛰었다. 실사이트에서 재생한 71쪽 구간은 별도의 ‘다음 검색’이 있는 형태였고, 전체 번호가 보이는 4·10쪽 대조는 로컬 브라우저 시험으로 확인했다.
+
 [0.5.0-alpha.119 Windows 여러 쪽짜리 날짜 조회 재개 시험 다운로드](image-monitor-windows-test-0.5.0-alpha.119.zip?raw=1)
 
 새 폴더에 풀고 `image-monitor/TEST_PERIOD_RESUME.cmd`를 실행하세요. 여러 쪽인 날짜 조회를 중지 후 다시 열어, 앞서 읽은 글과 링크를 재확인하고 다음 조사일로 이동하는지 검사합니다. 정상 완료 표시는 189건 통과, 종료 코드 0, `RESULT: PERIOD_DATED_PAGES_WALK`입니다. [검증 기록](../image-monitor/docs/validation.md)

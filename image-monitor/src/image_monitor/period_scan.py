@@ -191,20 +191,30 @@ def _valid_join(snapshots, shared, stamps):
     return (
         count < min(len(previous), len(current))
         and previous[-count:] == current[:count]
-        and not (len(snapshots) > 1 and shared & snapshots[0].keys())
+        and not any(shared & earlier.keys() for earlier in snapshots[:-1])
     )
 
 
-def _latest_urls(listing):
+def _latest_urls(listing, *, long_date=False):
     if listing["search_pos"] is not None:
         return []
-    return [listing["url"]] if _single_page_posts(listing) else _numbered_urls(listing)
+    urls = [listing["url"]] if _single_page_posts(listing) else _numbered_urls(listing)
+    return urls if long_date or len(urls) <= 3 else []
+
+
+def _merge_pages(pages):
+    merged = {}
+    for index, stamps in enumerate(pages):
+        if not stamps or not _valid_join(pages[:index], merged.keys() & stamps.keys(), stamps):
+            return {}
+        merged.update(stamps)
+    return merged
 
 
 def _recheck_dated_pages(landing, proofs, read, result):
     urls = _numbered_urls(landing)
     total = len(urls)
-    if not total or len(proofs) != total or landing["page"] != total:
+    if not 2 <= total <= 3 or len(proofs) != total or landing["page"] != total:
         return {}
     snapshots = []
     for index in reversed(range(total)):
@@ -216,13 +226,9 @@ def _recheck_dated_pages(landing, proofs, read, result):
             result["dated_page_changed"] = index + 1
             return {}
         snapshots.append(stamps)
-    snapshots.reverse()
-    dated = {}
-    for index, stamps in enumerate(snapshots):
-        if not _valid_join(snapshots[:index], dated.keys() & stamps.keys(), stamps):
-            return {}
-        dated.update(stamps)
-    result["dated_rechecked_pages"] = list(range(total, 0, -1))
+    dated = _merge_pages(snapshots[::-1])
+    if dated:
+        result["dated_rechecked_pages"] = list(range(total, 0, -1))
     return dated
 
 
@@ -280,6 +286,97 @@ def _compare_latest_pages(head, landing, day, proofs, read, result):
     if has_overlap:
         result["latest_overlap_verified"] = True
     return True
+
+
+def _replace_date_checkpoint(db, scope, day, key, saved, replacement):
+    with db:
+        if not _remove_checkpoint(db, key, saved):
+            return False
+        return db.execute(
+            "INSERT OR IGNORE INTO period_scan_progress"
+            "(scope,page,search_pos,boundary,previous_windows)"
+            " SELECT ?,?,?,?,? WHERE EXISTS"
+            " (SELECT 1 FROM period_lookup_days WHERE scope=? AND lookup_day=?)",
+            (key, *replacement, scope, day),
+        ).rowcount
+
+
+def _verify_long_date(db, profile, day, head, saved, checkpoint, read, stopped, limit, result):
+    """Resume verified list reads without repeating a full gallery window in one turn."""
+    key = _lookup_progress_key(profile, day)
+    total, position, _, history = saved
+    state = checkpoint["verification"]
+    proofs = checkpoint["dated_page_proofs"]
+    dated_urls = [
+        build_list_url(
+            profile.kind, profile.gallery, profile.keyword, n, position, search_type=profile.search
+        )
+        for n in range(1, total + 1)
+    ]
+    latest_urls = _latest_urls(head, long_date=True)
+    dated, latest = state["dated_reverse"], state["latest"]
+    if _page_proof(latest_urls, _post_times(head)) != state["head_proof"]:
+        with db:
+            _remove_checkpoint(db, key, saved)
+        return result | {"status": "period_restart"}
+
+    def next_page():
+        if len(dated) < total:
+            return "dated_reverse", total - len(dated)
+        if len(latest) < len(latest_urls):
+            return "latest", len(latest) + 1
+        return "latest_reverse", len(latest_urls) - state["latest_checked"]
+
+    for _ in range(limit):
+        if stopped():
+            return result | {"status": "cancelled"}
+        phase, number = next_page()
+        urls = dated_urls if phase == "dated_reverse" else latest_urls
+        listing = read(urls[number - 1])
+        if listing is None:
+            return result
+        stamps = _post_times(listing)
+        valid = bool(stamps)
+        if phase == "dated_reverse":
+            valid = (
+                valid
+                and _numbered_urls(listing) == urls
+                and _page_proof(urls, stamps) == proofs[number - 1]
+            )
+            dated.append(stamps)
+        else:
+            valid = valid and _latest_urls(listing, long_date=True) == urls
+            if phase == "latest":
+                latest.append(stamps)
+            else:
+                valid = valid and list(stamps.items()) == list(latest[number - 1].items())
+                state["latest_checked"] += 1
+        # Check both complete sets before spending requests on the final reverse pass.
+        if (
+            valid
+            and len(dated) == total
+            and len(latest) == len(latest_urls)
+            and not state["latest_checked"]
+        ):
+            landed = _merge_pages(dated[::-1])
+            combined = _merge_pages(latest)
+            valid = any(t[:10] == day for t in landed.values()) and landed == {
+                post: t for post, t in combined.items() if t[:10] <= day
+            }
+        if stopped():
+            return result | {"status": "cancelled"}
+        result.setdefault("verification_reads", []).append([phase, number])
+        if not valid or state["latest_checked"] == len(latest_urls):
+            with db:
+                removed = _remove_checkpoint(db, key, saved)
+                if valid and removed:
+                    result.update(_advance_lookup_day(db, profile, day, "long_numbered_pages"))
+            return result | {"status": "period_unconfirmed" if valid else "period_restart"}
+        replacement = (total, position, json.dumps(checkpoint), history)
+        if not _replace_date_checkpoint(db, profile.identity(), day, key, saved, replacement):
+            return result | {"status": "period_restart"}
+        saved = replacement
+    return result | {"status": "period_page_limit", "verification_next": next_page()}
 
 
 def _date_window_end(listing, lookup_head=None, lookup_day=None):
@@ -362,9 +459,18 @@ def scan_date_pages(
         search_pos=date_position,
         search_type=profile.search,
     )
+
+    def read_comparison_page(target):
+        panel.update("날짜 조회 결과와 최신 목록을 대조 중")
+        observed = _read_list(db, profile, page, target, result, now, panel.wait, panel.stopped)
+        if observed is not None:
+            result["list_pages"] += 1
+        return observed
+
     if saved and date_position is not None and saved[1] != date_position:
         with db:
-            db.execute("DELETE FROM period_scan_progress WHERE scope=?", (progress_key,))
+            if not _remove_checkpoint(db, progress_key, saved):
+                return result | {"status": "period_restart"}
         saved = None
         result["date_position_changed"] = True
     previous_windows = []
@@ -373,6 +479,24 @@ def scan_date_pages(
     if saved:
         number, position, boundary_json, history = saved
         checkpoint = json.loads(boundary_json)
+        if (
+            date_position is not None
+            and lookup_head
+            and isinstance(checkpoint, dict)
+            and "verification" in checkpoint
+        ):
+            return _verify_long_date(
+                db,
+                profile,
+                lookup_day,
+                lookup_head,
+                saved,
+                checkpoint,
+                read_comparison_page,
+                panel.stopped,
+                page_limit,
+                result,
+            )
         if isinstance(checkpoint, dict) and "recheck_after_utc" in checkpoint:
             # On expiry retrace the whole route. Intermediate windows may have changed.
             result["rechecking_from_head"] = True
@@ -487,16 +611,31 @@ def scan_date_pages(
             # A stale window may still queue rows but cannot advance another active date.
             end_reason = _date_window_end(listing, lookup_head, lookup_day) if lookup_day else None
             if not end_reason and lookup_head and lookup_day:
-
-                def read_comparison_page(target):
-                    panel.update("날짜 조회 결과와 최신 목록을 대조 중")
-                    observed = _read_list(
-                        db, profile, page, target, result, now, panel.wait, panel.stopped
-                    )
-                    if observed is not None:
-                        result["list_pages"] += 1
-                    return observed
-
+                if len(dated_proofs) >= 4:
+                    latest_urls = _latest_urls(lookup_head, long_date=True)
+                    first = _post_times(lookup_head)
+                    if head_proof := _page_proof(latest_urls, first):
+                        state = dict(
+                            head_proof=head_proof,
+                            dated_reverse=[],
+                            latest=[first],
+                            latest_checked=0,
+                        )
+                        progress = dict(dated_page_proofs=dated_proofs, verification=state)
+                        replacement = (
+                            number,
+                            position,
+                            json.dumps(progress),
+                            json.dumps(previous_windows),
+                        )
+                        if not _replace_date_checkpoint(
+                            db, scope, lookup_day, progress_key, saved, replacement
+                        ):
+                            return result | {"status": "period_restart"}
+                        return result | {
+                            "status": "period_page_limit",
+                            "verification_next": ("dated_reverse", number),
+                        }
                 matched = _compare_latest_pages(
                     lookup_head, listing, lookup_day, dated_proofs, read_comparison_page, result
                 )
@@ -541,13 +680,20 @@ def scan_date_pages(
             break
         # Queue commits precede this checkpoint. A crash between them replays
         # the same page without advancing beyond any uncommitted candidates.
-        saved = (number, position, json.dumps(progress), json.dumps(previous_windows))
-        with db:
-            db.execute(
-                "INSERT OR REPLACE INTO period_scan_progress"
-                "(scope,page,search_pos,boundary,previous_windows) VALUES(?,?,?,?,?)",
-                (progress_key, *saved),
-            )
+        replacement = (number, position, json.dumps(progress), json.dumps(previous_windows))
+        if date_position is not None and lookup_day:
+            if not _replace_date_checkpoint(
+                db, scope, lookup_day, progress_key, saved, replacement
+            ):
+                return result | {"status": "period_restart"}
+        else:
+            with db:
+                db.execute(
+                    "INSERT OR REPLACE INTO period_scan_progress"
+                    "(scope,page,search_pos,boundary,previous_windows) VALUES(?,?,?,?,?)",
+                    (progress_key, *replacement),
+                )
+        saved = replacement
         if successor is None:
             result["status"] = "period_unconfirmed"
             break

@@ -1045,7 +1045,7 @@ LIST_DOM_JS = r"""(options) => {
       selected.rows.length===selected.tableRows.length;
    if(plainTable && n===1 && ownedLinks.length===0)periodNavigation.single_page=true;
    const controls=[...pager.group.children];
-   if(plainTable && controls.length>=2 && controls.length<=3 &&
+   if(plainTable && controls.length>=2 && controls.length<=10 &&
       controls.every((el,i)=>i+1===n ? el===marker :
        el.matches('a[href]') && !el.childElementCount && text(el,32)===String(i+1)))
     periodNavigation.numbered_pages=controls.length;

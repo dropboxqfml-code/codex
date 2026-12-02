@@ -1693,6 +1693,10 @@ def summary_ko(result):
                     if progress.get("latest_overlap_verified"):
                         text += "최신 목록을 역순으로 다시 읽어 쪽 사이의 중복을 확인했습니다. "
                     text += "최신 목록 전체에서 조사일까지의 글번호와 작성 시각이 일치합니다. "
+                elif progress.get("date_window_end") == "long_numbered_pages":
+                    text += (
+                        "여러 회차에 걸쳐 날짜 조회와 최신 목록의 글번호·작성 시각을 대조했습니다. "
+                    )
                 elif progress.get("date_window_end") == "dated_subset":
                     text += "조사일까지 작성된 글의 번호와 작성 시각이 두 목록에서 일치합니다. "
                 elif progress.get("date_window_end") == "single_page":
@@ -1703,6 +1707,11 @@ def summary_ko(result):
                     text += "시작일까지 조회해 다음 회차는 종료일부터 다시 시작합니다. "
                 else:
                     text += f"다음 조사일은 {next_day}입니다. "
+            elif pending := progress.get("verification_next"):
+                phase, number = pending
+                label = "날짜 조회" if phase == "dated_reverse" else "최신 목록"
+                text += "쪽별 대조 위치를 저장했습니다. "
+                text += f"다음 실행에서 {label} {number}쪽을 확인합니다. "
             elif changed := progress.get("dated_page_changed"):
                 text += f"날짜 조회 {changed}쪽이 저장 기록과 달라 조사일을 유지합니다. "
             elif compared and progress["status"] == "period_unconfirmed":

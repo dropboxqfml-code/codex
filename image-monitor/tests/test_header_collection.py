@@ -1,4 +1,5 @@
 import errno
+import json
 from contextlib import closing
 from urllib.parse import quote
 
@@ -239,7 +240,15 @@ def test_windows_write_error_controls_remaining_images(tmp_path, monkeypatch, wi
 
 @pytest.mark.parametrize(
     ("case", "wait_seconds", "expected_status"),
-    [("429", 600, 429), ("multiple", 900, 503), ("bare429", 60, 429), ("ad_only", 0, None)],
+    [
+        ("429", 600, 429),
+        ("multiple", 900, 503),
+        ("bare429", 60, 429),
+        ("bare503", 60, 503),
+        ("repeat503", 600, 503),
+        ("ad_only", 0, None),
+        ("ad503_only", 0, None),
+    ],
 )
 def test_body_image_server_wait_across_restart(
     browser, tmp_path, case, wait_seconds, expected_status
@@ -258,6 +267,7 @@ def test_body_image_server_wait_across_restart(
     image_url = "https://images.example/"
     png = fixture_assets("trial")["/render-first.png"][1]
     recovering = False
+    repeat_without_header = False
     requests = []
     posts = []
 
@@ -291,11 +301,15 @@ def test_body_image_server_wait_across_restart(
             )
         elif url.startswith(image_url):
             name = url.removeprefix(image_url)
-            if name == "ad":
+            if name == "ad" and case == "ad503_only":
+                route.fulfill(status=503, body="wait")
+            elif name == "ad":
                 route.fulfill(status=429, headers={"Retry-After": "3600"}, body="wait")
-            elif not recovering and name == "a" and case != "ad_only":
-                headers = {} if case == "bare429" else {"Retry-After": "600"}
-                route.fulfill(status=429, headers=headers, body="wait")
+            elif not recovering and name == "a" and case not in {"ad_only", "ad503_only"}:
+                bare = case in {"bare429", "bare503"} or repeat_without_header
+                headers = {} if bare else {"Retry-After": "600"}
+                status = 503 if case in {"bare503", "repeat503"} else 429
+                route.fulfill(status=status, headers=headers, body="wait")
             elif not recovering and name == "b" and case == "multiple":
                 due = format_datetime(clock.now() + timedelta(seconds=900), usegmt=True)
                 route.fulfill(status=503, headers={"Retry-After": due}, body="wait")
@@ -338,11 +352,33 @@ def test_body_image_server_wait_across_restart(
     if wait_seconds > 60:
         before = len(requests)
         assert run()["status"] == "waiting" and len(requests) == before
+    if case == "repeat503":
+        repeat_without_header = True
+        clock.sleep(wait_seconds)
+        again = run()
+        assert again["status"] == "server_wait" and again["image_http_status"] == 503
+        assert posts == ["22", "22"] and again["pending_candidates"] == 2
+        assert again["saved_files"] == 0
+        wait_seconds = 60
+        due = datetime.fromisoformat(again["next_request_kst"])
+        assert due == clock.now() + timedelta(seconds=wait_seconds)
     recovering = True
     before = len(requests)
     clock.sleep(wait_seconds - 1)
     final = run()
     assert requests[before][1] >= due
     assert final["status"] == "monitor_completed" and final["pending_candidates"] == 0
-    assert final["due_retry_completed"] == 1 and posts == ["22", "22", "21"]
+    assert final["due_retry_completed"] == 1
+    assert posts == (["22", "22", "22", "21"] if case == "repeat503" else ["22", "22", "21"])
     assert final["saved_files"] == 2
+    if case in {"bare503", "repeat503"}:
+        print(
+            json.dumps(
+                dict(
+                    image_wait_case=case,
+                    cooldown_seconds=wait_seconds,
+                    post_visits=posts,
+                    saved_after_recovery=final["saved_files"],
+                )
+            )
+        )

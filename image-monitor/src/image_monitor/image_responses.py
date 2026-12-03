@@ -67,8 +67,7 @@ def _image_wait(status, header, now):
         due = retry_after(header, observed)
     except ValueError:
         due = None
-    if due is None and status != 429:
-        return None
+    # Both statuses stop this batch. The caller also applies its shared minimum interval.
     return due or observed, status
 
 

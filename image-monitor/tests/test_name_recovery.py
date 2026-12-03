@@ -474,7 +474,7 @@ def test_name_recovery_stops_and_resumes_on_full_storage(browser, tmp_path, monk
         )
 
 
-@pytest.mark.parametrize("case", ["initial", "late", "excluded_only"])
+@pytest.mark.parametrize("case", ["initial", "late", "late_bare503", "excluded_only"])
 def test_name_recovery_image_server_wait(browser, tmp_path, monkeypatch, case):
     from datetime import datetime, timedelta
 
@@ -495,6 +495,8 @@ def test_name_recovery_image_server_wait(browser, tmp_path, monkeypatch, case):
     ui = MagicMock(spec=WindowsUI)
     ui.read_image_name.side_effect = ["산.PNG", "움직임.GIF"]
     bind = MagicMock(return_value=ui)
+    late = case in {"late", "late_bare503"}
+    cooldown = 60 if case == "late_bare503" else 900
     recovered = False
     requests = []
     path = tmp_path / "db"
@@ -514,7 +516,12 @@ def test_name_recovery_image_server_wait(browser, tmp_path, monkeypatch, case):
             else:
                 route.continue_()
                 return
-            route.fulfill(status=status, headers={"Retry-After": str(seconds)}, body="wait")
+            headers = (
+                {}
+                if case == "late_bare503" and leaf.endswith("?late")
+                else {"Retry-After": str(seconds)}
+            )
+            route.fulfill(status=status, headers=headers, body="wait")
 
         @contextmanager
         def session(*args):
@@ -531,7 +538,7 @@ def test_name_recovery_image_server_wait(browser, tmp_path, monkeypatch, case):
                         page.wait_for_load_state("load")
                         return response
 
-                if not recovered and case == "late":
+                if not recovered and late:
                     # The second regular image changes source after the first name is read.
                     def first_name_then_load(*args, **kwargs):
                         page.locator('img[alt="Owned GIF"]').evaluate(
@@ -561,17 +568,18 @@ def test_name_recovery_image_server_wait(browser, tmp_path, monkeypatch, case):
             assert {"/ad", "/card"} <= {leaf for leaf, _ in requests}
             return
         assert first["status"] == "server_wait" and first["image_http_status"] == 503, first
-        saved = int(case == "late")
+        saved = int(late)
         assert ui.read_image_name.call_count == saved and first["saved_files"] == saved
         if not saved:
             bind.assert_not_called()
         assert first["remaining_name_holds"] == 2 - saved
-        due = clock.now() + timedelta(seconds=900)
+        due = clock.now() + timedelta(seconds=cooldown)
         assert datetime.fromisoformat(first["next_request_kst"]) == due
         assert first["next_request_kst"] in summary_ko(first) and "503" in summary_ko(first)
         request_count = len(requests)
-        assert run()["status"] == "waiting" and len(requests) == request_count
-        clock.sleep(899)
+        if cooldown > 60:
+            assert run()["status"] == "waiting" and len(requests) == request_count
+        clock.sleep(cooldown - 1)
         recovered = True
         ui.read_image_name.side_effect = ["산.PNG", "움직임.GIF"][saved:]
         final = run()
@@ -583,7 +591,7 @@ def test_name_recovery_image_server_wait(browser, tmp_path, monkeypatch, case):
             json.dumps(
                 {
                     "image_wait_case": case,
-                    "cooldown_seconds": 900,
+                    "cooldown_seconds": cooldown,
                     "saved_before_wait": saved,
                     "added_on_resume": final["saved_files"],
                 }

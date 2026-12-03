@@ -111,10 +111,11 @@ def test_wait_survives_redirect_and_ambiguous_filename_but_requires_body_members
                 )
             )
 
-        emit(503, "invalid")
         emit(404, "1200")
         emit(429, "1800", object())
         assert body_server_wait(post, waits) is None
+        emit(503, "invalid")
+        assert body_server_wait(post, waits) == (now, 503)
         emit(429, "600")
         emit(200, "")
         assert seen[first.url].status == "ambiguous"

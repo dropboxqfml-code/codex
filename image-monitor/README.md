@@ -1,6 +1,6 @@
-# Image Monitor 0.5.0-beta.1
+# Image Monitor 0.5.0-beta.2
 
-Windows에서 단일 갤러리 부하 점검의 일곱 항목을 모두 확인했습니다. 이번 부분 복구 인수는 `TEST_PARTIAL_IMAGE_RECOVERY.cmd`로 실행합니다. 일곱 번째 파일에서 두 번 연속 공간 부족을 만나는 경우도 시험합니다. [Windows 안내](WINDOWS_TEST_GUIDE.txt)
+Windows에서 단일 갤러리 부하 점검의 일곱 항목을 모두 확인했습니다. 이번 부분 복구 인수는 `TEST_PARTIAL_IMAGE_RECOVERY.cmd`로 실행합니다. 일곱 번째 파일에서 두 번 연속 공간 부족을 만나는 경우도 시험합니다. [Windows 안내](WINDOWS_TEST_GUIDE.txt) 본문 이미지의 HTTP 503에 유효한 Retry-After가 없어도 공유 대기 시각을 기록합니다. 다음 실행에서 이 시각을 지킨 뒤 수집을 재개합니다.
 
 **실사이트 부하 점검**은 같은 검색의 실제 대기 글 1,001건을 목표로 과거 목록을 최대 60쪽까지 확인한 뒤 5회 감시하고 재시작해 5회를 더 진행합니다. 여러 장을 저장하는 글에서 한 파일을 쓴 뒤 다음 이미지 처리 전에 한 번만 65초를 기다립니다. 결과 TXT에는 준비 중 추가한 글, 실제 대기 시간, 파일과 파일 사이에 발견한 새 글 수가 각각 나옵니다. [Windows 실행 안내](WINDOWS_TEST_GUIDE.txt)
 

@@ -510,6 +510,7 @@ def scan_date_pages(
     lookup_day=None,
     lookup_head=None,
     visit_document=visit,
+    pending_target=None,
 ):
     """Queue dated rows. A supplied current head is already counted by the monitor."""
     scope = profile.identity()
@@ -660,7 +661,10 @@ def scan_date_pages(
             label = "과거" if profile.mode == "since" else "지정 기간"
             if date_position is not None:
                 label = f"{lookup_day} 위치" if lookup_day else "종료일 위치"
-            panel.update(f"{label} 목록 {index + 1}/{page_limit}쪽 확인 중")
+            progress = f"{label} 목록 {index + 1}/{page_limit}쪽 확인 중"
+            if pending_target is not None:
+                progress += f" · 대기 {result['pending_candidates']:,}/{pending_target:,}건"
+            panel.update(progress)
             listing = _read_list(
                 db,
                 profile,
@@ -897,6 +901,11 @@ def scan_date_pages(
                     (progress_key, *replacement),
                 )
             saved = replacement
+        if pending_target is not None:
+            if result["pending_candidates"] >= pending_target:
+                return result | {"status": "pending_target_reached"}
+            if rows and counts["before_start"] == len(rows):
+                return result | {"status": "before_search_start"}
         if successor is None:
             result["status"] = "period_unconfirmed"
             break

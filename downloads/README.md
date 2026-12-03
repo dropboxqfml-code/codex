@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.139 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-alpha.139.zip?raw=1)
+
+`image-monitor/START_IMAGE_MONITOR.cmd`에서 기존 검색을 선택하고 **실사이트 부하 점검**을 누르세요. 실제 과거 글로 대기 1,001건을 준비한 뒤 재시작 전후 각 5회를 점검합니다. 여러 파일 저장 사이의 시험용 대기와 실제 신규 등록 수를 따로 확인할 수 있습니다. [운용 안내](../image-monitor/docs/session-handoff.ko.md)
+
 [0.5.0-alpha.138 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-alpha.138.zip?raw=1)
 
 `image-monitor/START_IMAGE_MONITOR.cmd`에서 기존 검색을 선택하세요. 일반 갤러리 최신 목록에 공식 설문·광고 두 행이 섞였을 때 정상 글을 계속 수집합니다. 판독할 수 없는 다른 행은 한 번 재확인하고 사유를 기록합니다. [운용 안내](../image-monitor/docs/session-handoff.ko.md)

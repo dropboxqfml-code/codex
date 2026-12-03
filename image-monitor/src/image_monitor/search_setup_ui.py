@@ -60,7 +60,9 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 </select></label>
 <label><input type="checkbox" id="session-only"> 이번 실행 후 작성된 글만 수집</label>
 <button value="monitor">연속 감시 시작</button>
-<button id="beta" value="beta_monitor">실사이트 운용 점검 (5회 + 재시작 + 5회)</button></div>
+<button id="beta" value="beta_monitor">실사이트 운용 점검 (5회 + 재시작 + 5회)</button>
+<button id="beta-load" value="beta_load">
+실사이트 부하 점검 (대기 1,001건 준비 · 저장 사이 65초 대기)</button></div>
 <div style="margin-top:16px"><label>대기 글 수집 범위<select id="backlog-scope">
 <option value="collect_backlog">전체 대기 글</option>
 <option value="collect_gap_backlog">최근 연결한 구간</option>
@@ -95,6 +97,7 @@ monitorEnd.onchange=()=>{
 };
 function betaAvailability(){
  document.querySelector('#beta').hidden=sessionOnly.checked||f.mode.value==='period';
+ document.querySelector('#beta-load').hidden=document.querySelector('#beta').hidden;
 }
 form.addEventListener('change',betaAvailability);
 function selectedFields(){
@@ -223,10 +226,11 @@ def choose_profile(driver, executables, settings, db, image_root):
                     and fields.get("mode") != "period"
                 ):
                     raise ValueError("지정 기간을 선택하세요.")
-                if cycles == "beta_monitor" and fields.get("mode") == "period":
+                if cycles in {"beta_monitor", "beta_load"} and fields.get("mode") == "period":
                     raise ValueError("연속 감시할 조사 방식을 선택하세요.")
                 if cycles in {
                     "beta_monitor",
+                    "beta_load",
                     "scan_period",
                     "scan_date_position",
                     "resume_date_position",

@@ -92,6 +92,7 @@ class Clock:
         ("대기 글 최대 3건 수집", "collect_batch"),
         ("연속 감시 시작", "monitor"),
         ("실사이트 운용 점검 (5회 + 재시작 + 5회)", "beta_monitor"),
+        ("실사이트 부하 점검 (대기 1,001건 준비 · 저장 사이 65초 대기)", "beta_load"),
         ("연속 감시 시작", "monitor_twice"),
         ("연속 감시 시작", "monitor_ten"),
         ("연속 감시 시작", "monitor_session_ten"),
@@ -176,11 +177,12 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
             expect(summary).to_contain_text("글쓴이 ‘테스트’ · 2026-11-25 ~ 2026-11-29")
             if page.get_by_label("이번 실행 후 작성된 글만 수집").is_checked():
                 expect(summary).to_contain_text("이번 실행 후 작성된 글만 수집")
-            if count == "beta_monitor":
-                expect(page.locator("#beta")).to_be_hidden()
+            if count in {"beta_monitor", "beta_load"}:
+                trial_button = page.locator(f"button[value={count}]")
+                expect(trial_button).to_be_hidden()
                 page.locator("[name=mode]").select_option("since")
                 page.get_by_label("이번 실행 후 작성된 글만 수집").check()
-                expect(page.locator("#beta")).to_be_hidden()
+                expect(trial_button).to_be_hidden()
                 page.get_by_label("이번 실행 후 작성된 글만 수집").uncheck()
                 expect(summary).to_contain_text("2026-11-25부터 계속")
             page.get_by_role("button", name=button).click()
@@ -207,7 +209,7 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
         "edge",
         "search_name",
         "2026-11-25",
-        "" if count == "beta_monitor" else "2026-11-29",
+        "" if count in {"beta_monitor", "beta_load"} else "2026-11-29",
     )
 
 

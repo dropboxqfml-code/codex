@@ -7,13 +7,24 @@ from concurrent.futures import ProcessPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 from image_monitor import PUBLIC_VERSION
 from image_monitor.artifact_files import ArtifactError, _plain_path, _relative_path
-from image_monitor.configured_search import http_503_summary, open_profiles, partial_head_summary
+from image_monitor.configured_search import (
+    _pending_count,
+    http_503_summary,
+    open_profiles,
+    partial_head_summary,
+    start_search,
+)
+from image_monitor.period_scan import scan_date_pages
 from image_monitor.recorded_save import image_folder
-from image_monitor.search_monitor import monitor, status_window
+from image_monitor.search_monitor import _visit_with_recovery, monitor, status_window
+
+LOAD_PENDING_TARGET = 1001
+LOAD_PAGE_LIMIT = 60
 
 
 @dataclass
@@ -105,7 +116,71 @@ def compare_checkpoint(slots, errors):
     return result
 
 
-def _phase(root, profile, executable, leg, accepted_at):
+def prepare_load(db, profile, page, panel, accepted_at, *, now=lambda: datetime.now(UTC)):
+    scope = profile.identity()
+    started = start_search(db, profile, accepted_at)
+    lower = profile.bounds(started)[0]
+    # The since monitor owns the historical route up to its original start.
+    upper = started if profile.mode == "since" else accepted_at
+    initial = _pending_count(db, scope)
+    result = dict(
+        target=LOAD_PENDING_TARGET,
+        initial=initial,
+        final=initial,
+        new_candidates=0,
+        list_pages=0,
+        http_503_responses=0,
+        http_503_retries=0,
+        http_503_recovered_documents=0,
+    )
+    if panel.stopped():
+        return result | {"status": "cancelled"}
+    if initial >= LOAD_PENDING_TARGET:
+        return result | {"status": "pending_target_reached"}
+    if lower >= upper:
+        return result | {"status": "no_history_interval"}
+    scan = scan_date_pages(
+        db,
+        profile,
+        page,
+        panel,
+        (lower, upper),
+        now,
+        page_limit=LOAD_PAGE_LIMIT,
+        pending_target=LOAD_PENDING_TARGET,
+        visit_document=partial(_visit_with_recovery, panel=panel, report=result),
+    )
+    result.update(
+        {
+            key: scan[key]
+            for key in (
+                "status",
+                "list_pages",
+                "new_candidates",
+                "next_request_kst",
+                "history_recheck_kst",
+                "http_status",
+                "last_page_evidence",
+            )
+            if key in scan
+        }
+    )
+    result["final"] = _pending_count(db, scope)
+    if panel.stopped():
+        result["status"] = "cancelled"
+    return result
+
+
+def prepare_load_trial(db, profile, executable, driver, accepted_at):
+    with (
+        driver.chromium.launch(executable_path=str(executable), headless=True) as browser,
+        browser.new_context(accept_downloads=False) as context,
+        status_window(driver, executable, activity="beta_load") as panel,
+    ):
+        return prepare_load(db, profile, context.new_page(), panel, accepted_at)
+
+
+def _phase(root, profile, executable, leg, accepted_at, *, exercise_save_delay=False):
     from playwright.sync_api import sync_playwright
 
     with (
@@ -123,19 +198,32 @@ def _phase(root, profile, executable, leg, accepted_at):
             accepted_at,
             panel,
             cycle_limit=5,
+            exercise_save_delay=exercise_save_delay,
         )
 
 
-def _fresh_process(root, profile, executable, leg, accepted_at):
+def _fresh_process(root, profile, executable, leg, accepted_at, *, exercise_save_delay=False):
     with ProcessPoolExecutor(
         max_workers=1, mp_context=multiprocessing.get_context("spawn")
     ) as pool:
-        return pool.submit(_phase, root, profile, executable, leg, accepted_at).result()
+        return pool.submit(
+            _phase,
+            root,
+            profile,
+            executable,
+            leg,
+            accepted_at,
+            exercise_save_delay=exercise_save_delay,
+        ).result()
 
 
-def run_trial(db, profile, root, executable, *, accepted_at=None, run_phase=_fresh_process):
+def run_trial(
+    db, profile, root, executable, *, accepted_at=None, run_phase=_fresh_process, preparation=None
+):
     """Caller holds the normal watch lock across both workers and the disk comparison."""
     result = dict(version=PUBLIC_VERSION, mode="beta_monitor", phases=[])
+    if preparation is not None:
+        result["load_preparation"] = preparation
     fields = (
         "status",
         "monitor_cycles",
@@ -169,13 +257,32 @@ def run_trial(db, profile, root, executable, *, accepted_at=None, run_phase=_fre
         "gap_pages",
         "gaps_connected",
         "max_post_work_seconds",
+        "test_save_wait_seconds",
         "session_started_kst",
         "next_request_kst",
     )
     for leg in (1, 2):
+        if preparation is not None and preparation["status"] not in {
+            "pending_target_reached",
+            "period_page_limit",
+            "period_unconfirmed",
+            "before_search_start",
+            "no_history_interval",
+            "period_restart",
+        }:
+            result["status"] = preparation["status"]
+            break
         try:
-            start = accepted_at if leg == 1 and accepted_at is not None else datetime.now(UTC)
-            report = run_phase(root, profile, executable, leg, start)
+            start = (
+                accepted_at
+                if leg == 1 and accepted_at is not None and preparation is None
+                else datetime.now(UTC)
+            )
+            pause = preparation is not None and not any(
+                p.get("test_save_wait_seconds") is not None for p in result["phases"]
+            )
+            phase_runner = partial(run_phase, exercise_save_delay=True) if pause else run_phase
+            report = phase_runner(root, profile, executable, leg, start)
         except Exception as error:
             result.update(status="inspection_failed", error_type=type(error).__name__)
             break
@@ -213,6 +320,12 @@ def run_trial(db, profile, root, executable, *, accepted_at=None, run_phase=_fre
             len(phases) == 2
             and all(p["queue_accounted"] for p in phases)
             and phases[0]["queue_change"]["final"] == phases[1]["queue_change"]["initial"]
+            and (
+                preparation is None
+                or preparation["initial"] + preparation["new_candidates"]
+                == preparation["final"]
+                == phases[0]["queue_change"]["initial"]
+            )
         ),
         restart_preserved=(
             len(phases) == 2
@@ -244,6 +357,12 @@ def trial_summary(result):
         restart_preserved="재시작 전 파일 보존·같은 순번의 중복 저장 0건",
     )
     parts = []
+    if prep := result.get("load_preparation"):
+        parts.append(
+            f"부하 준비에서 목록 {prep['list_pages']}쪽, 신규 {prep['new_candidates']}건, "
+            f"대기 {prep['initial']}→{prep['final']}건 (목표 {prep['target']:,}건, "
+            f"{prep['status']})."
+        )
     for i, phase in enumerate(result["phases"], 1):
         q = phase["queue_change"]
         parts.append(
@@ -254,6 +373,12 @@ def trial_summary(result):
             + http_503_summary(phase)
             + partial_head_summary(phase)
         )
+        if (waited := phase.get("test_save_wait_seconds")) is not None:
+            parts.append(f"{i}차에서 파일 저장 사이 시험용 대기 {waited:.1f}초.")
+    if result.get("load_preparation") and not any(
+        phase.get("test_save_wait_seconds") is not None for phase in result["phases"]
+    ):
+        parts.append("파일 저장 사이 시험용 대기 미실행.")
     if disk := result.get("restart_files"):
         parts.append(
             f"재시작 전 확인한 {disk['baseline_files']}장 중 "

@@ -33,6 +33,7 @@ class StatusPanel:
             "collect_backlog": "저장된 대기 글 수집",
             "beta_1": "실사이트 운용 점검 · 재시작 전 5회",
             "beta_2": "실사이트 운용 점검 · 재시작 후 5회",
+            "beta_load": "실사이트 부하 점검 · 과거 목록에서 대기 글 준비",
             "collect_gap_retries": "최근 연결한 구간의 대기 글 재시도",
             "collect_gap_backlog": "최근 연결한 구간의 대기 글 수집",
             "recover_gap": "미확인 구간 재확인",
@@ -221,6 +222,7 @@ def monitor(
     until_session_save=False,
     post_timer=time.monotonic,
     now=lambda: datetime.now(UTC),
+    exercise_save_delay=False,
 ):
     if until_session_save:
         session_only = True
@@ -301,6 +303,16 @@ def monitor(
         report["until_session_save"] = True
     if cycle_limit is not None:
         report["cycle_limit"] = cycle_limit
+    if exercise_save_delay:
+        report["test_save_wait_seconds"] = None
+
+    def pause_once_between_images():
+        if report["test_save_wait_seconds"] is None:
+            panel.update("실사이트 부하 점검 · 첫 파일 저장 후 시험용으로 65초 대기 중")
+            before = post_timer()
+            panel.wait(65)
+            report["test_save_wait_seconds"] = post_timer() - before
+
     # Keep overdue detail retries and archive reservations on different turns.
     visit_document = partial(_visit_with_recovery, panel=panel, report=report)
     retry_cycle = 2 if profile.mode == "since" else 1
@@ -336,6 +348,7 @@ def monitor(
             history_panel=panel if history_turn else None,
             balance_followup_pages=prioritize_next_list,
             retry_partial_head=True,
+            test_save_pause=pause_once_between_images if exercise_save_delay else None,
             reserve_gap_turn=not session_only and cycle_number % 3 == 0,
             reserve_retry_turn=not session_only and cycle_number % 3 == retry_cycle,
             now=now,

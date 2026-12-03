@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.138**이다. 일반 갤러리의 실제 최신 목록에서 재현한 설문·광고 행을 구분해 정상 게시글 수집을 이어간다. [Windows ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.138.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.139**이다. 실사이트 부하 점검에서 같은 검색의 과거 목록으로 대기 글을 준비하고 두 파일 사이에 시험용 대기를 넣을 수 있다. [Windows ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.139.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.138에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.139에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -77,6 +77,12 @@
 | 지정 기간·재개 인수 | [날짜와 대기열](../src/image_monitor/configured_search.py), [중지·재개 시험](../tests/test_period_resume.py), [여러 쪽 수집](../src/image_monitor/period_scan.py), [목록 재개 시험](../tests/test_period_scan.py) |
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 기간 회귀 시험은 임시 DB와 로컬 시험 글을 사용하고, 실사이트 운용 점검은 선택한 검색의 기존 DB를 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
+
+## alpha.139에서 이어갈 작업
+
+사용자 Windows의 `WINDOWS_TEST_RESULT-7519-7963.txt`는 alpha.138, `monitor_completed`, `RESULT: SEARCH_SETUP`이었다. 재시작 전후 각 5회 완료, 59장 모두 내용·수정 시각 보존, 변경·누락 및 같은 순번의 동일 파일 추가 0장이다. 두 구간 모두 불완전한 최신 첫 쪽과 HTTP 503이 0회였다. 대기는 505→549→542건으로 신규 61건, 완료 24건, 제외 0건과 일치한다. 저장은 29장이었다. 최대 대기 552건, 본문 처리 최장 3.422초로 고부하 처리와 저장 사이 새 글 등록은 이번 Windows 결과에서 미관찰이다. 이전 alpha.138 Linux 시험은 후반 4회까지 확인했고 이번 작업 공간에는 당시 종료 파일이 없다.
+
+alpha.139에서는 같은 검색으로 **실사이트 부하 점검**을 선택한다. 결과의 `load_preparation`에서 준비 전후 대기와 실제 추가 수를 보고, 첫 구간의 시작 대기와 대조한다. 두 구간의 `test_save_wait_seconds`는 시험용 대기에 실제로 걸린 시간이다. `discoveries_between_saved_files`는 새 파일을 쓴 뒤 목록에서 처음 등록한 글이 있고 그 뒤 같은 글의 다음 파일도 썼을 때 증가한다. 새 글이 올라오지 않았거나 추가 저장이 없으면 미관찰로 남긴다. 대기 1,000건 초과 회차의 신규·장기 대기 글 처리와 종료 시점의 파일 보존은 기존 지표를 계속 사용한다. [실행 안내](../WINDOWS_TEST_GUIDE.txt)
 
 ## alpha.138에서 이어갈 작업
 

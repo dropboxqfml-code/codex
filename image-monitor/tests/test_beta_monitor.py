@@ -14,15 +14,30 @@ from test_since_history import HEAD, POST, PROFILE, SECOND, listing
 from test_windows_post_pipeline import fixture_assets
 
 from image_monitor import recorded_save
-from image_monitor.beta_monitor import checkpoint, compare_checkpoint, run_trial, trial_summary
-from image_monitor.configured_search import open_profiles, preview
+from image_monitor.beta_monitor import (
+    checkpoint,
+    compare_checkpoint,
+    prepare_load,
+    run_trial,
+    trial_summary,
+)
+from image_monitor.configured_search import DEFAULTS, SearchProfile, open_profiles, preview
 from image_monitor.search_monitor import monitor
 
 PARTIAL_ROW = '<tr class="ub-content"><td class="gall_num">?</td><td class="gall_tit">?</td></tr>'
 
 
 @pytest.mark.parametrize(
-    "outcome", ["complete", "recover_503", "server_wait", "invalid_head", "persistent_partial"]
+    "outcome",
+    [
+        "complete",
+        "recover_503",
+        "server_wait",
+        "invalid_head",
+        "persistent_partial",
+        "load_trial",
+        "load_quiet",
+    ],
 )
 def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monkeypatch, outcome):
     clock = Clock()
@@ -36,7 +51,8 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
     posts = []
     launches = []
     second_leg_reads = []
-    base = tmp_path / "saved-images" / "normal-comic_new6" / "post-100"
+    delayed_post = "101" if outcome == "load_quiet" else "100"
+    base = tmp_path / "saved-images" / "normal-comic_new6" / f"post-{delayed_post}"
     copy1 = base / "image-1" / "sample.png"
     copy2 = base / "image-2" / "sample.jpg"
     publish = recorded_save._publish_collected_file
@@ -47,10 +63,19 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
             clock.sleep(65)
         return answer
 
-    monkeypatch.setattr(recorded_save, "_publish_collected_file", slow_publish)
+    load_trial = outcome in {"load_trial", "load_quiet"}
+    if not load_trial:
+        monkeypatch.setattr(recorded_save, "_publish_collected_file", slow_publish)
 
     def serve(route):
         url = route.request.url
+        if not launches:
+            assert load_trial and url == HEAD
+            route.fulfill(
+                content_type="text/html",
+                body=listing(["81", "70", "79"], f'<a href="{SECOND}">2</a>'),
+            )
+            return
         if outcome == "recover_503":
             stage = None
             if url == HEAD and len(route.request.frame.page.context.pages) > 1:
@@ -80,7 +105,8 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
                 if outcome == "invalid_head":
                     route.fulfill(content_type="text/html", body="<main>unrecognized</main>")
                     return
-            html = listing(["101", "100"] if arrivals else ["100"], f'<a href="{SECOND}">2</a>')
+            new_visible = bool(arrivals) or (outcome == "load_quiet" and launches == [1, 2])
+            html = listing(["101", "100"] if new_visible else ["100"], f'<a href="{SECOND}">2</a>')
             if outcome == "persistent_partial" and launches == [1, 2]:
                 second_leg_reads.append(clock.now())
                 if len(second_leg_reads) >= 3:
@@ -90,7 +116,9 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
         elif url.startswith(POST):
             post = url.removeprefix(POST)
             posts.append(post)
-            pictures = f'<img src="{first}"><img src="{second}">' if post == "100" else ""
+            pictures = f'<img src="{first}"><img src="{second}">' if post == delayed_post else ""
+            if outcome == "load_quiet" and post == "100":
+                pictures = f'<img src="{first}">'
             html = (
                 '<div class="gallview_head"><span class="gall_writer" data-nick="fx"></span>'
                 '<span class="gall_date" title="2026.11.29 09:00:00"></span>'
@@ -110,7 +138,7 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
             return
         route.fulfill(content_type="text/html; charset=utf-8", body=html)
 
-    def phase(root, profile, executable, leg, accepted_at):
+    def phase(root, profile, executable, leg, accepted_at, *, exercise_save_delay=False):
         launches.append(leg)
         with closing(open_profiles(path)) as db, browser.new_context() as ctx:
             ctx.route("**/*", serve)
@@ -124,11 +152,32 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
                 now=clock.now,
                 post_timer=lambda: clock.now().timestamp(),
                 cycle_limit=5,
+                exercise_save_delay=exercise_save_delay,
             )
 
     with closing(open_profiles(path)) as db:
-        seed(db, PROFILE, clock.now() - timedelta(days=1), range(1001, 2002))
-        result = run_trial(db, PROFILE, tmp_path, None, run_phase=phase)
+        preparation = None
+        if load_trial:
+            seed(db, PROFILE, clock.now() - timedelta(hours=12), range(1001, 2000))
+            with browser.new_context() as ctx:
+                ctx.route("**/*", serve)
+                preparation = prepare_load(
+                    db, PROFILE, ctx.new_page(), Panel(clock), clock.now(), now=clock.now
+                )
+            assert preparation["status"] == "pending_target_reached"
+            assert (
+                preparation["initial"],
+                preparation["new_candidates"],
+                preparation["final"],
+            ) == (
+                999,
+                2,
+                1001,
+            )
+            assert not db.execute("SELECT 1 FROM search_list_heads").fetchone()
+        else:
+            seed(db, PROFILE, clock.now() - timedelta(days=1), range(1001, 2002))
+        result = run_trial(db, PROFILE, tmp_path, None, run_phase=phase, preparation=preparation)
         durable = db.execute("SELECT value FROM preferences WHERE key='next_request'").fetchone()
         if outcome in {"server_wait", "invalid_head"}:
             assert launches == [1]
@@ -192,13 +241,25 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
             assert p["monitor_cycles"] == 5 and p["queue_accounted"]
         assert "자동 재요청" in trial_summary(result)
     assert launches == [1, 2] and len(arrivals) == 1
-    assert posts[:2] == ["100", "101"]
-    assert posts.count("100") == 1 and posts.count("101") == 1
+    if load_trial:
+        waits = [p.get("test_save_wait_seconds") for p in result["phases"]]
+        assert waits == ([None, 65] if outcome == "load_quiet" else [65, None])
+        assert "시험용 대기 65.0초" in trial_summary(result)
+    if outcome != "load_quiet":
+        assert posts[:2] == ["100", "101"]
+        assert posts.count("101") == 1
+    assert posts.count("100") == 1
     assert copy1.read_bytes() == content[first][1] and copy2.read_bytes() == content[second][1]
     assert result["phases"][0]["queue_change"]["initial"] == 1001
-    assert result["phases"][0]["during_save_new_candidates"] == 1
-    assert result["restart_files"]["unchanged"] == 2
-    assert all(result["evidence"].values()), result
+    save_phase = result["phases"][1 if outcome == "load_quiet" else 0]
+    assert save_phase["during_save_list_pages"] == 1
+    assert save_phase["during_save_new_candidates"] == int(outcome != "load_quiet")
+    assert result["restart_files"]["unchanged"] == (1 if outcome == "load_quiet" else 2)
+    if outcome == "load_quiet":
+        assert result["evidence"]["ten_cycles"] and result["evidence"]["restart_preserved"]
+        assert not result["evidence"]["discovery_during_save"]
+    else:
+        assert all(result["evidence"].values()), result
     assert "동일 파일 0장" in trial_summary(result)
 
 
@@ -240,7 +301,8 @@ def test_disk_comparison_distinguishes_new_duplicate_changed_and_unverified_file
         )
 
 
-def test_spawned_collector_observes_persisted_server_cooldown(tmp_path):
+@pytest.mark.parametrize("load", [False, True])
+def test_spawned_collector_observes_persisted_server_cooldown(tmp_path, load):
     import shutil
     import sys
     from datetime import UTC, datetime
@@ -263,11 +325,90 @@ def test_spawned_collector_observes_persisted_server_cooldown(tmp_path):
         until = (datetime.now(UTC) + timedelta(hours=2)).isoformat()
         with db:
             db.execute("INSERT INTO preferences VALUES ('next_request',?)", (until,))
-        result = run_trial(db, PROFILE, tmp_path, executable)
+        preparation = None
+        if load:
+            clock = Clock()
+            seed(db, PROFILE, clock.now() - timedelta(days=1), range(1, 1002))
+            preparation = prepare_load(db, PROFILE, None, Panel(clock), clock.now(), now=clock.now)
+            assert preparation["list_pages"] == 0
+        result = run_trial(db, PROFILE, tmp_path, executable, preparation=preparation)
     assert result["status"] == "waiting"
     [phase] = result["phases"]
     assert phase["list_pages"] == phase["detail_pages"] == phase["first_list_requests"] == 0
-    assert not any(result["evidence"].values())
+    observed = {key for key, value in result["evidence"].items() if value}
+    assert observed == ({"over_1000_pending"} if load else set())
+
+
+@pytest.mark.parametrize("outcome", ["resume", "partial", "cancelled", "server_wait", "new_search"])
+def test_real_queue_preparation_respects_scope_and_stop_conditions(
+    browser, tmp_path, monkeypatch, outcome
+):
+    from image_monitor import beta_monitor
+
+    clock = Clock()
+    panel = Panel(clock)
+    profile = SearchProfile.parse(DEFAULTS)
+    requests = []
+    # An existing new-only profile starts between posts 70 and 81.
+    started = clock.now() - timedelta(days=1)
+    head = listing(["81", "70"], f'<a href="{SECOND}">2</a>')
+
+    def serve(route):
+        url = route.request.url
+        requests.append(url)
+        if outcome == "server_wait":
+            route.fulfill(status=429, headers={"Retry-After": "600"}, body="wait")
+            return
+        html = head if url == HEAD else listing(["82"], "<em>2</em>")
+        if outcome == "partial":
+            html = html.replace("</table>", PARTIAL_ROW + "</table>")
+        route.fulfill(content_type="text/html; charset=utf-8", body=html)
+
+    with closing(open_profiles(tmp_path / "db")) as db, browser.new_context() as ctx:
+        ctx.route("**/*", serve)
+        page = ctx.new_page()
+        if outcome != "new_search":
+            seed(db, profile, started, range(1001, 2000))
+        if outcome == "cancelled":
+            panel.stop = True
+        monkeypatch.setattr(beta_monitor, "LOAD_PAGE_LIMIT", 1)
+        prep = prepare_load(db, profile, page, panel, clock.now(), now=clock.now)
+        if outcome == "resume":
+            assert prep["status"] == "period_page_limit" and prep["final"] == 1000
+            monkeypatch.setattr(beta_monitor, "LOAD_PAGE_LIMIT", 3)
+            prep = prepare_load(db, profile, page, panel, clock.now(), now=clock.now)
+            assert prep["status"] == "pending_target_reached" and prep["final"] == 1001
+            assert requests == [HEAD, HEAD, SECOND]
+            assert db.execute(
+                "SELECT count(*) FROM search_candidates WHERE post='70'"
+            ).fetchone() == (0,)
+            assert db.execute("SELECT started FROM search_profiles").fetchone() == (
+                started.isoformat(),
+            )
+        elif outcome == "new_search":
+            assert prep["status"] == "no_history_interval"
+            assert prep["final"] == prep["initial"] == 0 and not requests
+        else:
+            assert (
+                prep["status"]
+                == {
+                    "partial": "partial_page",
+                    "cancelled": "cancelled",
+                    "server_wait": "server_wait",
+                }[outcome]
+            )
+            assert prep["final"] == prep["initial"] == 999
+            assert len(requests) == int(outcome != "cancelled")
+            result = run_trial(
+                db,
+                profile,
+                tmp_path,
+                None,
+                preparation=prep,
+                run_phase=lambda *a, **kw: pytest.fail("collector started"),
+            )
+            assert result["status"] == prep["status"]
+            assert not result["phases"] and not any(result["evidence"].values())
 
 
 @pytest.mark.parametrize("stop", ["button", "limit", "long_header", "forbidden"])

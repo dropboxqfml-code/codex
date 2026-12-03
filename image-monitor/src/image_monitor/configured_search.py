@@ -879,6 +879,7 @@ def preview(
     retry_partial_head=False,
     stop_requested=None,
     visit_document=visit,
+    test_save_pause=None,
 ):
     """Read the current search under its lease, then collect a bounded set of queued posts."""
     if batch and collect_root is None:
@@ -1045,6 +1046,7 @@ def preview(
         prefer_fresh=prefer_fresh,
         post_timer=post_timer,
         yield_after_slow_post=yield_after_slow_post,
+        test_save_pause=test_save_pause,
         visit_document=visit_document,
         session_started_at=accepted_at if prefer_fresh else None,
         session_only=session_only,
@@ -1249,6 +1251,7 @@ def _collect_candidates(
     yield_after_slow_post=False,
     panel=None,
     visit_document=visit,
+    test_save_pause=None,
 ):
     result["status"] = checked
     for post_id, reason in candidates.items():
@@ -1287,6 +1290,7 @@ def _collect_candidates(
                 session_only,
                 stop_requested=stop_requested,
                 visit_document=visit_document,
+                test_save_pause=test_save_pause,
             )
         except Exception as error:
             if not batch:
@@ -1452,6 +1456,7 @@ def _inspect_candidate(
     *,
     stop_requested=None,
     visit_document=visit,
+    test_save_pause=None,
 ):
     key = profile.identity()
     path = LIST_PATHS[profile.kind].replace("/lists/", "/view/")
@@ -1569,6 +1574,14 @@ def _inspect_candidate(
                     nonlocal image_wait
                     if stop_requested and stop_requested():
                         return True
+                    if (
+                        test_save_pause
+                        and result["saved_files"]
+                        and not (waits and body_server_wait(post, waits))
+                    ):
+                        test_save_pause()
+                        if stop_requested and stop_requested():
+                            return True
                     if waits and (image_wait := body_server_wait(post, waits)):
                         result["image_http_status"] = image_wait[1]
                         return False
@@ -1784,11 +1797,20 @@ def run_setup(work_root: Path):
         profile, accepted_at, cycles = selected
         with watch_run_lock(path, MONITOR_SCOPE):
             remember_gallery(db, profile)
-            if cycles == "beta_monitor":
-                from image_monitor.beta_monitor import run_trial
+            if cycles in {"beta_monitor", "beta_load"}:
+                from image_monitor.beta_monitor import prepare_load_trial, run_trial
 
+                executable = executables[profile.browser]
+                preparation = None
+                if cycles == "beta_load":
+                    preparation = prepare_load_trial(db, profile, executable, driver, accepted_at)
                 return run_trial(
-                    db, profile, work_root, executables[profile.browser], accepted_at=accepted_at
+                    db,
+                    profile,
+                    work_root,
+                    executable,
+                    accepted_at=accepted_at,
+                    preparation=preparation,
                 )
             if cycles in {"recover_names", "recover_names_batch"}:
                 from image_monitor.name_recovery import recover_names

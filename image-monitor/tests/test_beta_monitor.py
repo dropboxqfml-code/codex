@@ -1,6 +1,7 @@
 """Exercise the long-run checks on one persisted queue and on-disk image slots."""
 
 import hashlib
+import json
 from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
@@ -17,8 +18,12 @@ from image_monitor.beta_monitor import checkpoint, compare_checkpoint, run_trial
 from image_monitor.configured_search import open_profiles, preview
 from image_monitor.search_monitor import monitor
 
+PARTIAL_ROW = '<tr class="ub-content"><td class="gall_num">?</td><td class="gall_tit">?</td></tr>'
 
-@pytest.mark.parametrize("outcome", ["complete", "recover_503", "server_wait", "invalid_head"])
+
+@pytest.mark.parametrize(
+    "outcome", ["complete", "recover_503", "server_wait", "invalid_head", "persistent_partial"]
+)
 def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monkeypatch, outcome):
     clock = Clock()
     path = tmp_path / "search-profiles.sqlite"
@@ -30,6 +35,7 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
     outages = {}
     posts = []
     launches = []
+    second_leg_reads = []
     base = tmp_path / "saved-images" / "normal-comic_new6" / "post-100"
     copy1 = base / "image-1" / "sample.png"
     copy2 = base / "image-2" / "sample.jpg"
@@ -75,6 +81,10 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
                     route.fulfill(content_type="text/html", body="<main>unrecognized</main>")
                     return
             html = listing(["101", "100"] if arrivals else ["100"], f'<a href="{SECOND}">2</a>')
+            if outcome == "persistent_partial" and launches == [1, 2]:
+                second_leg_reads.append(clock.now())
+                if len(second_leg_reads) >= 3:
+                    html = html.replace("</table>", PARTIAL_ROW + "</table>")
         elif url == SECOND:
             html = listing(["81", "79"], "<em>2</em>")
         elif url.startswith(POST):
@@ -158,6 +168,16 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
                     copy1.stat().st_mtime_ns == mtime and copy2.read_bytes() == content[second][1]
                 )
             return
+    if outcome == "persistent_partial":
+        assert launches == [1, 2] and result["status"] == "partial_page"
+        assert len(second_leg_reads) == 4 and result["phases"][1]["monitor_cycles"] == 3
+        assert result["phases"][1]["partial_head_cycles"] == 1
+        assert result["phases"][1]["partial_heads_recovered"] == 0
+        assert result["restart_files"]["unchanged"] == 2
+        assert result["evidence"]["queue_accounted"] and result["evidence"]["restart_preserved"]
+        assert not result["evidence"]["ten_cycles"]
+        assert "non_numeric 1행" in trial_summary(result)
+        return
     if outcome == "recover_503":
         assert set(outages) == {"list", "post", "save_list", "older_list"}
         assert sum(p["http_503_recovered_documents"] for p in result["phases"]) == len(outages)
@@ -296,3 +316,86 @@ def test_monitor_retains_cooldown_when_recovery_stops(browser, tmp_path, stop):
     )
     assert datetime.fromisoformat(due) > clock.now()
     assert all((b - a).total_seconds() >= 120 for a, b in zip(starts, starts[1:], strict=False))
+
+
+@pytest.mark.parametrize("outcome", ["complete", "partial", "429", "cancelled", "unknown_layout"])
+def test_first_page_reread_preserves_proven_rows_and_last_complete_head(browser, tmp_path, outcome):
+    clock = Clock()
+    panel = Panel(clock)
+    requests = []
+
+    # Row 100 disappears on the second read. Row 101 is present only on that read.
+    def serve(route):
+        if route.request.url == HEAD:
+            requests.append(clock.now())
+            if len(requests) == 2 and outcome == "429":
+                route.fulfill(status=429, headers={"Retry-After": "600"}, body="wait")
+                return
+            html = listing(["100"] if len(requests) == 1 else ["101"], "")
+            if len(requests) == 1 or outcome == "partial":
+                html = html.replace("</table>", PARTIAL_ROW + "</table>")
+            elif outcome == "unknown_layout":
+                html = "<main>unknown</main>"
+        elif route.request.url.startswith(POST):
+            html = (
+                '<div class="gallview_head"><span class="gall_writer" data-nick="fx"></span>'
+                '<span class="gall_date" title="2026.11.29 09:00:00"></span>'
+                '<span class="title_subject">사진</span></div><div class="write_div">본문</div>'
+            )
+        else:
+            route.abort()
+            return
+        route.fulfill(content_type="text/html; charset=utf-8", body=html)
+
+    if outcome == "cancelled":
+
+        def stop_in_wait(seconds):
+            assert len(requests) == 1
+            panel.stop = True
+
+        panel.wait = stop_in_wait
+    with closing(open_profiles(tmp_path / "db")) as db, browser.new_context() as ctx:
+        with db:
+            db.execute(
+                "INSERT INTO search_list_heads VALUES (?, ?, 0)", (PROFILE.identity(), '["81"]')
+            )
+        ctx.route("**/*", serve)
+        result = monitor(
+            db, PROFILE, ctx.new_page(), tmp_path, clock.now(), panel, cycle_limit=1, now=clock.now
+        )
+        saved_head = json.loads(db.execute("SELECT posts FROM search_list_heads").fetchone()[0])
+        seen = [
+            r[0]
+            for r in db.execute(
+                "SELECT post FROM search_candidates UNION ALL SELECT post FROM inspected_posts"
+            )
+        ]
+        gaps = db.execute("SELECT count(*) FROM search_unresolved_windows").fetchone()[0]
+    event = result["last_partial_head"]
+    assert event["first_reasons"] == {"non_numeric": 1}
+    assert (
+        result["partial_head_cycles"] == 1
+        and result["followup_pages"] == result["third_pages"] == 0
+    )
+    assert len(requests) == (1 if outcome == "cancelled" else 2)
+    if len(requests) == 2:
+        assert requests[1] - requests[0] >= timedelta(seconds=60)
+    if outcome == "complete":
+        assert result["status"] == "monitor_completed" and event["outcome"] == "recovered"
+        assert result["partial_heads_recovered"] == 1 and saved_head == ["101"]
+        assert sorted(seen) == ["100", "101"] and result["new_candidates"] == 2
+        assert result["list_pages"] == 2 and result["first_list_requests"] == 1
+        assert gaps == 1
+    else:
+        expected = {
+            "partial": "partial_page",
+            "429": "server_wait",
+            "cancelled": "cancelled",
+            "unknown_layout": "list_requires_review",
+        }[outcome]
+        assert result["status"] == event["outcome"] == expected
+        assert result["partial_heads_recovered"] == 0 and saved_head == ["81"] and gaps == 0
+        assert sorted(seen) == (["100", "101"] if outcome == "partial" else ["100"])
+        assert result["detail_pages"] == 0 and result["new_candidates"] == len(seen)
+        if outcome == "partial":
+            assert event["second_reasons"] == event["first_reasons"]

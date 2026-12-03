@@ -240,6 +240,8 @@ def monitor(
         max_first_list_interval_seconds=None,
         max_post_work_seconds=None,
         slow_post_yields=0,
+        partial_head_cycles=0,
+        partial_heads_recovered=0,
         http_503_responses=0,
         http_503_retries=0,
         http_503_recovered_documents=0,
@@ -333,6 +335,7 @@ def monitor(
             yield_after_slow_post=prioritize_next_list or history_turn,
             history_panel=panel if history_turn else None,
             balance_followup_pages=prioritize_next_list,
+            retry_partial_head=True,
             reserve_gap_turn=not session_only and cycle_number % 3 == 0,
             reserve_retry_turn=not session_only and cycle_number % 3 == retry_cycle,
             now=now,
@@ -471,8 +474,14 @@ def monitor(
         if deferred := turn.get("followup_deferred_picks"):
             report["followup_limited_cycles"] += 1
             report["followup_deferred_picks"] += deferred
-        report["followup_pages"] += int(turn["list_pages"] >= 2)
-        report["third_pages"] += int(turn["list_pages"] >= 3)
+        distinct_list_pages = turn["list_pages"]
+        if head_check := turn.get("partial_head"):
+            report["partial_head_cycles"] += 1
+            report["partial_heads_recovered"] += int(head_check["outcome"] == "recovered")
+            report["last_partial_head"] = head_check
+            distinct_list_pages -= head_check["reread_pages"]
+        report["followup_pages"] += int(distinct_list_pages >= 2)
+        report["third_pages"] += int(distinct_list_pages >= 3)
         report["third_new_candidates"] += turn.get("third_page", {}).get("new_candidates", 0)
         report["followup_new_candidates"] += turn.get("second_page", {}).get("new_candidates", 0)
         if turn["list_pages"] or "last_cycle" not in report:

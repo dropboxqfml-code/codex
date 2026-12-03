@@ -27,7 +27,7 @@ from image_monitor.list_links import LIST_PATHS, SEARCH_TYPES, build_list_url, v
 from image_monitor.native_probe import browser_executable
 from image_monitor.paths import SEOUL
 from image_monitor.retry import retry_after
-from image_monitor.search_list import inspect_list
+from image_monitor.search_list import inspect_list, recognized_special_row
 from image_monitor.site_inspection import _error_code
 from image_monitor.watch_lock import watch_run_lock
 from image_monitor.watch_store import MONITOR_SCOPE
@@ -761,6 +761,103 @@ def start_search(db, profile, accepted_at):
     )
 
 
+def _read_search_head(
+    db,
+    profile,
+    page,
+    bounds,
+    result,
+    now,
+    sleep,
+    stop_requested,
+    visit_document,
+    *,
+    prefer_fresh,
+    session_start,
+    retry_partial_head,
+    scoped_pagination,
+):
+    key = profile.identity()
+    fresh = []
+    result["new_candidates"] = 0
+    for attempt in range(2 if retry_partial_head else 1):
+        listing = _read_list(
+            db,
+            profile,
+            page,
+            profile.url(),
+            result,
+            now,
+            sleep,
+            stop_requested,
+            visit_document=visit_document,
+            scoped_pagination=scoped_pagination,
+        )
+        if listing is None:
+            if attempt:
+                result["partial_head"]["outcome"] = result["status"]
+            return None, fresh
+        result["list_pages"] += 1
+        if attempt:
+            result["partial_head"]["reread_pages"] = 1
+        result.update(
+            layout=listing["layout_status"],
+            list_status=listing["status"],
+            ordinary_rows=len(listing["rows"]),
+            excluded_rows=len(listing["excluded_rows"]),
+            rows_complete=listing["rows_complete"],
+            in_range=0,
+            outside=0,
+            unknown=0,
+        )
+        if (
+            listing["status"] not in {"observed", "empty"}
+            or listing["counts"]["list_containers"] != 1
+        ):
+            result["status"] = "list_requires_review"
+            if attempt:
+                result["partial_head"]["outcome"] = result["status"]
+            return None, fresh
+        name = listing.get("gallery_name")
+        result["gallery_name_observed"] = bool(name)
+        if name:
+            with db:
+                db.execute(
+                    "INSERT OR REPLACE INTO gallery_names VALUES (?,?,?)",
+                    (profile.kind, profile.gallery, name),
+                )
+        # A validated post can disappear between reads. Persist it immediately, but
+        # use only the complete observation as evidence when changing the list head.
+        fresh.extend(
+            _queue_rows(
+                db,
+                key,
+                listing["rows"],
+                bounds,
+                now().isoformat(),
+                result,
+                prefer_fresh,
+                session_start,
+            )
+        )
+        result["pending_candidates"] = _pending_count(db, key)
+        if listing["rows_complete"] or not retry_partial_head:
+            if attempt:
+                result["partial_head"]["outcome"] = "recovered"
+            return listing, fresh
+        reasons = dict(
+            Counter(
+                row["reason"] for row in listing["excluded_rows"] if not recognized_special_row(row)
+            )
+        )
+        if attempt:
+            result["partial_head"].update(outcome="partial_page", second_reasons=reasons)
+            result["status"] = "partial_page"
+            break
+        result["partial_head"] = dict(first_reasons=reasons, reread_pages=0)
+    return None, fresh
+
+
 def preview(
     db,
     profile,
@@ -779,6 +876,7 @@ def preview(
     post_timer=time.monotonic,
     yield_after_slow_post=False,
     balance_followup_pages=False,
+    retry_partial_head=False,
     stop_requested=None,
     visit_document=visit,
 ):
@@ -805,49 +903,26 @@ def preview(
         result["post_results"] = []
     if collect_root is not None:
         result["image_save_counts"] = {}
-    listing = _read_list(
+    session_start = accepted_at if session_only else None
+    listing, fresh = _read_search_head(
         db,
         profile,
         page,
-        profile.url(),
+        bounds,
         result,
         now,
         sleep,
         stop_requested,
-        visit_document=visit_document,
+        visit_document,
+        prefer_fresh=prefer_fresh,
+        session_start=session_start,
+        retry_partial_head=retry_partial_head,
         scoped_pagination=profile.mode == "since" and prefer_fresh and not session_only,
     )
     if listing is None:
         return result
-    result.update(
-        list_pages=1,
-        layout=listing["layout_status"],
-        list_status=listing["status"],
-        ordinary_rows=len(listing["rows"]),
-        excluded_rows=len(listing["excluded_rows"]),
-        rows_complete=listing["rows_complete"],
-        in_range=0,
-        outside=0,
-        unknown=0,
-    )
-    if listing["status"] not in {"observed", "empty"} or listing["counts"]["list_containers"] != 1:
-        return result | {"status": "list_requires_review"}
-    name = listing.get("gallery_name")
-    result["gallery_name_observed"] = bool(name)
-    if name:
-        with db:
-            db.execute(
-                "INSERT OR REPLACE INTO gallery_names VALUES (?,?,?)",
-                (profile.kind, profile.gallery, name),
-            )
     checked = "page_checked" if listing["rows_complete"] else "partial_page"
-    result["new_candidates"] = 0
     present = {row["post_id"] for row in listing["rows"]}
-    session_start = accepted_at if session_only else None
-    fresh = _queue_rows(
-        db, key, listing["rows"], bounds, now().isoformat(), result, prefer_fresh, session_start
-    )
-    result["pending_candidates"] = _pending_count(db, key)
     if prefer_fresh and present and listing["rows_complete"]:
         if not _check_head(
             db,
@@ -1840,6 +1915,22 @@ def _native_hold_summary(result):
     return "기존 파일 재사용 보류 사유는 " + ", ".join(items) + "입니다." if items else ""
 
 
+def partial_head_summary(report):
+    if not report.get("partial_head_cycles"):
+        return ""
+    event = report["last_partial_head"]
+    text = (
+        f" 최신 목록 일부 판독 {report['partial_head_cycles']}회, "
+        f"같은 쪽 재확인으로 복구 {report['partial_heads_recovered']}회."
+    )
+    if event["outcome"] == "partial_page":
+        counts = ", ".join(
+            f"{reason} {count}행" for reason, count in event["second_reasons"].items()
+        )
+        text += f" 재확인 후에도 판독하지 못한 행({counts})이 있어 중단했습니다."
+    return text
+
+
 def http_503_summary(result):
     if not result.get("http_503_responses"):
         return ""
@@ -2299,7 +2390,7 @@ def summary_ko(result):
             text += f" 이 중 이번 실행의 새 글 후보 {result['session_pending_candidates']}건."
         if result.get("next_request_kst") and result["status"] in {"waiting", "server_wait"}:
             text += f" 다음 요청 가능 시각 {result['next_request_kst']} (한국 시간)."
-        return text + http_503_summary(result)
+        return text + http_503_summary(result) + partial_head_summary(result)
     if "cycles" in result:
         return " ".join(f"{i}차: {summary_ko(turn)}" for i, turn in enumerate(result["cycles"], 1))
     parts = [messages[result["status"]]]

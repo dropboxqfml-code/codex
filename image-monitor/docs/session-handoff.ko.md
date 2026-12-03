@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.136**이다. 사용자 Windows에서 alpha.135의 5+5회 실사이트 점검과 재시작 후 파일 보존을 확인했다. alpha.136은 연속 감시 중 HTTP 503을 받은 문서를 같은 회차에서 다시 요청한다. [alpha.136 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.136.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.137**이다. 사용자 Windows에서 alpha.136이 불완전한 최신 목록을 만나 중단된 기록을 반영해, 같은 회차에서 한 번 재확인하도록 했다. [alpha.137 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.137.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.136에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.137에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -77,6 +77,14 @@
 | 지정 기간·재개 인수 | [날짜와 대기열](../src/image_monitor/configured_search.py), [중지·재개 시험](../tests/test_period_resume.py), [여러 쪽 수집](../src/image_monitor/period_scan.py), [목록 재개 시험](../tests/test_period_scan.py) |
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 기간 회귀 시험은 임시 DB와 로컬 시험 글을 사용하고, 실사이트 운용 점검은 선택한 검색의 기존 DB를 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
+
+## alpha.137에서 이어갈 작업
+
+사용자 Windows의 `WINDOWS_TEST_RESULT-8823-26715.txt`는 alpha.136의 `RESULT: STOPPED - SEARCH_SETUP`이다. 첫 5회를 마치고 재시작한 뒤 세 번째 회차에서 `partial_page`로 멈췄다. HTTP 200, 503 응답 0회였다. 대기 467→508→505건, 신규 등록 56건, 본문 완료 16건, 제외 2건, 이미지 저장 16장이었다. 종료 시점에 재시작 전 43장의 해시와 수정 시각이 모두 같았고 같은 순번의 중복은 0장이었다. 이전 별도 Linux 실행은 실제 503을 포함해 5+5회를 완료했다. [alpha.136 종료 기록](../../downloads/image-monitor-alpha136-field-result.ko.txt)
+
+alpha.137의 연속 감시는 식별할 수 없는 행이 섞인 최신 첫 쪽에서 검증된 글을 즉시 대기열에 넣고, 공유 요청 간격이 지난 뒤 같은 쪽을 한 번 더 읽는다. 두 번째 목록이 온전하면 그 목록으로 현재 위치를 판단하고 기존 회차에서 본문 처리를 계속한다. 두 번 모두 불완전하면 `partial_page`로 끝내고 원래 위치를 유지한다. 서버 대기 또는 사용자 중지가 먼저 발생하면 그 상태를 기록한다.
+
+두 구간의 `partial_head_cycles`는 최신 첫 쪽에서 일부 행을 판독하지 못한 회차 수이고, `partial_heads_recovered`는 재확인으로 회복된 수다. `last_partial_head`에는 첫 판독의 제외 사유와 행 수, 재확인 결과, 계속 불완전한 경우 두 번째 판독의 제외 사유와 행 수가 들어간다. 파일 보존 판정은 재시작 후 실제로 본문을 읽고 종료 시점에 대조한 결과를 사용하며, 5+5회 완료 여부는 별도로 집계한다.
 
 ## alpha.136에서 이어갈 작업
 

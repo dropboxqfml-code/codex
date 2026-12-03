@@ -35,10 +35,14 @@ class AcceptanceResults:
 
 
 def main(args):
+    label = "Period"
+    if args[:1] == ["--partial-recovery"]:
+        label = "Partial recovery"
+        args = args[1:]
     results = AcceptanceResults()
     code = pytest.main(args, plugins=[results])
     print(
-        f"Period acceptance: {results.passed}/{results.collected} passed, "
+        f"{label} acceptance: {results.passed}/{results.collected} passed, "
         f"{results.skipped} skipped, {results.deselected} deselected"
     )
     if code != pytest.ExitCode.OK:

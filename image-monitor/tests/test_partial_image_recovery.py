@@ -31,8 +31,12 @@ def run_phase(root, phase, fault):
 
     clock = Clock()
     start = clock.now()
-    if phase == "resume":
-        clock.sleep(120 if fault == "disk_full" else 7200)
+    disk_fault = fault in {"disk_full", "repeated_disk_full"}
+    if phase == "retry_full":
+        clock.sleep(120)
+    elif phase == "resume":
+        resume_delay = {"disk_full": 120, "repeated_disk_full": 360}.get(fault, 7200)
+        clock.sleep(resume_delay)
     profile = SearchProfile.parse(DEFAULTS | {"gallery": "fixture"})
     base = "https://gall.dcinside.com/board/view/?id=fixture&no="
     sources = [f"https://images.example/body-{n}.png" for n in range(1, 11)]
@@ -47,7 +51,9 @@ def run_phase(root, phase, fault):
         nonlocal writes
         if path.name == "body-image":
             writes += 1
-            if (phase, fault, writes) == ("partial", "disk_full", 7):
+            if disk_fault and (
+                (phase == "partial" and writes == 7) or (phase == "retry_full" and writes == 1)
+            ):
                 original_write(path, data[:8])
                 raise OSError(errno.ENOSPC, "simulated full image storage")
         return original_write(path, data)
@@ -121,12 +127,20 @@ def run_phase(root, phase, fault):
                 db, profile, ctx.new_page(), root, start, Panel(clock), now=clock.now, cycle_limit=1
             )
         browser.close()
-    if (phase, fault) == ("partial", "disk_full"):
-        assert report["status"] == "disk_full" and visits == ["22"] and writes == 7
+    if disk_fault and phase != "resume":
+        repeated = phase == "retry_full"
+        assert (
+            report["status"] == "disk_full"
+            and visits == ["22"]
+            and writes == (1 if repeated else 7)
+        )
         item = report["last_cycle"]["post_results"][0]
         assert item["storage_stop_image_order"] == 7 and item["storage_unattempted_images"] == 3
         assert "storage_checkpoint_error" not in item
-        assert report["image_save_counts"] == {"body_saved": 6, "disk_full": 1}
+        assert report["image_save_counts"] == {
+            ("already_saved" if repeated else "body_saved"): 6,
+            "disk_full": 1,
+        }
         assert report["pending_candidates"] == 2 and report["queue_change"]["completed"] == 0
         assert not list((root / "saved-images").rglob("body-image"))
         return
@@ -140,14 +154,14 @@ def run_phase(root, phase, fault):
         if fault == "process_exit":
             assert sorted(visits) == ["21", "22"]
         else:
-            assert visits == (["22", "21"] if fault == "disk_full" else ["22"])
+            assert visits == (["22", "21"] if disk_fault else ["22"])
             assert report["due_retry_completed"] == 1
             assert report["due_retry_verified_files"] == 6 and report["due_retry_saved_files"] == 4
         assert report["image_save_counts"] == {"already_saved": 6, "body_saved": 4}
         assert report["pending_candidates"] == 0
 
 
-@pytest.mark.parametrize("fault", ["response", "disk_full", "process_exit"])
+@pytest.mark.parametrize("fault", ["response", "disk_full", "process_exit", "repeated_disk_full"])
 def test_partial_image_recovery(tmp_path, fault):
     if sys.platform != "win32":
         pytest.importorskip("playwright.sync_api")
@@ -175,6 +189,9 @@ def test_partial_image_recovery(tmp_path, fault):
     run("partial")
     before = files()
     assert set(before) == {f"image-{n}/그림 {n}.PNG" for n in range(1, 7)}
+    if fault == "repeated_disk_full":
+        run("retry_full")
+        assert files() == before
     run("resume")
     after = files()
     assert set(after) == {f"image-{n}/그림 {n}.PNG" for n in range(1, 11)}

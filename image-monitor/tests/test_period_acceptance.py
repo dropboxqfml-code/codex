@@ -92,29 +92,36 @@ def test_skipped_module_alongside_passing_test(tmp_path):
 @pytest.mark.parametrize(
     ("selector", "code"), [("test_pass", 0), ("test_fail", 1), ("test_skip", 1)]
 )
-def test_period_cmd_verdict(tmp_path, selector, code):
-    dispatch = 'if "%PERIOD_RESUME%"=="1" goto start_period_resume'
+@pytest.mark.parametrize("partial", [False, True], ids=["period", "partial"])
+def test_period_cmd_verdict(tmp_path, selector, code, partial):
+    mode = "partial_recovery" if partial else "period_resume"
+    label = "Partial recovery" if partial else "Period"
+    option = " --partial-recovery" if partial else ""
+    dispatch = f'if "%{mode.upper()}%"=="1" goto start_{mode}'
     central = launcher_after_setup(dispatch)
     # Keep the shipped wrapper, runner, exit handling and TXT. Use a small local suite.
     invocation = re.compile(
-        r'^"%UV_EXE%" .*?python scripts\\period_acceptance\.py -v -s (tests/[^\n]+?) (?=>>)',
+        r'^"%UV_EXE%" .*?python scripts\\period_acceptance\.py'
+        + re.escape(option)
+        + r" -v -s (tests/[^\n]+?) (?=>>)",
         re.MULTILINE,
     )
-    command = r'"%FIXTURE_PYTHON%" scripts\period_acceptance.py -v -s'
+    command = rf'"%FIXTURE_PYTHON%" scripts\period_acceptance.py{option} -v -s'
     central, changed = invocation.subn(lambda _: f"{command} test_fixture.py::{selector} ", central)
     assert changed == 1
     folder = tmp_path / "period trial with spaces"
     copy_launcher(folder, central)
     (folder / "scripts").mkdir()
     shutil.copy2(RUNNER, folder / "scripts")
-    wrapper = folder / "TEST_PERIOD_RESUME.cmd"
+    wrapper = folder / ("TEST_PARTIAL_IMAGE_RECOVERY.cmd" if partial else "TEST_PERIOD_RESUME.cmd")
     shutil.copy2(PROJECT / wrapper.name, wrapper)
     (folder / "test_fixture.py").write_text(FIXTURE, encoding="ascii")
     result = run_cmd(wrapper, [], environment=os.environ | {"FIXTURE_PYTHON": sys.executable})
     assert result.returncode == code, result.stdout + result.stderr
     [log] = folder.glob("WINDOWS_TEST_RESULT-*.txt")
     lines = log.read_text("utf-8").splitlines()
-    assert f"Period acceptance exit code: {code}" in lines
+    assert f"{label} acceptance exit code: {code}" in lines
     verdict = "STOPPED - " if code else ""
-    assert lines[-1] == f"RESULT: {verdict}PERIOD_VISIBLE_IMAGE_DECODE"
+    token = "PARTIAL_IMAGE_RECOVERY" if partial else "PERIOD_VISIBLE_IMAGE_DECODE"
+    assert lines[-1] == f"RESULT: {verdict}{token}"
     assert result.stdout.splitlines().count(f'OPEN_RESULT="{log}"') == 1

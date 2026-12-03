@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-beta.1 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.1.zip?raw=1)
+
+부분 복구 인수는 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`로 실행하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
+
 [0.5.0-alpha.140 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-alpha.140.zip?raw=1)
 
 `image-monitor/START_IMAGE_MONITOR.cmd`의 **실사이트 부하 점검**에서 이전 목록 경계가 달라지면 남은 쪽수로 첫 쪽부터 다시 확인합니다. 준비·두 구간의 수집·파일 보존 결과는 같은 TXT에 기록됩니다. [운용 안내](../image-monitor/docs/session-handoff.ko.md) · [Windows 및 Linux 실측 기록](image-monitor-alpha140-field-result.ko.txt)

@@ -792,8 +792,9 @@ goto finish_watch_result
 :start_partial_recovery
 echo Testing partial recovery, missing posts, and image server waits in Chrome...
 >>"%LOG_FILE%" echo STAGE: partial_image_recovery
-"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python -m pytest -v -s tests/test_partial_image_recovery.py tests/test_name_recovery.py::test_recover_names_after_missing_post tests/test_header_collection.py::test_body_image_server_wait_across_restart tests/test_name_recovery.py::test_name_recovery_stops_and_resumes_on_full_storage tests/test_name_recovery.py::test_name_recovery_image_server_wait tests/test_name_recovery.py::test_legacy_held_image_exclusions tests/test_name_recovery.py::test_recovery_focus_between_images >>"%LOG_FILE%" 2>&1
+"%UV_EXE%" --no-progress run --locked --extra windows --group dev --python 3.12.14 --managed-python python scripts\period_acceptance.py --partial-recovery -v -s tests/test_partial_image_recovery.py tests/test_name_recovery.py::test_recover_names_after_missing_post tests/test_header_collection.py::test_body_image_server_wait_across_restart tests/test_name_recovery.py::test_name_recovery_stops_and_resumes_on_full_storage tests/test_name_recovery.py::test_name_recovery_image_server_wait tests/test_name_recovery.py::test_legacy_held_image_exclusions tests/test_name_recovery.py::test_recovery_focus_between_images >>"%LOG_FILE%" 2>&1
 set "WATCH_EXIT_CODE=%ERRORLEVEL%"
+>>"%LOG_FILE%" echo Partial recovery acceptance exit code: %WATCH_EXIT_CODE%
 goto finish_watch_result
 
 :start_search_setup

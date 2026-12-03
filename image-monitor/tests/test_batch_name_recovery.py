@@ -5,6 +5,7 @@ import json
 import os
 import sys
 from contextlib import closing, contextmanager
+from datetime import datetime, timedelta
 from itertools import pairwise
 from unittest.mock import MagicMock
 
@@ -83,7 +84,10 @@ def exercise_batch(tmp_path, monkeypatch, open_browser, case):
                 visits.append((post, clock.now()))
                 if case == "deleted" and post == "18":
                     return self._page.goto(url, **kwargs)  # Fulfilled by the fixture route.
-                return self._page.goto(origin + "/post-" + post, **kwargs)
+                response = self._page.goto(origin + "/post-" + post, **kwargs)
+                if case == "repeat_image_wait":
+                    self._page.wait_for_load_state("load")
+                return response
 
             @property
             def url(self):
@@ -103,11 +107,23 @@ def exercise_batch(tmp_path, monkeypatch, open_browser, case):
                 }, true)""")
                 if case == "deleted":
                     page.route(prefix + "18", lambda r: r.fulfill(status=410, body="gone"))
-                if case == "server_wait" and sessions == 1:
+                if case == "repeat_image_wait" and sessions in (1, 3):
+
+                    def fail_second_image(route):
+                        if visits[-1][0] != "18":
+                            route.continue_()
+                            return
+                        headers = {"Retry-After": "600"} if sessions == 1 else {}
+                        route.fulfill(status=503, headers=headers, body="wait")
+
+                    page.route(origin + "/render-photo.jpg", fail_second_image)
+                if case in {"server_wait", "document503"} and sessions == 1:
                     page.route(
                         origin + "/post-18",
                         lambda route: route.fulfill(
-                            status=429, headers={"Retry-After": "600"}, body="wait"
+                            status=503 if case == "document503" else 429,
+                            headers={} if case == "document503" else {"Retry-After": "600"},
+                            body="wait",
                         ),
                     )
 
@@ -156,12 +172,33 @@ def exercise_batch(tmp_path, monkeypatch, open_browser, case):
             assert after["saved_files"] == 3 and after["remaining_name_holds"] == 0
             assert not after.get("observed_recovery_stems") and fingerprint("19") == saved
             return
-        if case == "server_wait":
+        if case in {"server_wait", "repeat_image_wait", "document503"}:
             assert selected == POSTS[:2] and first["status"] == "server_wait"
             assert first["saved_files"] == 1 and first["remaining_name_holds"] == 3
-            assert "image_http_status" not in first and first["http_status"] == 429
-            assert run()["status"] == "waiting" and len(visits) == 2
-            clock.sleep(600)
+            if case != "repeat_image_wait":
+                assert "image_http_status" not in first
+                assert first["http_status"] == (503 if case == "document503" else 429)
+            else:
+                assert first["image_http_status"] == 503
+            delay = 60 if case == "document503" else 600
+            due = datetime.fromisoformat(first["next_request_kst"])
+            assert due == clock.now() + timedelta(seconds=delay)
+            if case == "document503":
+                clock.sleep(59)
+            else:
+                assert run()["status"] == "waiting" and len(visits) == 2
+                clock.sleep(600)
+            if case == "repeat_image_wait":
+                original = fingerprint("17")
+                again = run()
+                assert [post for post, _ in visits] == ["17", "18", "18"]
+                assert again["status"] == "server_wait" and again["image_http_status"] == 503
+                assert again["saved_files"] == 0 and again["remaining_name_holds"] == 3
+                assert visits[-1][1] == due
+                due = datetime.fromisoformat(again["next_request_kst"])
+                assert due == clock.now() + timedelta(seconds=60)
+                assert fingerprint("17") == original
+                clock.sleep(59)
         elif case == "locked":
             assert selected == POSTS[:2] and first["status"] == "recovery_focus_interrupted"
             assert first["saved_files"] == 1 and first["remaining_name_holds"] == 3
@@ -182,6 +219,10 @@ def exercise_batch(tmp_path, monkeypatch, open_browser, case):
         }
         assert first["remaining_name_holds"] == 4 - len(saved) - int(case == "deleted")
         after = run(other_profile if case == "overlap" else profile)
+        if case in {"server_wait", "repeat_image_wait", "document503"}:
+            assert visits[-3] == ("18", due)
+            assert [row["post"] for row in after["batch_posts"]] == ["18", "19", "20"]
+            print(json.dumps({"probe_case": case, "post_visits": [post for post, _ in visits]}))
         if case == "overlap":
             assert first["linked_name_holds"] == after["linked_name_holds"] == 1
             assert [row["post"] for row in after["batch_posts"]] == ["20"]
@@ -222,7 +263,18 @@ def exercise_batch(tmp_path, monkeypatch, open_browser, case):
 
 
 @pytest.mark.parametrize(
-    "case", ["normal", "unresolved", "server_wait", "deleted", "locked", "overlap", "partial_names"]
+    "case",
+    [
+        "normal",
+        "unresolved",
+        "server_wait",
+        "repeat_image_wait",
+        "document503",
+        "deleted",
+        "locked",
+        "overlap",
+        "partial_names",
+    ],
 )
 def test_batch_name_recovery(browser, tmp_path, monkeypatch, case):
     hidden = set(POSTS[:2]) if case == "partial_names" else set()

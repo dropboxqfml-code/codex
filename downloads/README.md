@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-beta.3 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.3.zip?raw=1)
+
+여러 글의 저장명 복구 중 서버 대기 후 같은 글부터 재개하는지 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`로 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
+
 [0.5.0-beta.2 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.2.zip?raw=1)
 
 본문 이미지의 HTTP 503에 재시도 시각이 없을 때의 수집·저장명 복구는 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`로 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)

@@ -1,8 +1,8 @@
-﻿본문 이미지 서버 대기와 부분 복구 인수 (0.5.0-beta.2)
+﻿여러 글의 저장명 복구 순서와 서버 대기 (0.5.0-beta.3)
 
 새 폴더에 ZIP을 풀고 image-monitor 폴더의 TEST_PARTIAL_IMAGE_RECOVERY.cmd를 실행하세요. 설치된 Chrome, 임시 DB와 로컬 시험 글을 사용하며 공간 부족은 시험 프로그램에서 재현합니다.
 
-결과 TXT에서 bare503과 repeat503의 공유 대기 60초와 복구 후 저장 2장, late_bare503의 대기 전 1장과 재개 후 추가 1장을 확인하세요. 시험은 로컬 이미지 응답과 가상 시계를 사용합니다. Partial recovery acceptance 행의 선택 건수와 통과 건수가 같고 건너뜀·선택 해제 0건, 종료 코드 0, 마지막 줄이 RESULT: PARTIAL_IMAGE_RECOVERY이면 통과입니다.
+결과 TXT의 probe_case에서 server_wait와 document503의 글 방문 순서는 17, 18, 18, 19, 20입니다. repeat_image_wait는 18번 이미지가 두 번 대기를 요청해 17, 18, 18, 18, 19, 20 순서가 됩니다. 먼저 저장한 17번 파일의 해시와 수정 시각도 대조합니다. 시험은 로컬 이미지 응답과 가상 시계를 사용합니다. Partial recovery acceptance 행의 선택 건수와 통과 건수가 같고 건너뜀·선택 해제 0건, 종료 코드 0, 마지막 줄이 RESULT: PARTIAL_IMAGE_RECOVERY이면 통과입니다.
 
 실사이트 운용 점검을 다시 실행할 때
 

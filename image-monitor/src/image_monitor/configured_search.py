@@ -231,6 +231,10 @@ def open_profiles(path):
             scope TEXT NOT NULL, browser TEXT NOT NULL, post TEXT NOT NULL,
             attempted TEXT NOT NULL, PRIMARY KEY(scope,browser,post)
         );
+        CREATE TABLE IF NOT EXISTS name_recovery_probes (
+            scope TEXT NOT NULL, browser TEXT NOT NULL, post TEXT NOT NULL,
+            PRIMARY KEY(scope,browser)
+        );
         CREATE TABLE IF NOT EXISTS image_name_checks (
             scope TEXT NOT NULL, post TEXT NOT NULL, stable_key TEXT NOT NULL,
             browser TEXT NOT NULL,
@@ -426,7 +430,7 @@ def _response_ok(db, result, status, retry_header, finished):
     due = max(finished + INTERVAL, server or finished)
     set_due(db, result, due)
     result["http_status"] = status
-    if server or status == 429:
+    if server or status in (429, 503):
         result["status"] = "server_wait"
         return False
     if status != 200:

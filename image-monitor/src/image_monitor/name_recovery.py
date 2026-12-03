@@ -217,11 +217,12 @@ def _next_targets(db, scope, seen):
         + PENDING
         + omit_seen
         + """
-        GROUP BY i.post,i.post_url ORDER BY COALESCE(
-            (SELECT v.attempted FROM name_recovery_visits v WHERE v.scope=i.scope
+        GROUP BY i.post,i.post_url ORDER BY
+            (i.post IS (SELECT post FROM name_recovery_probes WHERE scope=? AND browser=?)) DESC,
+            COALESCE((SELECT v.attempted FROM name_recovery_visits v WHERE v.scope=i.scope
              AND v.browser=i.browser AND v.post=i.post),''),
             MAX(i.observed) DESC,i.post LIMIT 1""",
-        (*scope, *seen),
+        (*scope, *seen, *scope),
     ).fetchone()
     if selected is None:
         return []
@@ -233,6 +234,16 @@ def _next_targets(db, scope, seen):
         + " AND i.post=? AND i.post_url=? ORDER BY i.body_order",
         (*scope, post_id, url),
     ).fetchall()
+
+
+def _record_probe(db, scope, post, waiting):
+    if waiting:
+        db.execute("INSERT OR REPLACE INTO name_recovery_probes VALUES (?,?,?)", (*scope, post))
+    else:
+        db.execute(
+            "DELETE FROM name_recovery_probes WHERE scope=? AND browser=? AND post=?",
+            (*scope, post),
+        )
 
 
 def _finish_hold(db, scope, target, order, current_order, outcome, record, proof=None):
@@ -344,6 +355,8 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                     "INSERT OR REPLACE INTO name_recovery_visits VALUES (?,?,?,?)",
                     (*scope, post_id, now().isoformat()),
                 )
+                if not ok:
+                    _record_probe(db, scope, post_id, result["status"] == "server_wait")
                 if missing:
                     changed = db.executemany(
                         """UPDATE image_collection_results SET outcome='post_unavailable'
@@ -431,7 +444,9 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
         finally:
             try:
                 minimum = now() + INTERVAL
-                set_due(db, result, max(minimum, server_deadline or minimum))
+                with db:
+                    _record_probe(db, scope, post_id, server_deadline is not None)
+                    set_due(db, result, max(minimum, server_deadline or minimum))
             except sqlite3.Error as error:
                 if not counts.get("disk_full"):
                     raise

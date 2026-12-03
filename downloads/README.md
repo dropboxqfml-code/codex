@@ -6,6 +6,10 @@
 
 배포 ZIP에서 부분 복구 35건과 기간별 수집 399건이 모두 통과했다. Windows 전체 시험은 4,788건 통과, 8건 건너뜀, 실패·오류 0건이었다. [Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47140904009)
 
+사용자 Windows의 beta.3 실사이트 부하 점검(`WINDOWS_TEST_RESULT-14257-26805.txt`, `RESULT: SEARCH_SETUP`)은 재시작 전후 5회씩 완료했다. 신규 74건, 완료 19건, 제외 4건으로 대기는 1,049→1,108→1,100건이 됐고 이미지 20장을 저장했다. 재시작 전 115장의 해시·수정 시각이 모두 같았고 같은 순번의 중복은 0장이었다. 대기 1,000건 초과 회차에서 신규 우선 9건과 장기 대기 우선 4건을 완료했다. 한 글의 두 파일 사이에 최신 목록을 1회 읽었고 신규 등록은 0건이어서 일곱 항목 중 여섯 항목을 확인했다.
+
+같은 배포 커밋의 Windows CI 결과에서 부분 복구 CMD가 선택하는 35건의 개별 통과를 확인했다. 사용자 PC에서 이 시험을 마치면 결과 TXT의 마지막 줄은 `RESULT: PARTIAL_IMAGE_RECOVERY`다. [Windows CI 결과](https://github.com/dropboxqfml-code/codex/actions/runs/47140904009)
+
 [0.5.0-beta.2 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.2.zip?raw=1)
 
 본문 이미지의 HTTP 503에 재시도 시각이 없을 때의 수집·저장명 복구는 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`로 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)

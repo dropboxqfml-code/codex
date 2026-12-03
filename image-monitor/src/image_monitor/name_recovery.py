@@ -236,8 +236,8 @@ def _next_targets(db, scope, seen):
     ).fetchall()
 
 
-def _record_probe(db, scope, post, waiting):
-    if waiting:
+def _record_probe(db, scope, post, resume_first):
+    if resume_first:
         db.execute("INSERT OR REPLACE INTO name_recovery_probes VALUES (?,?,?)", (*scope, post))
     else:
         db.execute(
@@ -363,8 +363,10 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                     "INSERT OR REPLACE INTO name_recovery_visits VALUES (?,?,?,?)",
                     (*scope, post_id, now().isoformat()),
                 )
-                if not ok and result["status"] != "server_wait":
-                    _record_probe(db, scope, post_id, False)
+                # Remember the current post before publishing any file. A crash can
+                # leave a verified file on disk before its SQLite receipt commits.
+                if result["status"] != "server_wait":
+                    _record_probe(db, scope, post_id, ok)
                 if missing:
                     changed = db.executemany(
                         """UPDATE image_collection_results SET outcome='post_unavailable'
@@ -452,13 +454,14 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
         finally:
             try:
                 minimum = now() + INTERVAL
+                keep_post = server_deadline is not None or counts.get("disk_full", 0) > 0
                 set_due(
                     db,
                     result,
                     max(minimum, server_deadline or minimum),
-                    checkpoint=lambda: _record_probe(
-                        db, scope, post_id, server_deadline is not None
-                    ),
+                    checkpoint=None
+                    if keep_post
+                    else lambda: _record_probe(db, scope, post_id, False),
                 )
             except sqlite3.Error as error:
                 if not counts.get("disk_full"):

@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-beta.6 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.6.zip?raw=1)
+
+저장명 복구 중 공간 부족 또는 프로세스 종료 후 중단된 글부터 재개하는지 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`로 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
+
 [0.5.0-beta.5 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.5.zip?raw=1)
 
 저장 도중 본문 이미지가 서버 대기를 요청했을 때의 재개와 파일 보존은 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`로 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)

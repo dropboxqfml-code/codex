@@ -1,10 +1,12 @@
-"""Interrupt a collector immediately after committing a document's HTTP cooldown."""
+"""Reopen a name-recovery database across document waits and interrupted file writes."""
 
+import errno
+import hashlib
 import json
 import os
 import subprocess
 import sys
-from contextlib import closing, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -13,6 +15,7 @@ import pytest
 from test_configured_search import Clock
 from test_name_recovery import seed_name_holds
 from test_search_list import browser as browser
+from test_search_list import open_test_browser
 from test_windows_post_pipeline import fixture_assets
 
 from image_monitor import configured_search, name_recovery
@@ -22,6 +25,35 @@ from image_monitor.native_ui import WindowsUI
 HOST = "https://gall.dcinside.com"
 POST = HOST + "/board/view/?id=comic_new6&no="
 EXIT_AFTER_COMMIT = 86
+
+
+@contextmanager
+def fixture_page(browser, clock, visits):
+    assets = fixture_assets("Document cooldown")
+    ui = MagicMock(spec=WindowsUI)
+    with browser.new_context() as context:
+
+        def serve(route):
+            url = route.request.url
+            if url.startswith(POST):
+                visits.append((url.removeprefix(POST), clock.now()))
+                leaf = "/post"
+            else:
+                leaf = url.removeprefix(HOST)
+            if leaf in assets:
+                mime, body = assets[leaf]
+                route.fulfill(content_type=mime, body=body)
+            else:
+                route.abort()
+
+        context.route("**/*", serve)
+        page = context.new_page()
+        page.add_init_script("""document.addEventListener('contextmenu', event => {
+            event.preventDefault();
+            window.fixtureName = new URL(event.target.src).pathname.slice(1);
+        })""")
+        ui.read_image_name.side_effect = lambda: page.evaluate("window.fixtureName")
+        yield page, lambda: ui
 
 
 def interrupt_after_response(root, status):
@@ -48,7 +80,7 @@ def interrupt_after_response(root, status):
 
 
 @pytest.mark.parametrize(("status", "delay"), [(429, 600), (503, 60)])
-def test_document_wait_survives_process_exit(browser, tmp_path, monkeypatch, status, delay):
+def test_document_wait_survives_process_exit(browser, tmp_path, status, delay):
     profile = SearchProfile.parse(DEFAULTS)
     scope = profile.identity()
     clock = Clock()
@@ -66,31 +98,10 @@ def test_document_wait_survives_process_exit(browser, tmp_path, monkeypatch, sta
     due = datetime.fromisoformat(stored)
     assert due == Clock().now() + timedelta(seconds=delay)
 
-    assets = fixture_assets("Document cooldown")
     visits = []
-    ui = MagicMock(spec=WindowsUI)
-    ui.read_image_name.side_effect = ["first.png", "animation.gif"] * 2
-    with browser.new_context() as context:
-
-        def serve(route):
-            url = route.request.url
-            if url.startswith(POST):
-                visits.append((url.removeprefix(POST), clock.now()))
-                leaf = "/post"
-            else:
-                leaf = url.removeprefix(HOST)
-            if leaf in assets:
-                mime, body = assets[leaf]
-                route.fulfill(content_type=mime, body=body)
-            else:
-                route.abort()
-
-        context.route("**/*", serve)
-        page = context.new_page()
-        page.add_init_script("document.addEventListener('contextmenu', e=>e.preventDefault())")
-        monkeypatch.setattr(
-            name_recovery, "reference_browser", lambda *_: nullcontext((page, lambda: ui))
-        )
+    with patch.object(
+        name_recovery, "reference_browser", lambda *_: fixture_page(browser, clock, visits)
+    ):
 
         def run():
             with closing(open_profiles(path)) as db:
@@ -119,5 +130,130 @@ def test_document_wait_survives_process_exit(browser, tmp_path, monkeypatch, sta
     )
 
 
+def interrupt_after_publication(root):
+    clock = Clock()
+    publish = name_recovery.publish_response
+
+    def publish_then_exit(*args):
+        assert publish(*args) == "body_saved"
+        os._exit(EXIT_AFTER_COMMIT)
+
+    with (
+        open_test_browser() as browser,
+        closing(open_profiles(root / "db")) as db,
+        patch.object(
+            name_recovery, "reference_browser", lambda *_: fixture_page(browser, clock, [])
+        ),
+        patch.object(name_recovery, "publish_response", publish_then_exit),
+    ):
+        name_recovery.recover_names(
+            db,
+            SearchProfile.parse(DEFAULTS),
+            None,
+            root,
+            batch=True,
+            now=clock.now,
+            sleep=clock.sleep,
+        )
+
+
+@pytest.mark.parametrize("fault", ["published_exit", "repeated_full", "sqlite_full"])
+def test_resume_interrupted_post_before_new_hold(browser, tmp_path, fault):
+    clock = Clock()
+    profile = SearchProfile.parse(DEFAULTS)
+    path = tmp_path / "db"
+    visits = []
+
+    def run(db):
+        with patch.object(
+            name_recovery, "reference_browser", lambda *_: fixture_page(browser, clock, visits)
+        ):
+            return name_recovery.recover_names(
+                db, profile, None, tmp_path, batch=True, now=clock.now, sleep=clock.sleep
+            )
+
+    publish = name_recovery.publish_response
+
+    def full_on_gif(root, folder, name, *args):
+        if name.endswith(".gif"):
+            raise OSError(errno.ENOSPC, "fixture disk full")
+        return publish(root, folder, name, *args)
+
+    with closing(open_profiles(path)) as db, db:
+        seed_name_holds(db, HOST, profile.identity(), POST + "17", clock, "body_saved")
+    if fault == "published_exit":
+        child = subprocess.run([sys.executable, __file__, str(tmp_path), fault], timeout=90)
+        assert child.returncode == EXIT_AFTER_COMMIT
+    else:
+        with closing(open_profiles(path)) as db:
+            if fault == "sqlite_full":
+                db.executescript("""
+                    CREATE TABLE padding (data BLOB);
+                    CREATE TRIGGER no_space BEFORE UPDATE ON image_collection_results
+                    WHEN NEW.outcome='body_saved' AND OLD.outcome='name_format_mismatch'
+                    BEGIN INSERT INTO padding VALUES(zeroblob(2097152)); END;
+                """)
+                pages = db.execute("PRAGMA page_count").fetchone()[0]
+                db.execute(f"PRAGMA max_page_count={pages + 2}")
+            with (
+                patch.object(name_recovery, "publish_response", full_on_gif)
+                if fault == "repeated_full"
+                else nullcontext()
+            ):
+                stopped = run(db)
+            assert stopped["status"] == "disk_full" and stopped["remaining_name_holds"] == 1
+            if fault == "sqlite_full":
+                assert stopped["storage_checkpoint_error"] == "SQLITE_FULL"
+                db.execute("DROP TRIGGER no_space")
+
+    def files():
+        return {
+            p: (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns)
+            for p in (tmp_path / "saved-images").rglob("*")
+            if p.is_file()
+        }
+
+    before = files()
+    assert len(before) == (2 if fault == "sqlite_full" else 1)
+    clock.sleep(1)
+    with closing(open_profiles(path)) as db, db:
+        seed_name_holds(db, HOST, profile.identity(), POST + "18", clock, "body_saved", post="18")
+    if fault == "repeated_full":
+        with (
+            closing(open_profiles(path)) as db,
+            patch.object(name_recovery, "publish_response", full_on_gif),
+        ):
+            stopped = run(db)
+        assert [turn["post"] for turn in stopped["batch_posts"]] == ["17"]
+        assert stopped["status"] == "disk_full" and stopped["saved_files"] == 0
+        assert files() == before
+
+    with closing(open_profiles(path)) as db:
+        result = run(db)
+        resumed = [turn["post"] for turn in result["batch_posts"]]
+        assert resumed == ["17", "18"]
+        assert result["remaining_name_holds"] == 0 and result["status"] == "recovery_batch_checked"
+        assert result["saved_files"] == 4 - len(before)
+        assert result["recovery_counts"].get("already_saved", 0) == int(fault != "repeated_full")
+        assert db.execute("SELECT count(*) FROM name_recovery_probes").fetchone() == (0,)
+    after = files()
+    assert len(after) == 4 and all(after[p] == value for p, value in before.items())
+    print(
+        json.dumps(
+            dict(
+                storage_recovery=fault,
+                resumed_posts=resumed,
+                preserved=len(before),
+                added=result["saved_files"],
+                final_files=len(after),
+            )
+        )
+    )
+
+
 if __name__ == "__main__":
-    interrupt_after_response(Path(sys.argv[1]), int(sys.argv[2]))
+    root = Path(sys.argv[1])
+    if sys.argv[2] == "published_exit":
+        interrupt_after_publication(root)
+    else:
+        interrupt_after_response(root, int(sys.argv[2]))

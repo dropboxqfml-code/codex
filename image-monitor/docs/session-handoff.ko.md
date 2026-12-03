@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.137**이다. 사용자 Windows에서 alpha.136이 불완전한 최신 목록을 만나 중단된 기록을 반영해, 같은 회차에서 한 번 재확인하도록 했다. [alpha.137 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.137.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.138**이다. 일반 갤러리의 실제 최신 목록에서 재현한 설문·광고 행을 구분해 정상 게시글 수집을 이어간다. [Windows ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.138.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.137에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.138에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -77,6 +77,12 @@
 | 지정 기간·재개 인수 | [날짜와 대기열](../src/image_monitor/configured_search.py), [중지·재개 시험](../tests/test_period_resume.py), [여러 쪽 수집](../src/image_monitor/period_scan.py), [목록 재개 시험](../tests/test_period_scan.py) |
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 기간 회귀 시험은 임시 DB와 로컬 시험 글을 사용하고, 실사이트 운용 점검은 선택한 검색의 기존 DB를 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
+
+## alpha.138에서 이어갈 작업
+
+alpha.136 사용자 Windows의 후반 3회차는 HTTP 200의 불완전한 목록에서 멈췄다. 같은 날 만화 갤러리의 최신 검색 결과를 두 번 읽자 글번호가 숫자가 아닌 두 행에서 같은 상태가 재현됐다. alpha.137이 최초 확인한 일반 글 20건은 대기열에 한 번씩 등록됐다. 그 시점의 실제 목록 HTML을 Chromium에서 두 버전으로 다시 읽어 원인을 확인했다. 사용자 TXT에는 행 내용이 없어 사용자 PC에서 같은 두 행이었는지는 미확인이다.
+
+alpha.138은 일반 갤러리의 일반 글이 있는 검색 표에서 글번호가 `-`이고 말머리·아이콘·단일 링크가 함께 일치할 때 공식 설문과 텍스트 광고를 제외한다. 설문 링크는 확인한 공식 투표 동작, 광고 링크는 확인한 광고 서버의 클릭 경로를 검사한다. 실제 목록에서 일반 글 20건의 번호와 순서가 이전과 일치했고 목록 판독도 완료됐다. 새로운 행 형태가 보이면 alpha.137의 같은 쪽 재확인과 원래 위치 보존이 적용된다.
 
 ## alpha.137에서 이어갈 작업
 

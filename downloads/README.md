@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.138 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-alpha.138.zip?raw=1)
+
+`image-monitor/START_IMAGE_MONITOR.cmd`에서 기존 검색을 선택하세요. 일반 갤러리 최신 목록에 공식 설문·광고 두 행이 섞였을 때 정상 글을 계속 수집합니다. 판독할 수 없는 다른 행은 한 번 재확인하고 사유를 기록합니다. [운용 안내](../image-monitor/docs/session-handoff.ko.md)
+
 [0.5.0-alpha.137 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-alpha.137.zip?raw=1)
 
 `image-monitor/START_IMAGE_MONITOR.cmd`에서 기존 검색으로 연속 감시 또는 **실사이트 운용 점검 (5회 + 재시작 + 5회)**을 실행하세요. 최신 첫 쪽에 판독할 수 없는 행이 있으면 같은 쪽을 한 번 재확인하고, 결과 TXT에 복구 여부와 판독 사유를 기록합니다. [운용 안내](../image-monitor/docs/session-handoff.ko.md)

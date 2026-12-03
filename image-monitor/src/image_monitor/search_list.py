@@ -1094,11 +1094,11 @@ LIST_DOM_JS = r"""(options) => {
   .filter(node=>node.closest('tr')===row&&node.closest('table')===root);
  const unique=(row,selector)=>{const nodes=rowOwned(row,selector);
   return {count:nodes.length,node:nodes.length===1?nodes[0]:null};};
- // Minor and mini galleries use the same subject cell on populated and empty result pages.
- const subjectTable=options.periodSubjectRoles &&
+ // Inspect subject roles only inside the selected gallery table.
+ const subjectTable=(options.periodSubjectRoles || options.normalSubjectRoles) &&
   root?.matches('article > .gall_listwrap.list > table.gall_list') &&
   root.tBodies.length===1 && root.tBodies[0].matches('tbody.listwrap2') &&
-  (!root.matches('.empty') || selected.periodEmpty);
+  (!root.matches('.empty') || (options.periodSubjectRoles && selected.periodEmpty));
  const gallerySubjectRole=(row,number,numberText,links,allLinks)=>{
   if(!subjectTable || row.parentElement!==root.tBodies[0] || numberText!=='-' ||
      number?.parentElement!==row || links.length!==1 || allLinks.length!==1)return null;
@@ -1108,6 +1108,19 @@ LIST_DOM_JS = r"""(options) => {
   const icons=link.querySelectorAll(':scope > em.icon_img');
   if(icons.length!==1)return null;
   const label=text(subject,32);
+  if(options.normalSubjectRoles){
+   // The normal gallery uses "-" for these two site-owned actions as well as
+   // unrecognized rows. The destination and visible subject must corroborate the icon.
+   if(row.hasAttribute('data-no'))return null;
+   if(label==='설문' && icons[0].matches('.icon_n_survey') &&
+      link.getAttribute('href')==='javascript:;' &&
+      /^survey_layer\('https:\/\/event\.dcinside\.com\/survey\/vote\/\?no=[0-9]+'\);?$/.test(
+       link.getAttribute('onclick')||''))return 'survey';
+   if(label==='AD' && icons[0].matches('.icon_ad') && link.target==='_blank' &&
+      link.origin==='https://addc.dcinside.com' && !link.username && !link.password &&
+      link.pathname==='/NetInsight/click/dcinside/adver/adver@text')return 'ad';
+   return null;
+  }
   if(label==='설문' && icons[0].matches('.icon_n_survey'))return 'survey';
   if(label==='AD' && icons[0].matches('.icon_ad') &&
      ((link.hasAttribute('data-dcads-link') && link.getAttribute('href')==='#') ||
@@ -1246,6 +1259,7 @@ def inspect_list(
                 "fullDates": full_dates,
                 "periodPagination": period_pagination,
                 "expectedPage": target["page"],
+                "normalSubjectRoles": target["gallery_type"] == "normal",
                 "periodSubjectRoles": period_pagination
                 and target["gallery_type"] in {"minor", "mini"},
                 "galleryHome": (

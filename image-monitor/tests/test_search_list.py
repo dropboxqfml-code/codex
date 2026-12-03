@@ -1234,3 +1234,60 @@ def test_browser_fixture_classifies_only_visible_forward_search_label(
         any(link.get("label_kind") == "next_search" for link in snapshot["pagination_candidates"])
         is expected
     )
+
+
+@pytest.mark.parametrize(
+    ("mutation", "expected"),
+    [
+        ("observed", ["survey", "ad"]),
+        ("survey_action", ["non_numeric", "ad"]),
+        ("survey_post_link", ["non_numeric", "ad"]),
+        ("extra_anchor", ["non_numeric", "ad"]),
+        ("hidden_subject", ["survey", "non_numeric"]),
+        ("wrong_icon", ["survey", "non_numeric"]),
+        ("ad_post", ["survey", "non_numeric"]),
+        ("ad_host", ["survey", "non_numeric"]),
+        ("ad_path", ["survey", "non_numeric"]),
+        ("post_identity", ["non_numeric", "ad"]),
+        ("other_table", ["non_numeric", "non_numeric"]),
+    ],
+)
+def test_populated_normal_gallery_subject_actions(local_page, mutation, expected):
+    from test_period_empty import gallery
+    from test_period_subject_rows import special
+
+    load, requests = local_page
+    action = """onclick="survey_layer('https://event.dcinside.com/survey/vote/?no=392');" """
+    ad_url = "https://addc.dcinside.com/NetInsight/click/dcinside/adver/adver@text?ads_id=3"
+    survey = special("설문", "icon_n_survey", "javascript:;", attributes=action)
+    ad = special("AD", "icon_ad", ad_url, attributes='target="_blank"')
+    ordinary = (
+        f'<tr class="ub-content"><td class="gall_num">7036949</td><td class="gall_tit">'
+        f'<a href="{POST}">시험 글</a></td><td class="gall_writer">닉</td>'
+        '<td class="gall_date">10:00</td></tr>'
+    )
+    replacements = {
+        "survey_action": ("survey_layer(", "other_action("),
+        "survey_post_link": ("javascript:;", POST),
+        "extra_anchor": ("</td></tr>", f'<a href="{POST}">글</a></td></tr>'),
+        "hidden_subject": ('class="gall_subject"><b>AD', 'class="gall_subject" hidden><b>AD'),
+        "wrong_icon": ("icon_ad", "icon_pic"),
+        "ad_post": (ad_url, POST),
+        "ad_host": ("//addc.dcinside.com/", "//another.example/"),
+        "ad_path": ("/NetInsight/click/dcinside/adver/adver@text", "/board/view/"),
+        "post_identity": ('<tr class="ub-content">', '<tr data-no="7036949" class="ub-content">'),
+        "other_table": ("listwrap2", "another_layout"),
+    }
+    html = gallery(
+        (survey + ad).replace("ub-content empty_list", "ub-content") + ordinary, "", empty=False
+    )
+    if mutation in replacements:
+        html = html.replace(*replacements[mutation], 1)
+    page = load(html)
+    snap = inspect_list(page, expected_url=URL, observed_at=NOW)
+    assert snap["status"] == "observed"
+    assert [row["reason"] for row in snap["excluded_rows"]] == expected
+    assert snap["rows_complete"] == (mutation == "observed")
+    assert [row["post_id"] for row in snap["rows"]] == ["7036949"]
+    assert ad_url not in json.dumps(snap) and "survey_layer" not in json.dumps(snap)
+    assert requests == [URL]

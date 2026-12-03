@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.140 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-alpha.140.zip?raw=1)
+
+`image-monitor/START_IMAGE_MONITOR.cmd`의 **실사이트 부하 점검**에서 이전 목록 경계가 달라지면 남은 쪽수로 첫 쪽부터 다시 확인합니다. 준비·두 구간의 수집·파일 보존 결과는 같은 TXT에 기록됩니다. [운용 안내](../image-monitor/docs/session-handoff.ko.md)
+
 [0.5.0-alpha.139 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-alpha.139.zip?raw=1)
 
 `image-monitor/START_IMAGE_MONITOR.cmd`에서 기존 검색을 선택하고 **실사이트 부하 점검**을 누르세요. 실제 과거 글로 대기 1,001건을 준비한 뒤 재시작 전후 각 5회를 점검합니다. 여러 파일 저장 사이의 시험용 대기와 실제 신규 등록 수를 따로 확인할 수 있습니다. [운용 안내](../image-monitor/docs/session-handoff.ko.md)

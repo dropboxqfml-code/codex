@@ -129,6 +129,7 @@ def prepare_load(db, profile, page, panel, accepted_at, *, now=lambda: datetime.
         final=initial,
         new_candidates=0,
         list_pages=0,
+        history_restarts=0,
         http_503_responses=0,
         http_503_retries=0,
         http_503_recovered_documents=0,
@@ -139,24 +140,39 @@ def prepare_load(db, profile, page, panel, accepted_at, *, now=lambda: datetime.
         return result | {"status": "pending_target_reached"}
     if lower >= upper:
         return result | {"status": "no_history_interval"}
-    scan = scan_date_pages(
-        db,
-        profile,
-        page,
-        panel,
-        (lower, upper),
-        now,
-        page_limit=LOAD_PAGE_LIMIT,
-        pending_target=LOAD_PENDING_TARGET,
-        visit_document=partial(_visit_with_recovery, panel=panel, report=result),
-    )
+    visit_document = partial(_visit_with_recovery, panel=panel, report=result)
+    while True:
+        scan = scan_date_pages(
+            db,
+            profile,
+            page,
+            panel,
+            (lower, upper),
+            now,
+            page_limit=LOAD_PAGE_LIMIT - result["list_pages"],
+            pending_target=LOAD_PENDING_TARGET,
+            visit_document=visit_document,
+        )
+        result["list_pages"] += scan["list_pages"]
+        result["new_candidates"] += scan["new_candidates"]
+        result["final"] = _pending_count(db, scope)
+        if (
+            scan["status"] != "period_restart"
+            or not scan["list_pages"]
+            or result["list_pages"] >= LOAD_PAGE_LIMIT
+            or result["final"] >= LOAD_PENDING_TARGET
+            or panel.stopped()
+        ):
+            break
+        # The sequential scanner has cleared its obsolete route. Keep its verified
+        # candidates and spend only the remaining page budget on the fresh route.
+        result["history_restarts"] += 1
+        panel.update("저장된 과거 목록 경계가 바뀌어 남은 쪽수로 첫 쪽부터 다시 확인합니다.")
     result.update(
         {
             key: scan[key]
             for key in (
                 "status",
-                "list_pages",
-                "new_candidates",
                 "next_request_kst",
                 "history_recheck_kst",
                 "http_status",
@@ -165,7 +181,6 @@ def prepare_load(db, profile, page, panel, accepted_at, *, now=lambda: datetime.
             if key in scan
         }
     )
-    result["final"] = _pending_count(db, scope)
     if panel.stopped():
         result["status"] = "cancelled"
     return result
@@ -363,6 +378,8 @@ def trial_summary(result):
             f"대기 {prep['initial']}→{prep['final']}건 (목표 {prep['target']:,}건, "
             f"{prep['status']})."
         )
+        if restarts := prep.get("history_restarts"):
+            parts.append(f"과거 목록 경계 변경으로 첫 쪽에서 {restarts}회 다시 시작.")
     for i, phase in enumerate(result["phases"], 1):
         q = phase["queue_change"]
         parts.append(

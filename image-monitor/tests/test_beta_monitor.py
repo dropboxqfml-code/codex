@@ -411,6 +411,58 @@ def test_real_queue_preparation_respects_scope_and_stop_conditions(
             assert not result["phases"] and not any(result["evidence"].values())
 
 
+@pytest.mark.parametrize(
+    ("budget", "status", "expected", "restarts"),
+    [
+        (1, "period_restart", 1000, 0),
+        (2, "period_page_limit", 1000, 1),
+        (3, "pending_target_reached", 1001, 1),
+    ],
+)
+def test_load_preparation_restarts_changed_boundary_within_total_page_budget(
+    browser, tmp_path, monkeypatch, budget, status, expected, restarts
+):
+    from image_monitor import beta_monitor
+
+    clock = Clock()
+    profile = SearchProfile.parse(DEFAULTS)
+    requests = []
+    head_posts = ["81"]
+
+    def serve(route):
+        url = route.request.url
+        requests.append((url, clock.now()))
+        html = (
+            listing(head_posts, f'<a href="{SECOND}">2</a>')
+            if url == HEAD
+            else listing(["100"], "<em>2</em>")
+        )
+        route.fulfill(content_type="text/html; charset=utf-8", body=html)
+
+    with closing(open_profiles(tmp_path / "db")) as db, browser.new_context() as ctx:
+        page = ctx.new_page()
+        ctx.route("**/*", serve)
+        seed(db, profile, clock.now() - timedelta(days=1), range(1001, 1999))
+        monkeypatch.setattr(beta_monitor, "LOAD_PAGE_LIMIT", 1)
+        first = prepare_load(db, profile, page, Panel(clock), clock.now(), now=clock.now)
+        assert first["final"] == 999 and first["list_pages"] == 1
+        head_posts[:] = ["82"]
+        clock.sleep(180)
+        monkeypatch.setattr(beta_monitor, "LOAD_PAGE_LIMIT", budget)
+        prep = prepare_load(db, profile, page, Panel(clock), clock.now(), now=clock.now)
+        assert (prep["status"], prep["final"], prep["list_pages"]) == (status, expected, budget)
+        assert prep["initial"] == 999 and prep["new_candidates"] == expected - 999
+        assert prep["history_restarts"] == restarts
+        assert [u for u, _ in requests] == [HEAD, HEAD, HEAD, SECOND][: budget + 1]
+        assert all(
+            (b[1] - a[1]).total_seconds() >= 60
+            for a, b in zip(requests, requests[1:], strict=False)
+        )
+        assert db.execute(
+            "SELECT count(*) FROM search_candidates WHERE post IN ('81','82')"
+        ).fetchone() == (2,)
+
+
 @pytest.mark.parametrize("stop", ["button", "limit", "long_header", "forbidden"])
 def test_monitor_retains_cooldown_when_recovery_stops(browser, tmp_path, stop):
     clock = Clock()

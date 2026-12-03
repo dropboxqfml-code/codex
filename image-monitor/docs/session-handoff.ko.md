@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.139**이다. 실사이트 부하 점검에서 같은 검색의 과거 목록으로 대기 글을 준비하고 두 파일 사이에 시험용 대기를 넣을 수 있다. [Windows ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.139.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.140**이다. 실사이트 부하 점검 중 과거 목록의 경계가 달라지면 같은 실행의 남은 쪽수로 최신 첫 쪽부터 다시 조사한다. [Windows ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.140.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.139에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.140에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -77,6 +77,12 @@
 | 지정 기간·재개 인수 | [날짜와 대기열](../src/image_monitor/configured_search.py), [중지·재개 시험](../tests/test_period_resume.py), [여러 쪽 수집](../src/image_monitor/period_scan.py), [목록 재개 시험](../tests/test_period_scan.py) |
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 기간 회귀 시험은 임시 DB와 로컬 시험 글을 사용하고, 실사이트 운용 점검은 선택한 검색의 기존 DB를 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
+
+## alpha.140에서 이어갈 작업
+
+별도 Linux 실사이트 점검에서 alpha.139는 한 글의 첫 파일을 저장하고 65.003초 대기한 뒤 최신 목록을 읽고 두 번째 파일을 저장했다. 실제 신규 등록은 0건이었다. 두 회차 종료 뒤 대기 36건에서 부하 준비를 다시 시작하자 저장된 과거 목록 경계가 달라 한 쪽 만에 `period_restart`로 끝났다. alpha.140은 이 경우 검증한 글을 보존하고 같은 준비 단계에서 첫 쪽부터 이어간다. 재확인한 쪽을 포함해 총 60쪽까지 읽는다. 위 과정에서 갤러리 HTTPS 응답을 시스템 인증서로 검증해 Chromium에 전달했다.
+
+Windows에서는 기존 검색의 **실사이트 부하 점검**을 실행해 `load_preparation`의 대기 수와 `history_restarts`를 확인한다. 5+5회가 끝나면 실제 1,000건 초과 회차의 신규·장기 대기 글 완료, 파일 저장 사이의 실제 신규 등록, 재시작 전 파일 보존과 중복 수를 대조한다.
 
 ## alpha.139에서 이어갈 작업
 

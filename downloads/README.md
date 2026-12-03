@@ -2,7 +2,9 @@
 
 [0.5.0-alpha.135 단일 갤러리 실사이트 운용 점검 ZIP](image-monitor-windows-test-0.5.0-alpha.135.zip?raw=1)
 
-`image-monitor/START_IMAGE_MONITOR.cmd`에서 기존 검색을 고르고 **실사이트 운용 점검 (5회 + 재시작 + 5회)**을 누르세요. 결과 TXT에 대기열 규모·증감, 저장 중 발견, 재시작 전후 파일 확인 결과가 나옵니다. [운용 점검 안내](../image-monitor/docs/session-handoff.ko.md)
+`image-monitor/START_IMAGE_MONITOR.cmd`에서 기존 검색을 고르고 **실사이트 운용 점검 (5회 + 재시작 + 5회)**을 누르세요. 결과 TXT에 대기열 규모·증감, 저장 중 발견, 재시작 전후 파일 확인 결과가 나옵니다. [운용 점검 안내](../image-monitor/docs/session-handoff.ko.md) · [만화 갤러리 실측 결과](image-monitor-alpha135-field-result.ko.txt)
+
+만화 갤러리 실측에서 대기 1,016건으로 시작해 본문 19건·이미지 47장을 처리했다. 여러 이미지의 저장 사이에 새 글 1건을 발견했고, 재시작 전 13장은 모두 보존됐다. HTTP 503 뒤 같은 대기열에서 후반 5회를 재개했다.
 
 [0.5.0-alpha.134 Windows 본문 이미지 열 장 검사 다운로드](image-monitor-windows-test-0.5.0-alpha.134.zip?raw=1)
 

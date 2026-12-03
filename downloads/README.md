@@ -4,6 +4,8 @@
 
 저장명 복구 중 공간 부족 또는 프로세스 종료 후 중단된 글부터 재개하는지 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`로 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
 
+배포 ZIP에서 부분 복구 44건과 기간별 수집 399건이 모두 통과했다. Windows 전체 시험은 4,797건 통과, 8건 건너뜀, 실패·오류 0건이었다. 첫 실행이 94%에서 60분 제한에 도달해 CI 제한을 90분으로 늘리고 같은 코드로 재실행했다. [Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47207319797)
+
 [0.5.0-beta.5 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.5.zip?raw=1)
 
 저장 도중 본문 이미지가 서버 대기를 요청했을 때의 재개와 파일 보존은 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`로 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)

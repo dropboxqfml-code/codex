@@ -20,7 +20,7 @@ from test_windows_post_pipeline import fixture_assets
 
 from image_monitor import configured_search, name_recovery
 from image_monitor.configured_search import DEFAULTS, SearchProfile, open_profiles
-from image_monitor.native_ui import WindowsUI
+from image_monitor.native_ui import NativeDesktopUnavailable, NativeFocusError, WindowsUI
 
 HOST = "https://gall.dcinside.com"
 POST = HOST + "/board/view/?id=comic_new6&no="
@@ -247,6 +247,79 @@ def test_resume_interrupted_post_before_new_hold(browser, tmp_path, fault):
                 added=result["saved_files"],
                 final_files=len(after),
             )
+        )
+    )
+
+
+@pytest.mark.parametrize("reason", ["native_input_started", "desktop_unavailable"])
+def test_focus_stop_resumes_same_post(browser, tmp_path, reason):
+    clock = Clock()
+    profile = SearchProfile.parse(DEFAULTS)
+    path = tmp_path / "db"
+    visits = []
+    interrupted = True
+
+    @contextmanager
+    def session(*_):
+        with fixture_page(browser, clock, visits) as (page, bind):
+            ui = bind()
+
+            def menu():
+                ui.stage = "context_menu"
+                if interrupted and page.evaluate("window.fixtureName") == "render-animation.gif":
+                    if reason == "desktop_unavailable":
+                        raise NativeDesktopUnavailable("test desktop unavailable")
+                    raise NativeFocusError("test foreground changed during menu input")
+
+            ui.click_save_image_menu.side_effect = menu
+            yield page, bind
+
+    def run():
+        with (
+            closing(open_profiles(path)) as db,
+            patch.object(name_recovery, "reference_browser", session),
+        ):
+            return name_recovery.recover_names(
+                db, profile, None, tmp_path, batch=True, now=clock.now, sleep=clock.sleep
+            )
+
+    def add_post(post):
+        with closing(open_profiles(path)) as db, db:
+            seed_name_holds(
+                db, HOST, profile.identity(), POST + post, clock, "body_saved", post=post
+            )
+
+    add_post("17")
+    stopped = run()
+    assert stopped["status"] == "recovery_focus_interrupted"
+    assert stopped["focus_stop_reason"] == reason and stopped["saved_files"] == 1
+    folder = tmp_path / "saved-images"
+    (first,) = [p for p in folder.rglob("*") if p.is_file()]
+    stamp, digest = first.stat().st_mtime_ns, hashlib.sha256(first.read_bytes()).digest()
+
+    clock.sleep(1)
+    add_post("18")
+    stopped_again = run()
+    assert [post for post, _ in visits] == ["17", "17"]
+    assert (
+        stopped_again["status"] == "recovery_focus_interrupted"
+        and stopped_again["saved_files"] == 0
+    )
+
+    interrupted = False
+    result = run()
+    resumed = [turn["post"] for turn in result["batch_posts"]]
+    assert resumed == ["17", "18"] and [post for post, _ in visits] == ["17", "17", "17", "18"]
+    assert result["remaining_name_holds"] == 0 and result["saved_files"] == 3
+    assert (
+        first.stat().st_mtime_ns == stamp and hashlib.sha256(first.read_bytes()).digest() == digest
+    )
+    assert len([p for p in folder.rglob("*") if p.is_file()]) == 4
+    with closing(open_profiles(path)) as db:
+        assert db.execute("SELECT count(*) FROM name_recovery_probes").fetchone() == (0,)
+    print(
+        json.dumps(
+            dict(focus_recovery=reason, resumed_posts=resumed, preserved=1, added=3, final_files=4)
         )
     )
 

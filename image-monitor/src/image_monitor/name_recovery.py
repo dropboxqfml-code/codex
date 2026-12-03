@@ -454,7 +454,11 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
         finally:
             try:
                 minimum = now() + INTERVAL
-                keep_post = server_deadline is not None or counts.get("disk_full", 0) > 0
+                keep_post = (
+                    server_deadline is not None
+                    or counts.get("disk_full", 0) > 0
+                    or result.get("focus_stop_post") == post_id
+                )
                 set_due(
                     db,
                     result,

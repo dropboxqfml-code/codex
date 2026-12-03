@@ -1,6 +1,8 @@
-﻿저장명 복구 중 공간 부족과 파일 저장 직후 종료 (0.5.0-beta.6)
+﻿저장명 복구 중 창 포커스 이탈 후 재개 (0.5.0-beta.7)
 
 새 폴더에 ZIP을 풀고 image-monitor 폴더의 TEST_PARTIAL_IMAGE_RECOVERY.cmd를 실행하세요. 설치된 Chrome, 임시 DB와 로컬 시험 글을 사용하며 공간 부족은 시험 프로그램에서 재현합니다.
+
+결과 TXT의 focus_recovery 두 행은 메뉴 입력 중 포커스 이탈과 입력 데스크톱 사용 불가를 모의합니다. 두 번 연속 중단된 뒤에도 17번, 18번 순서로 복구합니다. 두 행 모두 기존 파일 1장 보존, 3장 추가, 최종 4장입니다. 부분 복구 시험은 총 46건입니다.
 
 결과 TXT의 storage_recovery 세 행에서 resumed_posts는 17, 18 순서입니다. published_exit(파일 저장 직후 종료)와 repeated_full(반복 공간 부족)은 기존 1장 보존·3장 추가, sqlite_full(파일 저장 후 DB 공간 부족)은 기존 2장 보존·2장 추가이며 각각 최종 4장입니다.
 

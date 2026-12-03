@@ -4,6 +4,8 @@
 
 본문 이미지의 HTTP 503에 재시도 시각이 없을 때의 수집·저장명 복구는 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`로 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
 
+배포 ZIP에서 부분 복구 32건과 기간별 수집 399건이 모두 통과했다. Windows 전체 시험은 4,786건 통과, 8건 건너뜀, 실패·오류 0건이었다. [Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47125215245)
+
 [0.5.0-beta.1 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.1.zip?raw=1)
 
 부분 복구 인수는 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`로 실행하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)

@@ -450,7 +450,7 @@ def visit(
     if not _start_request(db, result, now, sleep, wait_for_slot, stop_requested):
         return False
     if result.get("stage") == "list":
-        result["first_list_request_kst"] = now().astimezone(SEOUL).isoformat()
+        result.setdefault("first_list_request_kst", now().astimezone(SEOUL).isoformat())
     try:
         response = page.goto(url, wait_until="domcontentloaded", timeout=30_000)
     except Exception as error:
@@ -484,12 +484,22 @@ def visit(
 
 
 def _read_list(
-    db, profile, page, url, result, now, sleep, stop_requested, *, scoped_pagination=False
+    db,
+    profile,
+    page,
+    url,
+    result,
+    now,
+    sleep,
+    stop_requested,
+    *,
+    scoped_pagination=False,
+    visit_document=visit,
 ):
     if stop_requested and stop_requested():
         result["status"] = "cancelled"
         return None
-    if not visit(
+    if not visit_document(
         db,
         result,
         page,
@@ -606,6 +616,8 @@ def _check_head(
     sleep,
     stop_requested,
     session_start=None,
+    *,
+    visit_document=visit,
 ):
     key = profile.identity()
     row = db.execute(
@@ -648,7 +660,17 @@ def _check_head(
             if "url" not in link:
                 break
             result.update(stage=f"{position}_list", head_check="followup_pending")
-            listing = _read_list(db, profile, page, link["url"], result, now, sleep, stop_requested)
+            listing = _read_list(
+                db,
+                profile,
+                page,
+                link["url"],
+                result,
+                now,
+                sleep,
+                stop_requested,
+                visit_document=visit_document,
+            )
             if listing is None:
                 return False
             result["list_pages"] += 1
@@ -758,6 +780,7 @@ def preview(
     yield_after_slow_post=False,
     balance_followup_pages=False,
     stop_requested=None,
+    visit_document=visit,
 ):
     """Read the current search under its lease, then collect a bounded set of queued posts."""
     if batch and collect_root is None:
@@ -791,6 +814,7 @@ def preview(
         now,
         sleep,
         stop_requested,
+        visit_document=visit_document,
         scoped_pagination=profile.mode == "since" and prefer_fresh and not session_only,
     )
     if listing is None:
@@ -837,6 +861,7 @@ def preview(
             sleep,
             stop_requested,
             session_start,
+            visit_document=visit_document,
         ):
             return result
     limit = 3 if batch else 1
@@ -945,6 +970,7 @@ def preview(
         prefer_fresh=prefer_fresh,
         post_timer=post_timer,
         yield_after_slow_post=yield_after_slow_post,
+        visit_document=visit_document,
         session_started_at=accepted_at if prefer_fresh else None,
         session_only=session_only,
     )
@@ -967,6 +993,7 @@ def preview(
             page_limit=2,
             head=listing,
             latest_due=latest_due,
+            visit_document=visit_document,
         )
     return result
 
@@ -1146,6 +1173,7 @@ def _collect_candidates(
     post_timer=time.monotonic,
     yield_after_slow_post=False,
     panel=None,
+    visit_document=visit,
 ):
     result["status"] = checked
     for post_id, reason in candidates.items():
@@ -1183,6 +1211,7 @@ def _collect_candidates(
                 session_started_at,
                 session_only,
                 stop_requested=stop_requested,
+                visit_document=visit_document,
             )
         except Exception as error:
             if not batch:
@@ -1287,7 +1316,7 @@ def _read_candidate_snapshot(page, expected, now, result):
     return inspect_post(page, expected_url=expected, observed_at=now(), include_dccon=False)
 
 
-def _read_head_during_save(db, profile, page, bounds, now, stopped):
+def _read_head_during_save(db, profile, page, bounds, now, stopped, visit_document):
     # Use a separate tab so the observed post, its response bodies and save target survive.
     result = dict(
         status="waiting",
@@ -1301,7 +1330,7 @@ def _read_head_during_save(db, profile, page, bounds, now, stopped):
     if stopped and stopped():
         return result | {"status": "cancelled"}
     with page.context.new_page() as latest:
-        if not visit(db, result, latest, profile.url(), now=now, sleep=time.sleep):
+        if not visit_document(db, result, latest, profile.url(), now=now, sleep=time.sleep):
             return result
         try:
             listing = inspect_list(
@@ -1347,6 +1376,7 @@ def _inspect_candidate(
     session_only,
     *,
     stop_requested=None,
+    visit_document=visit,
 ):
     key = profile.identity()
     path = LIST_PATHS[profile.kind].replace("/lists/", "/view/")
@@ -1376,7 +1406,9 @@ def _inspect_candidate(
     waits = {}
     image_wait = None
     with observe_image_responses(page, waits=waits, now=now) as responses, collector as read:
-        if not visit(db, result, page, expected, now=now, sleep=sleep, identify_missing=True):
+        if not visit_document(
+            db, result, page, expected, now=now, sleep=sleep, identify_missing=True
+        ):
             target = result.get("missing_response_target")
             if result["status"] == "deleted_post_notice":
                 result["post_notice"] = "deleted"
@@ -1473,7 +1505,7 @@ def _inspect_candidate(
                         checked_at = now()
                         files_before = result["saved_files"]
                         observation = _read_head_during_save(
-                            db, profile, page, bounds, now, stop_requested
+                            db, profile, page, bounds, now, stop_requested, visit_document
                         )
                         observation.update(
                             checked_at_kst=checked_at.astimezone(SEOUL).isoformat(),
@@ -1806,6 +1838,22 @@ def _native_hold_summary(result):
     }
     items = [f"{label} {reasons[key]}장" for key, label in labels.items() if reasons.get(key)]
     return "기존 파일 재사용 보류 사유는 " + ", ".join(items) + "입니다." if items else ""
+
+
+def http_503_summary(result):
+    if not result.get("http_503_responses"):
+        return ""
+    text = (
+        f" HTTP 503 응답 {result['http_503_responses']}회, "
+        f"자동 재요청 {result['http_503_retries']}회, "
+        f"복구한 페이지 {result['http_503_recovered_documents']}건."
+    )
+    event = result["last_http_503"]
+    if event["outcome"] in {"automatic_retry_limit", "wait_exceeds_retry_deadline"}:
+        text += (
+            f" 자동 재시도 한도에 도달했습니다. 다음 요청 가능 시각 {event['next_request_kst']}."
+        )
+    return text
 
 
 def summary_ko(result):
@@ -2251,7 +2299,7 @@ def summary_ko(result):
             text += f" 이 중 이번 실행의 새 글 후보 {result['session_pending_candidates']}건."
         if result.get("next_request_kst") and result["status"] in {"waiting", "server_wait"}:
             text += f" 다음 요청 가능 시각 {result['next_request_kst']} (한국 시간)."
-        return text
+        return text + http_503_summary(result)
     if "cycles" in result:
         return " ".join(f"{i}차: {summary_ko(turn)}" for i, turn in enumerate(result["cycles"], 1))
     parts = [messages[result["status"]]]

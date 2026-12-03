@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-alpha.135**이다. alpha.134 사용자 Windows 시험 399건과 해당 커밋의 전체 Windows CI가 통과했다. 이번 배포는 단일 갤러리 실사이트 운용과 재시작을 같은 기록으로 검증한다. [alpha.135 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.135.zip?raw=1)
+현재 배포판은 **0.5.0-alpha.136**이다. 사용자 Windows에서 alpha.135의 5+5회 실사이트 점검과 재시작 후 파일 보존을 확인했다. alpha.136은 연속 감시 중 HTTP 503을 받은 문서를 같은 회차에서 다시 요청한다. [alpha.136 ZIP](../../downloads/image-monitor-windows-test-0.5.0-alpha.136.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **alpha.135 운용 점검과 다음 판정**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **alpha.136에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -77,6 +77,14 @@
 | 지정 기간·재개 인수 | [날짜와 대기열](../src/image_monitor/configured_search.py), [중지·재개 시험](../tests/test_period_resume.py), [여러 쪽 수집](../src/image_monitor/period_scan.py), [목록 재개 시험](../tests/test_period_scan.py) |
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 기간 회귀 시험은 임시 DB와 로컬 시험 글을 사용하고, 실사이트 운용 점검은 선택한 검색의 기존 DB를 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
+
+## alpha.136에서 이어갈 작업
+
+12월 3일 사용자 Windows 실사이트 결과 `WINDOWS_TEST_RESULT-17187-18242.txt`는 `0.5.0-alpha.135`, `monitor_completed`, `RESULT: SEARCH_SETUP`이었다. 두 구간에서 대기는 423→478→467건, 신규 등록 68건, 처리 23건, 제외 1건, 저장 34장이었다. 재시작 전 13장은 내용과 수정 시각이 보존됐고 같은 순번의 중복 저장은 0장이었다. 최대 대기는 483건, 가장 느린 본문 처리 시간은 2.375초였다. Linux의 별도 실사이트 운용에서는 대기 1,016건에서 출발해 파일 저장 사이 새 글을 등록했으며, 503 뒤 후반 5회를 별도로 재개했다. [실측 기록](../../downloads/image-monitor-alpha135-field-result.ko.txt)
+
+alpha.136은 최신 목록·후속 목록·과거 목록·미확인 구간·본문·저장 사이 최신 목록에 같은 문서 재요청 방식을 적용한다. SQLite에 다음 요청 가능 시각을 기록하고 서버 대기 시각과 공유 간격 중 늦은 시각부터 재요청한다. 앞서 완료한 회차·글·파일은 그대로 두고 진행한다. 문서당 503 응답이 8회이거나 다음 재요청이 첫 실패부터 24시간 이후이면 현재 결과와 다음 요청 가능 시각을 남긴다.
+
+결과 TXT의 각 구간에서 `http_503_responses`, `http_503_retries`, `http_503_recovered_documents`를 확인한다. 실제 오류를 받으면 `last_http_503`에 마지막 문서 종류와 복구 결과가 나온다. 503이 한 번도 없으면 세 수치는 모두 0이다. [Windows 실행 안내](../WINDOWS_TEST_GUIDE.txt)
 
 ## alpha.135 운용 점검과 다음 판정
 

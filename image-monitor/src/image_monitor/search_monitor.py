@@ -4,10 +4,13 @@ import time
 from collections import Counter
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from functools import partial
+from random import uniform
 
 from image_monitor import PUBLIC_VERSION
-from image_monitor.configured_search import _pending_count, preview
+from image_monitor.configured_search import _pending_count, preview, set_due, visit
 from image_monitor.paths import SEOUL
+from image_monitor.retry import schedule_retry
 from image_monitor.search_gap import recover_gap
 
 PANEL = """<!doctype html><html lang="ko"><meta charset="utf-8">
@@ -123,8 +126,59 @@ def _queue_change(db, scope, initial, completed, unavailable, finished):
     )
 
 
-def _run_gap_turn(db, profile, page, panel, report, now):
-    gap = recover_gap(db, profile, page, panel, max_pages=2, now=now)
+def _visit_with_recovery(db, result, page, url, *, panel, report, now, **options):
+    # Retry only this document. Earlier pages, candidate attempts and saved files
+    # have already been accounted for by the enclosing cycle.
+    initial_status = result["status"]
+    failures = 0
+    while True:
+        ok = visit(db, result, page, url, now=now, **options)
+        if ok:
+            if failures:
+                report["http_503_recovered_documents"] += 1
+                report["last_http_503"]["outcome"] = "recovered"
+            return True
+        if result.get("http_status") != 503 or result["status"] not in {
+            "server_wait",
+            "http_error",
+        }:
+            if failures:
+                report["last_http_503"]["outcome"] = result["status"]
+            return False
+        observed = now()
+        if not failures:
+            first_failure = observed
+        failures += 1
+        report["http_503_responses"] += 1
+        event = report["last_http_503"] = dict(stage=result["stage"], responses=failures)
+        decision = schedule_retry(
+            attempt_count=failures,
+            first_failure_at=first_failure,
+            now=observed,
+            jitter_fraction=uniform(0, 0.2),
+            service_not_before=datetime.fromisoformat(result["next_request_kst"]),
+        )
+        due = decision.next_retry_at
+        if due is None:
+            event.update(outcome=decision.reason, next_request_kst=result["next_request_kst"])
+            return False
+        set_due(db, result, due)
+        event["next_request_kst"] = result["next_request_kst"]
+        panel.update(
+            f"HTTP 503 · {due.astimezone(SEOUL):%H:%M:%S}에 같은 페이지를 다시 요청합니다."
+        )
+        panel.wait(max(0, (due - now()).total_seconds()))
+        stopped = panel.stopped()
+        if stopped or now() < due:
+            result["status"] = "cancelled" if stopped else "waiting"
+            event["outcome"] = result["status"]
+            return False
+        report["http_503_retries"] += 1
+        result["status"] = initial_status
+
+
+def _run_gap_turn(db, profile, page, panel, report, now, visit_document):
+    gap = recover_gap(db, profile, page, panel, max_pages=2, now=now, visit_document=visit_document)
     gap["cycle_number"] = report["monitor_cycles"]
     if gap.get("last_gap_page", 0) > 1:
         report["older_list_observed"] = True
@@ -149,6 +203,8 @@ def _run_gap_turn(db, profile, page, panel, report, now):
     }:
         return True
     report["status"] = gap["status"]
+    if "http_status" in gap:
+        report["http_status"] = gap["http_status"]
     return False
 
 
@@ -184,6 +240,9 @@ def monitor(
         max_first_list_interval_seconds=None,
         max_post_work_seconds=None,
         slow_post_yields=0,
+        http_503_responses=0,
+        http_503_retries=0,
+        http_503_recovered_documents=0,
         session_started_kst=accepted_at.astimezone(SEOUL).isoformat(),
         session_post_saved_files=0,
         list_pages=0,
@@ -241,6 +300,7 @@ def monitor(
     if cycle_limit is not None:
         report["cycle_limit"] = cycle_limit
     # Keep overdue detail retries and archive reservations on different turns.
+    visit_document = partial(_visit_with_recovery, panel=panel, report=report)
     retry_cycle = 2 if profile.mode == "since" else 1
     while not panel.stopped():
         if session_only:
@@ -278,6 +338,7 @@ def monitor(
             now=now,
             sleep=panel.wait,
             stop_requested=panel.stopped,
+            visit_document=visit_document,
         )
         if timestamp := turn.get("first_list_request_kst"):
             current = datetime.fromisoformat(timestamp)
@@ -464,11 +525,13 @@ def monitor(
                 break
         if turn["status"] != "page_checked":
             report["status"] = turn["status"]
+            if "http_status" in turn:
+                report["http_status"] = turn["http_status"]
             break
         if turn.get("yielded_after_slow_post"):
             report["slow_post_yields"] += 1
         elif turn.get("gap_turn_reserved") and not _run_gap_turn(
-            db, profile, page, panel, report, now
+            db, profile, page, panel, report, now, visit_document
         ):
             break
         reached_save = until_session_save and report["session_post_saved_files"] > 0

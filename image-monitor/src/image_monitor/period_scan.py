@@ -11,6 +11,7 @@ from image_monitor.configured_search import (
     _read_list,
     collect_backlog,
     start_search,
+    visit,
 )
 from image_monitor.dcinside import _published
 from image_monitor.list_links import build_list_url
@@ -508,6 +509,7 @@ def scan_date_pages(
     date_position=None,
     lookup_day=None,
     lookup_head=None,
+    visit_document=visit,
 ):
     """Queue dated rows. A supplied current head is already counted by the monitor."""
     scope = profile.identity()
@@ -546,7 +548,17 @@ def scan_date_pages(
 
     def read_comparison_page(target):
         panel.update("날짜 조회 결과와 최신 목록을 대조 중")
-        observed = _read_list(db, profile, page, target, result, now, panel.wait, panel.stopped)
+        observed = _read_list(
+            db,
+            profile,
+            page,
+            target,
+            result,
+            now,
+            panel.wait,
+            panel.stopped,
+            visit_document=visit_document,
+        )
         if observed is not None:
             result["list_pages"] += 1
         return observed
@@ -649,7 +661,17 @@ def scan_date_pages(
             if date_position is not None:
                 label = f"{lookup_day} 위치" if lookup_day else "종료일 위치"
             panel.update(f"{label} 목록 {index + 1}/{page_limit}쪽 확인 중")
-            listing = _read_list(db, profile, page, url, result, now, panel.wait, panel.stopped)
+            listing = _read_list(
+                db,
+                profile,
+                page,
+                url,
+                result,
+                now,
+                panel.wait,
+                panel.stopped,
+                visit_document=visit_document,
+            )
             if listing is None:
                 return result
             result["list_pages"] += 1

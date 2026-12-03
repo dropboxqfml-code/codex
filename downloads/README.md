@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-alpha.136 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-alpha.136.zip?raw=1)
+
+`image-monitor/START_IMAGE_MONITOR.cmd`에서 기존 검색으로 연속 감시 또는 **실사이트 운용 점검 (5회 + 재시작 + 5회)**을 실행하세요. HTTP 503이 발생하면 예정된 시각에 같은 페이지를 다시 읽고, 결과에 응답·재요청·복구 수를 기록합니다. [운용 안내](../image-monitor/docs/session-handoff.ko.md)
+
 [0.5.0-alpha.135 단일 갤러리 실사이트 운용 점검 ZIP](image-monitor-windows-test-0.5.0-alpha.135.zip?raw=1)
 
 `image-monitor/START_IMAGE_MONITOR.cmd`에서 기존 검색을 고르고 **실사이트 운용 점검 (5회 + 재시작 + 5회)**을 누르세요. 결과 TXT에 대기열 규모·증감, 저장 중 발견, 재시작 전후 파일 확인 결과가 나옵니다. [운용 점검 안내](../image-monitor/docs/session-handoff.ko.md) · [만화 갤러리 실측 결과](image-monitor-alpha135-field-result.ko.txt)

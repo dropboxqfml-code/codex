@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime
 
 from image_monitor import PUBLIC_VERSION
-from image_monitor.configured_search import _queue_rows, _read_list
+from image_monitor.configured_search import _queue_rows, _read_list, visit
 from image_monitor.list_inspection import _adjacent_latest_link
 from image_monitor.list_links import build_list_url, validate_list_url
 
@@ -20,7 +20,9 @@ def gap_post_range(previous, current):
     return min(endpoints), max(endpoints)
 
 
-def recover_gap(db, profile, page, panel, *, max_pages=None, now=lambda: datetime.now(UTC)):
+def recover_gap(
+    db, profile, page, panel, *, max_pages=None, now=lambda: datetime.now(UTC), visit_document=visit
+):
     scope = profile.identity()
     remaining = db.execute("SELECT count(*) " + OPEN_GAPS, (scope,)).fetchone()[0]
     result = dict(
@@ -107,7 +109,17 @@ def recover_gap(db, profile, page, panel, *, max_pages=None, now=lambda: datetim
         panel.update(
             f"미확인 구간 · 검색 목록 {number}쪽 확인 중 · 신규 후보 {result['new_candidates']}건"
         )
-        listing = _read_list(db, profile, page, url, result, now, panel.wait, panel.stopped)
+        listing = _read_list(
+            db,
+            profile,
+            page,
+            url,
+            result,
+            now,
+            panel.wait,
+            panel.stopped,
+            visit_document=visit_document,
+        )
         if listing is None:
             return result
         result.update(list_pages=result["list_pages"] + 1, last_gap_page=number)

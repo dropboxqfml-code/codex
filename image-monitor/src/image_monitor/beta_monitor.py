@@ -11,7 +11,7 @@ from pathlib import Path
 
 from image_monitor import PUBLIC_VERSION
 from image_monitor.artifact_files import ArtifactError, _plain_path, _relative_path
-from image_monitor.configured_search import open_profiles
+from image_monitor.configured_search import http_503_summary, open_profiles
 from image_monitor.recorded_save import image_folder
 from image_monitor.search_monitor import monitor, status_window
 
@@ -139,6 +139,11 @@ def run_trial(db, profile, root, executable, *, accepted_at=None, run_phase=_fre
     fields = (
         "status",
         "monitor_cycles",
+        "http_status",
+        "http_503_responses",
+        "http_503_retries",
+        "http_503_recovered_documents",
+        "last_http_503",
         "list_pages",
         "first_list_requests",
         "max_first_list_interval_seconds",
@@ -243,7 +248,7 @@ def trial_summary(result):
             f"{i}차 {phase['monitor_cycles']}회차에 대기 {q['initial']}→{q['final']}건, "
             f"신규 {phase['new_candidates']}건, 완료 {q['completed']}건, "
             f"제외 {q['unavailable']}건, "
-            f"이미지 저장 {phase['saved_files']}장."
+            f"이미지 저장 {phase['saved_files']}장." + http_503_summary(phase)
         )
     if disk := result.get("restart_files"):
         parts.append(

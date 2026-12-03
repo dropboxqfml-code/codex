@@ -18,7 +18,7 @@ from image_monitor.configured_search import open_profiles, preview
 from image_monitor.search_monitor import monitor
 
 
-@pytest.mark.parametrize("outcome", ["complete", "server_wait", "invalid_head"])
+@pytest.mark.parametrize("outcome", ["complete", "recover_503", "server_wait", "invalid_head"])
 def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monkeypatch, outcome):
     clock = Clock()
     path = tmp_path / "search-profiles.sqlite"
@@ -27,6 +27,7 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
     assets = fixture_assets("soak")
     content = {first: assets["/render-first.png"], second: assets["/render-photo.jpg"]}
     arrivals = []
+    outages = {}
     posts = []
     launches = []
     base = tmp_path / "saved-images" / "normal-comic_new6" / "post-100"
@@ -44,6 +45,22 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
 
     def serve(route):
         url = route.request.url
+        if outcome == "recover_503":
+            stage = None
+            if url == HEAD and len(route.request.frame.page.context.pages) > 1:
+                stage = "save_list"
+            elif url == HEAD and launches == [1, 2]:
+                stage = "list"
+            elif url == SECOND:
+                stage = "older_list"
+            elif url == POST + "100":
+                stage = "post"
+            if stage and stage not in outages:
+                outages[stage] = clock.now()
+                route.fulfill(status=503, headers={"Retry-After": "180"}, body="unavailable")
+                return
+            if stage:
+                assert clock.now() >= outages[stage] + timedelta(seconds=180)
         if url == HEAD:
             if (
                 copy1.exists()
@@ -103,7 +120,7 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
         seed(db, PROFILE, clock.now() - timedelta(days=1), range(1001, 2002))
         result = run_trial(db, PROFILE, tmp_path, None, run_phase=phase)
         durable = db.execute("SELECT value FROM preferences WHERE key='next_request'").fetchone()
-        if outcome != "complete":
+        if outcome in {"server_wait", "invalid_head"}:
             assert launches == [1]
             assert result["status"] == (
                 "server_wait" if outcome == "server_wait" else "list_requires_review"
@@ -141,6 +158,19 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
                     copy1.stat().st_mtime_ns == mtime and copy2.read_bytes() == content[second][1]
                 )
             return
+    if outcome == "recover_503":
+        assert set(outages) == {"list", "post", "save_list", "older_list"}
+        assert sum(p["http_503_recovered_documents"] for p in result["phases"]) == len(outages)
+        assert all(p["http_503_recovered_documents"] for p in result["phases"])
+        for p in result["phases"]:
+            assert (
+                p["http_503_responses"]
+                == p["http_503_retries"]
+                == p["http_503_recovered_documents"]
+            )
+            assert p["last_http_503"]["outcome"] == "recovered"
+            assert p["monitor_cycles"] == 5 and p["queue_accounted"]
+        assert "자동 재요청" in trial_summary(result)
     assert launches == [1, 2] and len(arrivals) == 1
     assert posts[:2] == ["100", "101"]
     assert posts.count("100") == 1 and posts.count("101") == 1
@@ -218,3 +248,51 @@ def test_spawned_collector_observes_persisted_server_cooldown(tmp_path):
     [phase] = result["phases"]
     assert phase["list_pages"] == phase["detail_pages"] == phase["first_list_requests"] == 0
     assert not any(result["evidence"].values())
+
+
+@pytest.mark.parametrize("stop", ["button", "limit", "long_header", "forbidden"])
+def test_monitor_retains_cooldown_when_recovery_stops(browser, tmp_path, stop):
+    clock = Clock()
+    panel = Panel(clock)
+    starts = []
+
+    def serve(route):
+        starts.append(clock.now())
+        if stop == "forbidden" and len(starts) == 2:
+            route.fulfill(status=403, body="forbidden")
+        else:
+            seconds = 86401 if stop == "long_header" else 120
+            route.fulfill(status=503, headers={"Retry-After": str(seconds)}, body="unavailable")
+
+    if stop == "button":
+
+        def cancel_wait(seconds):
+            clock.sleep(5)
+            panel.stop = True
+
+        panel.wait = cancel_wait
+    with closing(open_profiles(tmp_path / "db")) as db, browser.new_context() as ctx:
+        ctx.route("**/*", serve)
+        result = monitor(
+            db, PROFILE, ctx.new_page(), tmp_path, clock.now(), panel, now=clock.now, cycle_limit=5
+        )
+        (due,) = db.execute("SELECT value FROM preferences WHERE key='next_request'").fetchone()
+    from datetime import datetime
+
+    expected = {
+        "button": ("cancelled", "cancelled", 1),
+        "limit": ("server_wait", "automatic_retry_limit", 8),
+        "long_header": ("server_wait", "wait_exceeds_retry_deadline", 1),
+        "forbidden": ("http_error", "http_error", 2),
+    }
+    status, reason, attempts = expected[stop]
+    assert result["status"] == status and result["last_http_503"]["outcome"] == reason
+    assert len(starts) == attempts and result["http_503_retries"] == attempts - 1
+    assert (
+        result["http_503_recovered_documents"]
+        == result["list_pages"]
+        == result["detail_pages"]
+        == 0
+    )
+    assert datetime.fromisoformat(due) > clock.now()
+    assert all((b - a).total_seconds() >= 120 for a, b in zip(starts, starts[1:], strict=False))

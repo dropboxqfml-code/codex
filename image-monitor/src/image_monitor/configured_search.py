@@ -2214,12 +2214,23 @@ def summary_ko(result):
             )
         elif result.get("focus_resumptions"):
             stop = f" 전용 창에서 저장명 복구를 {result['focus_resumptions']}회 재개했습니다."
-        if result.get("status") == "disk_full":
-            messages["disk_full"] = "저장 공간이 부족합니다."
-            stop = " 공간 확보 후 같은 설정에서 ‘보류 이미지 저장명 복구’를 다시 실행하세요."
+        if result["status"] in {"disk_full", "file_write_failed"}:
+            if result["status"] == "disk_full":
+                messages["disk_full"] = "저장 공간이 부족합니다."
+                stop = " 공간 확보 후 같은 설정에서 ‘보류 이미지 저장명 복구’를 다시 실행하세요."
+            else:
+                messages["file_write_failed"] = (
+                    "이미지 파일을 쓸 수 없어 저장명 복구를 중단했습니다."
+                )
+                stop = " 저장 경로와 쓰기 권한을 확인한 뒤 저장명 복구를 다시 실행하세요."
             if result.get("storage_stop_image_order") is not None:
+                post = (
+                    f"글 {result['storage_stop_post']}의 "
+                    if result.get("storage_stop_post")
+                    else ""
+                )
                 stop += (
-                    f" 본문 {result['storage_stop_image_order']}번째 이미지에서 중단했고"
+                    f" {post}본문 {result['storage_stop_image_order']}번째 이미지에서 중단했고"
                     f" 이후 {result['storage_unattempted_images']}장은 시도하지 않았습니다."
                 )
         if result["status"] in {"waiting", "server_wait"} and result.get("next_request_kst"):

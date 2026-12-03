@@ -19,7 +19,7 @@ from test_search_list import open_test_browser
 from test_windows_post_pipeline import fixture_assets
 
 from image_monitor import configured_search, name_recovery
-from image_monitor.configured_search import DEFAULTS, SearchProfile, open_profiles
+from image_monitor.configured_search import DEFAULTS, SearchProfile, open_profiles, summary_ko
 from image_monitor.native_ui import NativeDesktopUnavailable, NativeFocusError, WindowsUI
 
 HOST = "https://gall.dcinside.com"
@@ -320,6 +320,72 @@ def test_focus_stop_resumes_same_post(browser, tmp_path, reason):
     print(
         json.dumps(
             dict(focus_recovery=reason, resumed_posts=resumed, preserved=1, added=3, final_files=4)
+        )
+    )
+
+
+@pytest.mark.parametrize("fault", ["blocked_folder", "permission_denied"])
+def test_write_failure_stops_and_resumes(browser, tmp_path, fault):
+    clock = Clock()
+    profile = SearchProfile.parse(DEFAULTS)
+    path = tmp_path / "db"
+    visits = []
+    root = tmp_path / "saved-images"
+    slot = root / name_recovery.image_folder(profile, "17", 2)
+    blocked = True
+    publish = name_recovery.publish_response
+
+    def publish_image(root, folder, name, *args):
+        if fault == "permission_denied" and blocked and root / folder == slot:
+            raise PermissionError(errno.EACCES, "fixture write denied")
+        return publish(root, folder, name, *args)
+
+    def run():
+        with (
+            closing(open_profiles(path)) as db,
+            patch.object(
+                name_recovery, "reference_browser", lambda *_: fixture_page(browser, clock, visits)
+            ),
+            patch.object(name_recovery, "publish_response", publish_image),
+        ):
+            return name_recovery.recover_names(
+                db, profile, None, tmp_path, batch=True, now=clock.now, sleep=clock.sleep
+            )
+
+    def add_post(post, middle):
+        with closing(open_profiles(path)) as db, db:
+            seed_name_holds(db, HOST, profile.identity(), POST + post, clock, middle, post=post)
+
+    add_post("17", "name_unresolved")
+    if fault == "blocked_folder":
+        slot.parent.mkdir(parents=True)
+        slot.write_bytes(b"existing user file")
+    stopped = run()
+    assert stopped["status"] == "file_write_failed", stopped
+    assert stopped["saved_files"] == 1 and stopped["remaining_name_holds"] == 2
+    assert stopped["storage_stop_image_order"] == 2 and stopped["storage_unattempted_images"] == 1
+    assert "글 17" in summary_ko(stopped) and "이후 1장" in summary_ko(stopped)
+    first = root / name_recovery.image_folder(profile, "17", 1) / "render-first.png"
+    initial = first.read_bytes(), first.stat().st_mtime_ns
+    clock.sleep(1)
+    add_post("18", "body_saved")
+    again = run()
+    assert again["status"] == "file_write_failed" and again["saved_files"] == 0
+    assert [post for post, _ in visits] == ["17", "17"]
+    assert not (root / name_recovery.image_folder(profile, "17", 3)).exists()
+    if fault == "blocked_folder":
+        assert slot.read_bytes() == b"existing user file"
+        slot.rename(tmp_path / "original-slot-file")
+    blocked = False
+    result = run()
+    assert result["status"] == "recovery_batch_checked" and result["remaining_name_holds"] == 0
+    resumed = [turn["post"] for turn in result["batch_posts"]]
+    assert resumed == ["17", "18"]
+    assert result["saved_files"] == 4 and sum(p.is_file() for p in root.rglob("*")) == 5
+    assert (first.read_bytes(), first.stat().st_mtime_ns) == initial
+    print(
+        json.dumps(
+            dict(write_failure=fault, resumed_posts=resumed, preserved=1, added=4, final_files=5)
         )
     )
 

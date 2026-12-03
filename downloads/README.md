@@ -1,8 +1,14 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-beta.8 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.8.zip?raw=1)
+
+저장명 복구 중 파일 쓰기 실패 후의 재개 순서와 파일 보존은 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`로 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
+
 [0.5.0-beta.7 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.7.zip?raw=1)
 
 창 포커스 이탈로 저장명 복구가 중단된 뒤의 재개 순서와 파일 보존은 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`로 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
+
+배포 ZIP에서 부분 복구 46건과 기간별 수집 399건이 모두 통과했다. Windows 전체 시험은 4,799건 통과, 8건 건너뜀, 실패·오류 0건이었다. 사용자 Windows에서도 부분 복구 46건이 통과했다. [Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47217614354)
 
 [0.5.0-beta.6 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.6.zip?raw=1)
 

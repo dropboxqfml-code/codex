@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-beta.7**이다. 저장명 복구 중 창 포커스를 잃거나 입력 데스크톱을 사용할 수 없어 멈추면, 같은 검색과 브라우저에서 중단된 글부터 이어간다. [Windows ZIP](../../downloads/image-monitor-windows-test-0.5.0-beta.7.zip?raw=1)
+현재 배포판은 **0.5.0-beta.8**이다. 보류 이미지 파일을 쓸 수 없으면 해당 글에서 저장명 복구를 중단하고 쓰기가 가능해진 뒤 같은 글부터 이어간다. [Windows ZIP](../../downloads/image-monitor-windows-test-0.5.0-beta.8.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **beta.7에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **beta.8에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -77,6 +77,12 @@
 | 지정 기간·재개 인수 | [날짜와 대기열](../src/image_monitor/configured_search.py), [중지·재개 시험](../tests/test_period_resume.py), [여러 쪽 수집](../src/image_monitor/period_scan.py), [목록 재개 시험](../tests/test_period_scan.py) |
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 기간 회귀 시험은 임시 DB와 로컬 시험 글을 사용하고, 실사이트 운용 점검은 선택한 검색의 기존 DB를 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
+
+## beta.8에서 이어갈 작업
+
+사용자 Windows에서 beta.7 부분 복구 46/46건이 통과했다. 포커스 중단 두 사례 모두 17→18번 순서로 재개하고 기존 1장을 보존해 최종 4장이 됐다. 종료 코드는 0, 마지막 줄은 `RESULT: PARTIAL_IMAGE_RECOVERY`였다.
+
+beta.8의 `TEST_PARTIAL_IMAGE_RECOVERY.cmd`에서 `write_failure` 두 행을 확인한다. 저장 경로가 일반 파일에 막힌 경우와 쓰기 권한이 거부된 경우 모두 17→18번 순서, 보존 1장, 추가 4장, 최종 5장이다. 정상 결과는 48/48 통과, 종료 코드 0, 마지막 `RESULT: PARTIAL_IMAGE_RECOVERY`다.
 
 ## beta.7에서 이어갈 작업
 

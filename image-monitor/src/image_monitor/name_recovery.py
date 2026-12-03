@@ -442,10 +442,11 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                     result["storage_checkpoint_error"] = "SQLITE_FULL"
                     outcome = "disk_full"
                 counts[outcome] = counts.get(outcome, 0) + 1
-                if outcome == "disk_full":
+                if outcome in {"disk_full", "file_write_failed"}:
+                    result["storage_stop_post"] = post_id
                     result["storage_stop_image_order"] = current_order or order
                     result["storage_unattempted_images"] = len(targets) - index - 1
-                    return "disk_full"
+                    return outcome
             check_body_server_wait(post, waits)
         except BodyImageServerWait as wait:
             server_deadline = wait.deadline
@@ -456,7 +457,7 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                 minimum = now() + INTERVAL
                 keep_post = (
                     server_deadline is not None
-                    or counts.get("disk_full", 0) > 0
+                    or result.get("storage_stop_post") == post_id
                     or result.get("focus_stop_post") == post_id
                 )
                 set_due(

@@ -21,7 +21,13 @@ from image_monitor.dcinside import (
     inspect_post,
     validate_post_url,
 )
-from image_monitor.image_responses import body_server_wait, name_evidence, observe_image_responses
+from image_monitor.image_responses import (
+    BodyImageServerWait,
+    body_server_wait,
+    check_body_server_wait,
+    name_evidence,
+    observe_image_responses,
+)
 from image_monitor.list_inspection import _adjacent_latest_link
 from image_monitor.list_links import LIST_PATHS, SEARCH_TYPES, build_list_url, validate_list_url
 from image_monitor.native_probe import browser_executable
@@ -1580,20 +1586,18 @@ def _inspect_candidate(
                 save_started = now()
 
                 def between_images():
-                    nonlocal image_wait
-                    if stop_requested and stop_requested():
+                    # Only ongoing, non-session-limited monitoring polls the list during a save.
+                    poll_list = session_started_at is not None and not session_only
+                    stopped = poll_list and stop_requested and stop_requested()
+                    check_body_server_wait(post, waits)
+                    if not poll_list or stopped:
                         return True
-                    if (
-                        test_save_pause
-                        and result["saved_files"]
-                        and not (waits and body_server_wait(post, waits))
-                    ):
+                    if test_save_pause and result["saved_files"]:
                         test_save_pause()
-                        if stop_requested and stop_requested():
+                        stopped = stop_requested and stop_requested()
+                        check_body_server_wait(post, waits)
+                        if stopped:
                             return True
-                    if waits and (image_wait := body_server_wait(post, waits)):
-                        result["image_http_status"] = image_wait[1]
-                        return False
                     if (
                         "during_save_list" not in result
                         and result["saved_files"]
@@ -1615,6 +1619,7 @@ def _inspect_candidate(
                                 result["http_status"] = observation["http_status"]
                             result["save_interrupted"] = observation["status"]
                             return False
+                        check_body_server_wait(post, waits)
                     return True
 
                 outcomes = collect_images(
@@ -1626,13 +1631,16 @@ def _inspect_candidate(
                     result,
                     file_records=file_records,
                     held_digests=held_digests,
-                    between_images=between_images
-                    if session_started_at and not session_only
-                    else None,
+                    between_images=between_images,
                     native_files=native_file_candidates(
                         db, profile.browser, page.context.browser.version, expected, post, responses
                     ),
                 )
+                # The last publication can dispatch a response with no next iteration.
+                check_body_server_wait(post, waits)
+        except BodyImageServerWait as wait:
+            image_wait = (wait.deadline, wait.status)
+            result["image_http_status"] = wait.status
         except Exception as error:
             record_failure(result, error)
             return result

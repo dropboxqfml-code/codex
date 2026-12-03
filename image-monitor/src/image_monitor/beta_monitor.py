@@ -242,6 +242,7 @@ def run_trial(
     fields = (
         "status",
         "monitor_cycles",
+        "image_http_status",
         "partial_head_cycles",
         "partial_heads_recovered",
         "last_partial_head",
@@ -390,6 +391,11 @@ def trial_summary(result):
             + http_503_summary(phase)
             + partial_head_summary(phase)
         )
+        if phase["status"] == "server_wait" and phase.get("image_http_status"):
+            parts.append(
+                f"본문 이미지 HTTP {phase['image_http_status']} 대기. "
+                f"다음 요청 시각 {phase['next_request_kst']}."
+            )
         if (waited := phase.get("test_save_wait_seconds")) is not None:
             parts.append(f"{i}차에서 파일 저장 사이 시험용 대기 {waited:.1f}초.")
     if result.get("load_preparation") and not any(

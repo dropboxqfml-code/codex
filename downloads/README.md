@@ -4,6 +4,8 @@
 
 저장 도중 본문 이미지가 서버 대기를 요청했을 때의 재개와 파일 보존은 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`로 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
 
+배포 ZIP에서 부분 복구 41건과 기간별 수집 399건이 모두 통과했다. Windows 전체 시험은 4,794건 통과, 8건 건너뜀, 실패·오류 0건이었다. [Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47175196223)
+
 [0.5.0-beta.4 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.4.zip?raw=1)
 
 게시글의 서버 대기를 기록한 직후 수집기가 종료됐을 때의 복구 순서는 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`로 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)

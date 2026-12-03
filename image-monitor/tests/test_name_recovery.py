@@ -17,10 +17,10 @@ from image_monitor.configured_search import DEFAULTS, SearchProfile, open_profil
 from image_monitor.native_ui import WindowsUI
 
 
-def seed_name_holds(db, origin, scope, url, clock, middle):
+def seed_name_holds(db, origin, scope, url, clock, middle, *, post="17"):
     db.execute(
         "INSERT INTO inspected_posts VALUES(?,?,?,?,?)",
-        (scope, "17", "2026-11-14T10:20:30+09:00", "in_range", 3),
+        (scope, post, "2026-11-14T10:20:30+09:00", "in_range", 3),
     )
     for order, leaf, w, h, outcome in [
         (1, "render-first.png", 4, 3, "name_unresolved"),
@@ -33,7 +33,7 @@ def seed_name_holds(db, origin, scope, url, clock, middle):
             "INSERT INTO search_body_images VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 scope,
-                "17",
+                post,
                 key,
                 url,
                 order,
@@ -48,7 +48,7 @@ def seed_name_holds(db, origin, scope, url, clock, middle):
         )
         db.execute(
             "INSERT INTO image_collection_results VALUES(?,?,?,?,?,NULL)",
-            (scope, "17", key, "chrome", outcome),
+            (scope, post, key, "chrome", outcome),
         )
 
 

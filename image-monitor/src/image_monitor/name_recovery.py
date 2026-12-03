@@ -346,7 +346,15 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
         observe_image_responses(page, waits=waits, now=now) as responses,
     ):
         ok = visit(
-            db, result, page, url, now=now, sleep=sleep, wait_for_slot=True, identify_missing=True
+            db,
+            result,
+            page,
+            url,
+            now=now,
+            sleep=sleep,
+            wait_for_slot=True,
+            identify_missing=True,
+            on_server_wait=lambda: _record_probe(db, scope, post_id, True),
         )
         missing = result.get("missing_response_target") == "same_post"
         if result["status"] != "waiting" or ok:
@@ -355,8 +363,8 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                     "INSERT OR REPLACE INTO name_recovery_visits VALUES (?,?,?,?)",
                     (*scope, post_id, now().isoformat()),
                 )
-                if not ok:
-                    _record_probe(db, scope, post_id, result["status"] == "server_wait")
+                if not ok and result["status"] != "server_wait":
+                    _record_probe(db, scope, post_id, False)
                 if missing:
                     changed = db.executemany(
                         """UPDATE image_collection_results SET outcome='post_unavailable'
@@ -444,9 +452,14 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
         finally:
             try:
                 minimum = now() + INTERVAL
-                with db:
-                    _record_probe(db, scope, post_id, server_deadline is not None)
-                    set_due(db, result, max(minimum, server_deadline or minimum))
+                set_due(
+                    db,
+                    result,
+                    max(minimum, server_deadline or minimum),
+                    checkpoint=lambda: _record_probe(
+                        db, scope, post_id, server_deadline is not None
+                    ),
+                )
             except sqlite3.Error as error:
                 if not counts.get("disk_full"):
                     raise

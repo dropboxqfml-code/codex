@@ -365,12 +365,15 @@ def record_failure(result, error):
     )
 
 
-def set_due(db, result, value):
-    result["next_request_kst"] = value.astimezone(SEOUL).isoformat()
+def set_due(db, result, value, *, checkpoint=None):
+    """Commit the deadline and any associated recovery checkpoint together."""
     with db:
         db.execute(
             "INSERT OR REPLACE INTO preferences VALUES ('next_request',?)", (value.isoformat(),)
         )
+        if checkpoint is not None:
+            checkpoint()
+    result["next_request_kst"] = value.astimezone(SEOUL).isoformat()
 
 
 def _has_deleted_notice(page, response_url, expected):
@@ -425,12 +428,13 @@ def _start_request(db, result, now, sleep, wait_for_slot, stop_requested):
     return True
 
 
-def _response_ok(db, result, status, retry_header, finished):
+def _response_ok(db, result, status, retry_header, finished, *, on_server_wait=None):
     server = retry_after(retry_header, finished)
     due = max(finished + INTERVAL, server or finished)
-    set_due(db, result, due)
+    waiting = server is not None or status in (429, 503)
+    set_due(db, result, due, checkpoint=on_server_wait if waiting else None)
     result["http_status"] = status
-    if server or status in (429, 503):
+    if waiting:
         result["status"] = "server_wait"
         return False
     if status != 200:
@@ -450,6 +454,7 @@ def visit(
     wait_for_slot=False,
     stop_requested=None,
     identify_missing=False,
+    on_server_wait=None,
 ):
     if not _start_request(db, result, now, sleep, wait_for_slot, stop_requested):
         return False
@@ -464,7 +469,7 @@ def visit(
     finished = now()
     status = response.status if response else None
     retry_header = response.header_value("retry-after") if response else None
-    if not _response_ok(db, result, status, retry_header, finished):
+    if not _response_ok(db, result, status, retry_header, finished, on_server_wait=on_server_wait):
         if result["status"] == "http_error" and identify_missing and status in (404, 410):
             try:
                 final = validate_post_url(response.url)["canonical_url"]

@@ -163,7 +163,7 @@ def _visit_with_recovery(db, result, page, url, *, panel, report, now, **options
         if due is None:
             event.update(outcome=decision.reason, next_request_kst=result["next_request_kst"])
             return False
-        set_due(db, result, due)
+        set_due(db, result, due, checkpoint=options.get("on_server_wait"))
         event["next_request_kst"] = result["next_request_kst"]
         panel.update(
             f"HTTP 503 · {due.astimezone(SEOUL):%H:%M:%S}에 같은 페이지를 다시 요청합니다."

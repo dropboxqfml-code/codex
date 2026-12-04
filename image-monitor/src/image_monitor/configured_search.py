@@ -9,6 +9,7 @@ from contextlib import closing, nullcontext
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as day_time
+from functools import partial
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
@@ -1414,11 +1415,21 @@ def _read_candidate_snapshot(page, expected, now, result):
     return inspect_post(page, expected_url=expected, observed_at=now(), include_dccon=False)
 
 
-def _read_head_during_save(db, profile, page, bounds, now, sleep, stopped, visit_document):
+def _read_head_during_save(db, profile, post_id, page, bounds, now, sleep, stopped, visit_document):
     # Read in a separate tab without advancing the monitor's last complete head.
     result = dict(status="waiting", stage="save_list", list_pages=0, new_candidates=0)
     if stopped and stopped():
         return result | {"status": "cancelled"}
+
+    def checkpoint_post():
+        # set_due has written the shared deadline in this same transaction.
+        (stored,) = db.execute("SELECT value FROM preferences WHERE key='next_request'").fetchone()
+        retry = datetime.fromisoformat(stored).astimezone(UTC)
+        db.execute(
+            "UPDATE search_candidates SET retry_after_utc=? WHERE scope=? AND post=?",
+            (retry.isoformat(), profile.identity(), post_id),
+        )
+
     with page.context.new_page() as latest:
         listing, _ = _read_search_head(
             db,
@@ -1429,7 +1440,7 @@ def _read_head_during_save(db, profile, page, bounds, now, sleep, stopped, visit
             now,
             sleep,
             stopped,
-            visit_document,
+            partial(visit_document, on_server_wait=checkpoint_post),
             prefer_fresh=False,
             session_start=None,
             retry_partial_head=True,
@@ -1594,7 +1605,15 @@ def _inspect_candidate(
                         and checked_at - last_check_finished >= INTERVAL
                     ):
                         observation = _read_head_during_save(
-                            db, profile, page, bounds, now, sleep, stop_requested, visit_document
+                            db,
+                            profile,
+                            post_id,
+                            page,
+                            bounds,
+                            now,
+                            sleep,
+                            stop_requested,
+                            visit_document,
                         )
                         observation.update(
                             checked_at_kst=checked_at.astimezone(SEOUL).isoformat(),

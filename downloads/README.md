@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-beta.12 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.12.zip?raw=1)
+
+`image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`에서 저장 중 목록의 서버 대기 직후 종료와 재개를 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
+
 [0.5.0-beta.11 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.11.zip?raw=1)
 
 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`에서 한 글을 오래 저장하는 동안의 반복 목록 조회와 HTTP 429 후 파일 보존을 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)

@@ -4,6 +4,8 @@
 
 실사이트 점검에서 본문 이미지 HTTP 503의 대기 시각을 지키고 같은 회차를 재개합니다. 부분 복구 시험은 61건입니다. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
 
+배포 ZIP에서 감시 관련 49건, 부분 복구 61건, 기간별 수집 399건이 모두 통과했다. Windows 전체 시험은 4,815건 통과, 8건 건너뜀, 실패·오류 0건이었다. [Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47350505336)
+
 [0.5.0-beta.12 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.12.zip?raw=1)
 
 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`에서 저장 중 목록의 서버 대기 직후 종료와 재개를 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)

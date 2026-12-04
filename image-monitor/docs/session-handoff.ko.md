@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-beta.10**이다. 파일 저장 사이에 읽은 최신 목록이 부분 판독되면 검증된 글을 기록하고 같은 쪽을 한 번 재확인한다. [Windows ZIP](../../downloads/image-monitor-windows-test-0.5.0-beta.10.zip?raw=1)
+현재 배포판은 **0.5.0-beta.11**이다. 한 글의 파일 저장이 오래 이어지면 추가 저장과 60초 간격을 확인해 최신 목록을 다시 읽는다. [Windows ZIP](../../downloads/image-monitor-windows-test-0.5.0-beta.11.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **beta.10에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **beta.11에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -77,6 +77,12 @@
 | 지정 기간·재개 인수 | [날짜와 대기열](../src/image_monitor/configured_search.py), [중지·재개 시험](../tests/test_period_resume.py), [여러 쪽 수집](../src/image_monitor/period_scan.py), [목록 재개 시험](../tests/test_period_scan.py) |
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 기간 회귀 시험은 임시 DB와 로컬 시험 글을 사용하고, 실사이트 운용 점검은 선택한 검색의 기존 DB를 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
+
+## beta.11에서 이어갈 작업
+
+사용자 Windows beta.10은 실사이트 5+5회 완료, 기존 221장 보존, 같은 순번 중복 0장이었다. 두 구간 모두 파일 저장 사이 목록을 조회했고 신규 등록은 0건이었다. 부분 복구 51/51건이 통과했다. [검증 기록](validation.md#beta10-windows-인수와-beta11-긴-저장-도중-목록-재조회)
+
+beta.11의 `TEST_PARTIAL_IMAGE_RECOVERY.cmd`는 53건이다. `long_save_http` 두 행에서 첫 장과 세 번째 장 저장 후 조회하고, 두 번째 조회가 429이면 600초 대기와 기존 3장 보존 후 1장 추가를 시험한다. 정상 결과는 종료 코드 0, 마지막 `RESULT: PARTIAL_IMAGE_RECOVERY`다.
 
 ## beta.10에서 이어갈 작업
 

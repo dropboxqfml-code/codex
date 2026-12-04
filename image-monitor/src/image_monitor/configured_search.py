@@ -1317,8 +1317,8 @@ def _collect_candidates(
             record_failure(turn, error)
         if started is not None:
             turn["post_work_seconds"] = post_timer() - started
-        if early := turn.get("during_save_list"):
-            result["pending_candidates"] += early["new_candidates"]
+        for observation in turn.get("during_save_lists", ()):
+            result["pending_candidates"] += observation["new_candidates"]
         if turn["status"] == "page_checked":
             if turn.get("missing_post_outcome") != "deferred" and not turn.get("session_skipped"):
                 result["pending_candidates"] -= 1
@@ -1568,9 +1568,10 @@ def _inspect_candidate(
             if image_wait:
                 result["image_http_status"] = image_wait[1]
             elif read is not None and decision == "in_range" and not counts["pending"]:
-                save_started = now()
+                save_started = last_check_finished = now()
 
                 def between_images():
+                    nonlocal last_check_finished
                     # Only ongoing, non-session-limited monitoring polls the list during a save.
                     poll_list = session_started_at is not None and not session_only
                     stopped = poll_list and stop_requested and stop_requested()
@@ -1583,13 +1584,15 @@ def _inspect_candidate(
                         check_body_server_wait(post, waits)
                         if stopped:
                             return True
+                    checked_at = now()
+                    files_before = result["saved_files"]
+                    previously_checked = result.get("during_save_list", {}).get(
+                        "saved_before_check", 0
+                    )
                     if (
-                        "during_save_list" not in result
-                        and result["saved_files"]
-                        and now() - save_started >= INTERVAL
+                        files_before > previously_checked
+                        and checked_at - last_check_finished >= INTERVAL
                     ):
-                        checked_at = now()
-                        files_before = result["saved_files"]
                         observation = _read_head_during_save(
                             db, profile, page, bounds, now, sleep, stop_requested, visit_document
                         )
@@ -1598,6 +1601,8 @@ def _inspect_candidate(
                             save_elapsed_seconds=(checked_at - save_started).total_seconds(),
                             saved_before_check=files_before,
                         )
+                        last_check_finished = now()
+                        result.setdefault("during_save_lists", []).append(observation)
                         result["during_save_list"] = observation
                         if observation["status"] != "page_checked":
                             if "http_status" in observation:

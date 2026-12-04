@@ -395,7 +395,7 @@ def monitor(
             saved = post.get("saved_files", 0)
             report["single_file_saves"] += int(saved == 1)
             report["multi_file_saves"] += int(saved >= 2)
-            if early := post.get("during_save_list"):
+            for early in post.get("during_save_lists", ()):
                 after = post["saved_files"] - early["saved_before_check"]
                 report["last_during_save_list"] = {
                     k: early[k]

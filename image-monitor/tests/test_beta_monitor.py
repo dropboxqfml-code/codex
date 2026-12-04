@@ -37,6 +37,7 @@ PARTIAL_ROW = '<tr class="ub-content"><td class="gall_num">?</td><td class="gall
         "persistent_partial",
         "load_trial",
         "load_quiet",
+        "load_retry",
     ],
 )
 def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monkeypatch, outcome):
@@ -63,7 +64,7 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
             clock.sleep(65)
         return answer
 
-    load_trial = outcome in {"load_trial", "load_quiet"}
+    load_trial = outcome in {"load_trial", "load_quiet", "load_retry"}
     if not load_trial:
         monkeypatch.setattr(recorded_save, "_publish_collected_file", slow_publish)
 
@@ -93,9 +94,12 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
             if stage:
                 assert clock.now() >= outages[stage] + timedelta(seconds=180)
         if url == HEAD:
+            active = base
+            if outcome == "load_retry" and launches == [1, 2]:
+                active = base.with_name("post-101")
             if (
-                copy1.exists()
-                and not copy2.exists()
+                (active / "image-1" / "sample.png").is_file()
+                and not (active / "image-2" / "sample.jpg").exists()
                 and len(route.request.frame.page.context.pages) > 1
             ):
                 arrivals.append(clock.now())
@@ -105,8 +109,16 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
                 if outcome == "invalid_head":
                     route.fulfill(content_type="text/html", body="<main>unrecognized</main>")
                     return
-            new_visible = bool(arrivals) or (outcome == "load_quiet" and launches == [1, 2])
-            html = listing(["101", "100"] if new_visible else ["100"], f'<a href="{SECOND}">2</a>')
+            if outcome == "load_retry":
+                # No arrival during the first pause. The second leg starts with
+                # post 101, then 102 first appears between its two writes.
+                heads = ["100"] if len(launches) == 1 else ["101", "100"]
+                if len(arrivals) == 2:
+                    heads.insert(0, "102")
+            else:
+                new_visible = bool(arrivals) or (outcome == "load_quiet" and launches == [1, 2])
+                heads = ["101", "100"] if new_visible else ["100"]
+            html = listing(heads, f'<a href="{SECOND}">2</a>')
             if outcome == "persistent_partial" and launches == [1, 2]:
                 second_leg_reads.append(clock.now())
                 if len(second_leg_reads) >= 3:
@@ -116,7 +128,11 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
         elif url.startswith(POST):
             post = url.removeprefix(POST)
             posts.append(post)
-            pictures = f'<img src="{first}"><img src="{second}">' if post == delayed_post else ""
+            pictures = (
+                f'<img src="{first}"><img src="{second}">'
+                if post == delayed_post or (outcome == "load_retry" and post == "101")
+                else ""
+            )
             if outcome == "load_quiet" and post == "100":
                 pictures = f'<img src="{first}">'
             html = (
@@ -240,6 +256,14 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
             assert p["last_http_503"]["outcome"] == "recovered"
             assert p["monitor_cycles"] == 5 and p["queue_accounted"]
         assert "자동 재요청" in trial_summary(result)
+    if outcome == "load_retry":
+        assert launches == [1, 2] and len(arrivals) == 2
+        assert [p["test_save_wait_seconds"] for p in result["phases"]] == [65, 65]
+        assert [p["discoveries_between_saved_files"] for p in result["phases"]] == [0, 1]
+        assert [p["multi_file_saves"] for p in result["phases"]] == [1, 1]
+        assert all(result["evidence"].values()), result
+        assert result["restart_files"]["unchanged"] == 2
+        return
     assert launches == [1, 2] and len(arrivals) == 1
     if load_trial:
         waits = [p.get("test_save_wait_seconds") for p in result["phases"]]
@@ -258,6 +282,8 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
     if outcome == "load_quiet":
         assert result["evidence"]["ten_cycles"] and result["evidence"]["restart_preserved"]
         assert not result["evidence"]["discovery_during_save"]
+        assert [p["multi_file_saves"] for p in result["phases"]] == [0, 1]
+        assert [p["single_file_saves"] for p in result["phases"]] == [1, 0]
     else:
         assert all(result["evidence"].values()), result
     assert "동일 파일 0장" in trial_summary(result)

@@ -256,6 +256,8 @@ def monitor(
         fresh_posts_completed=0,
         oldest_posts_completed=0,
         during_save_list_pages=0,
+        single_file_saves=0,
+        multi_file_saves=0,
         during_save_new_candidates=0,
         discoveries_between_saved_files=0,
         fresh_completed_over_1000=0,
@@ -390,6 +392,9 @@ def monitor(
             turn.get("pending_candidates", 0),
         )
         for post in turn["post_results"]:
+            saved = post.get("saved_files", 0)
+            report["single_file_saves"] += int(saved == 1)
+            report["multi_file_saves"] += int(saved >= 2)
             if early := post.get("during_save_list"):
                 after = post["saved_files"] - early["saved_before_check"]
                 report["last_during_save_list"] = {

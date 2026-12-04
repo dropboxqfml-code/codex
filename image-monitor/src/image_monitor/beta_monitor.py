@@ -262,6 +262,8 @@ def run_trial(
         "oldest_posts_completed",
         "peak_pending_candidates",
         "during_save_list_pages",
+        "single_file_saves",
+        "multi_file_saves",
         "during_save_new_candidates",
         "discoveries_between_saved_files",
         "last_during_save_list",
@@ -295,7 +297,7 @@ def run_trial(
                 else datetime.now(UTC)
             )
             pause = preparation is not None and not any(
-                p.get("test_save_wait_seconds") is not None for p in result["phases"]
+                p["discoveries_between_saved_files"] for p in result["phases"]
             )
             phase_runner = partial(run_phase, exercise_save_delay=True) if pause else run_phase
             report = phase_runner(root, profile, executable, leg, start)
@@ -398,6 +400,13 @@ def trial_summary(result):
             )
         if (waited := phase.get("test_save_wait_seconds")) is not None:
             parts.append(f"{i}차에서 파일 저장 사이 시험용 대기 {waited:.1f}초.")
+        if "multi_file_saves" in phase:
+            parts.append(
+                f"{i}차 본문 처리 중 한 장 저장 {phase['single_file_saves']}건, "
+                f"두 장 이상 저장 {phase['multi_file_saves']}건. "
+                f"저장 도중 최신 목록 {phase['during_save_list_pages']}쪽 조회, "
+                f"두 파일 사이 신규 등록 {phase['discoveries_between_saved_files']}건."
+            )
     if result.get("load_preparation") and not any(
         phase.get("test_save_wait_seconds") is not None for phase in result["phases"]
     ):

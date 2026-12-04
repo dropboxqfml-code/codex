@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-beta.9 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.9.zip?raw=1)
+
+`image-monitor/START_IMAGE_MONITOR.cmd`에서 기존 검색의 **실사이트 부하 점검**을 실행하세요. 구간별 한 장·여러 장 저장 건수, 저장 중 최신 목록 조회와 두 파일 사이 신규 등록 수를 확인할 수 있습니다. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
+
 [0.5.0-beta.8 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.8.zip?raw=1)
 
 저장명 복구 중 파일 쓰기 실패 후의 재개 순서와 파일 보존은 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`로 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)

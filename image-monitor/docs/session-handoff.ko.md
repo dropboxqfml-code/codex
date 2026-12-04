@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-beta.8**이다. 보류 이미지 파일을 쓸 수 없으면 해당 글에서 저장명 복구를 중단하고 쓰기가 가능해진 뒤 같은 글부터 이어간다. [Windows ZIP](../../downloads/image-monitor-windows-test-0.5.0-beta.8.zip?raw=1)
+현재 배포판은 **0.5.0-beta.9**다. 실사이트 부하 점검은 구간별 본문 저장 장수와 최신 목록 조회를 기록하고, 두 파일 사이 신규 등록을 관찰하지 못하면 재시작 뒤에도 시험용 대기를 허용한다. [Windows ZIP](../../downloads/image-monitor-windows-test-0.5.0-beta.9.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **beta.8에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **beta.9에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -77,6 +77,12 @@
 | 지정 기간·재개 인수 | [날짜와 대기열](../src/image_monitor/configured_search.py), [중지·재개 시험](../tests/test_period_resume.py), [여러 쪽 수집](../src/image_monitor/period_scan.py), [목록 재개 시험](../tests/test_period_scan.py) |
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 기간 회귀 시험은 임시 DB와 로컬 시험 글을 사용하고, 실사이트 운용 점검은 선택한 검색의 기존 DB를 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
+
+## beta.9에서 이어갈 작업
+
+beta.8 사용자 Windows에서 부분 복구 48건과 실사이트 부하 점검 5+5회를 완료했다. 재시작 전 157장을 모두 보존했고 같은 순번의 중복은 0장이었다. 저장 도중 최신 목록 조회는 두 구간 모두 0쪽이었다. [검증 기록](validation.md#beta8-windows-인수와-beta9-실사이트-부하-점검)
+
+beta.9의 `START_IMAGE_MONITOR.cmd`에서 기존 검색의 **실사이트 부하 점검**을 실행한다. 각 구간의 한 장·여러 장 저장 건수와 저장 중 최신 목록 조회 수를 본다. 두 파일 사이 신규 등록은 `discoveries_between_saved_files`가 양수일 때만 확인된 것이다. 부하 점검의 마지막 줄은 정상 완료 시 `RESULT: SEARCH_SETUP`이다.
 
 ## beta.8에서 이어갈 작업
 

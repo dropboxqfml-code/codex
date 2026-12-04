@@ -4,6 +4,8 @@
 
 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`에서 저장 중 목록의 서버 대기 직후 종료와 재개를 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
 
+배포 ZIP에서 부하 점검 관련 35건, 부분 복구 55건, 기간별 수집 399건이 모두 통과했다. Windows 전체 시험은 4,809건 통과, 8건 건너뜀, 실패·오류 0건이었다. [Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47327618162)
+
 [0.5.0-beta.11 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.11.zip?raw=1)
 
 `image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd`에서 한 글을 오래 저장하는 동안의 반복 목록 조회와 HTTP 429 후 파일 보존을 확인하세요. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)

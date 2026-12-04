@@ -34,6 +34,9 @@ PARTIAL_ROW = '<tr class="ub-content"><td class="gall_num">?</td><td class="gall
         "recover_503",
         "server_wait",
         "invalid_head",
+        "save_partial_recovered",
+        "save_partial_persistent",
+        "save_partial_429",
         "persistent_partial",
         "load_trial",
         "load_quiet",
@@ -103,6 +106,17 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
                 and len(route.request.frame.page.context.pages) > 1
             ):
                 arrivals.append(clock.now())
+                if outcome.startswith("save_partial_"):
+                    if outcome == "save_partial_429" and len(arrivals) == 2:
+                        route.fulfill(status=429, headers={"Retry-After": "600"}, body="wait")
+                        return
+                    # Row 101 appears only on the first read of this extra tab.
+                    rows = ["101", "100"] if len(arrivals) == 1 else ["102", "100"]
+                    html = listing(rows, "")
+                    if len(arrivals) == 1 or outcome == "save_partial_persistent":
+                        html = html.replace("</table>", PARTIAL_ROW + "</table>")
+                    route.fulfill(content_type="text/html; charset=utf-8", body=html)
+                    return
                 if outcome == "server_wait":
                     route.fulfill(status=429, headers={"Retry-After": "600"}, body="wait")
                     return
@@ -195,6 +209,52 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
             seed(db, PROFILE, clock.now() - timedelta(days=1), range(1001, 2002))
         result = run_trial(db, PROFILE, tmp_path, None, run_phase=phase, preparation=preparation)
         durable = db.execute("SELECT value FROM preferences WHERE key='next_request'").fetchone()
+        if outcome.startswith("save_partial_"):
+            assert len(arrivals) == 2 and arrivals[1] - arrivals[0] >= timedelta(seconds=60)
+            first_leg = result["phases"][0]
+            early = first_leg["last_during_save_list"]
+            expected = {
+                "save_partial_recovered": "recovered",
+                "save_partial_persistent": "partial_page",
+                "save_partial_429": "server_wait",
+            }[outcome]
+            assert early["partial_head"]["outcome"] == expected
+            assert early["partial_head"]["first_reasons"] == {"non_numeric": 1}
+            assert first_leg["during_save_new_candidates"] == (
+                1 if expected == "server_wait" else 2
+            )
+            assert copy1.read_bytes() == content[first][1]
+            if expected == "recovered":
+                assert copy2.read_bytes() == content[second][1]
+                assert first_leg["discoveries_between_saved_files"] == 2
+                assert all(result["evidence"].values()), result
+            else:
+                assert result["status"] == expected and not copy2.exists()
+                assert not first_leg["discoveries_between_saved_files"]
+                assert db.execute(
+                    "SELECT posts FROM search_list_heads WHERE scope=?", (PROFILE.identity(),)
+                ).fetchone() == ('["100"]',)
+                found = db.execute(
+                    "SELECT post FROM search_candidates WHERE found_during_save=1 ORDER BY post"
+                ).fetchall()
+                assert found == ([("101",)] if expected == "server_wait" else [("101",), ("102",)])
+                if expected == "server_wait":
+                    from datetime import datetime
+
+                    assert datetime.fromisoformat(durable[0]) >= arrivals[1] + timedelta(
+                        seconds=600
+                    )
+            print(
+                json.dumps(
+                    {
+                        "save_list_recheck": expected,
+                        "new_candidates": first_leg["during_save_new_candidates"],
+                        "saved_before_check": early["saved_before_check"],
+                        "saved_after_check": early["saved_after_check"],
+                    }
+                )
+            )
+            return
         if outcome in {"server_wait", "invalid_head"}:
             assert launches == [1]
             assert result["status"] == (

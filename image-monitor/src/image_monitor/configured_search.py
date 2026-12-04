@@ -509,6 +509,7 @@ def _read_list(
     stop_requested,
     *,
     scoped_pagination=False,
+    wait_for_slot=True,
     visit_document=visit,
 ):
     if stop_requested and stop_requested():
@@ -521,7 +522,7 @@ def _read_list(
         url,
         now=now,
         sleep=sleep,
-        wait_for_slot=True,
+        wait_for_slot=wait_for_slot,
         stop_requested=stop_requested,
     ):
         return None
@@ -791,6 +792,7 @@ def _read_search_head(
     session_start,
     retry_partial_head,
     scoped_pagination,
+    during_save=False,
 ):
     key = profile.identity()
     fresh = []
@@ -807,6 +809,7 @@ def _read_search_head(
             stop_requested,
             visit_document=visit_document,
             scoped_pagination=scoped_pagination,
+            wait_for_slot=not during_save or attempt > 0,
         )
         if listing is None:
             if attempt:
@@ -853,6 +856,7 @@ def _read_search_head(
                 result,
                 prefer_fresh,
                 session_start,
+                during_save=during_save,
             )
         )
         result["pending_candidates"] = _pending_count(db, key)
@@ -1410,50 +1414,31 @@ def _read_candidate_snapshot(page, expected, now, result):
     return inspect_post(page, expected_url=expected, observed_at=now(), include_dccon=False)
 
 
-def _read_head_during_save(db, profile, page, bounds, now, stopped, visit_document):
-    # Use a separate tab so the observed post, its response bodies and save target survive.
-    result = dict(
-        status="waiting",
-        stage="save_list",
-        list_pages=0,
-        new_candidates=0,
-        in_range=0,
-        outside=0,
-        unknown=0,
-    )
+def _read_head_during_save(db, profile, page, bounds, now, sleep, stopped, visit_document):
+    # Read in a separate tab without advancing the monitor's last complete head.
+    result = dict(status="waiting", stage="save_list", list_pages=0, new_candidates=0)
     if stopped and stopped():
         return result | {"status": "cancelled"}
     with page.context.new_page() as latest:
-        if not visit_document(db, result, latest, profile.url(), now=now, sleep=time.sleep):
-            return result
-        try:
-            listing = inspect_list(
-                latest,
-                expected_url=profile.url(),
-                search_type=profile.search,
-                full_dates=True,
-                observed_at=now(),
-            )
-            result["list_pages"] = 1
-            if (
-                listing["status"] not in {"observed", "empty"}
-                or not listing["rows_complete"]
-                or listing["counts"]["list_containers"] != 1
-            ):
-                return result | {"status": "list_requires_review"}
-            _queue_rows(
-                db,
-                profile.identity(),
-                listing["rows"],
-                bounds,
-                now().isoformat(),
-                result,
-                during_save=True,
-            )
-            result["pending_candidates"] = _pending_count(db, profile.identity())
-            return result | {"status": "page_checked"}
-        finally:
-            set_due(db, result, now() + INTERVAL)
+        listing, _ = _read_search_head(
+            db,
+            profile,
+            latest,
+            bounds,
+            result,
+            now,
+            sleep,
+            stopped,
+            visit_document,
+            prefer_fresh=False,
+            session_start=None,
+            retry_partial_head=True,
+            scoped_pagination=False,
+            during_save=True,
+        )
+    if listing is not None:
+        result["status"] = "page_checked"
+    return result
 
 
 def _inspect_candidate(
@@ -1606,7 +1591,7 @@ def _inspect_candidate(
                         checked_at = now()
                         files_before = result["saved_files"]
                         observation = _read_head_during_save(
-                            db, profile, page, bounds, now, stop_requested, visit_document
+                            db, profile, page, bounds, now, sleep, stop_requested, visit_document
                         )
                         observation.update(
                             checked_at_kst=checked_at.astimezone(SEOUL).isoformat(),

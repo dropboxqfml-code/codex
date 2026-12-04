@@ -407,6 +407,8 @@ def monitor(
                         "status",
                     )
                 } | {"saved_after_check": after}
+                if "partial_head" in early:
+                    report["last_during_save_list"]["partial_head"] = early["partial_head"]
                 if after > 0:
                     report["discoveries_between_saved_files"] += early["new_candidates"]
                 report["during_save_list_pages"] += early["list_pages"]

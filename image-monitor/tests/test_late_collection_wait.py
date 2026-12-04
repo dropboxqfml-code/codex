@@ -18,7 +18,17 @@ from image_monitor.search_monitor import monitor
 
 @pytest.mark.parametrize(
     ("mode", "after_file", "excluded"),
-    [("batch", 1, False), ("session", 1, False), ("monitor", 2, False), ("batch", 1, True)],
+    [
+        ("batch", 1, False),
+        ("session", 1, False),
+        ("monitor", 2, False),
+        ("batch", 1, True),
+        ("trial_once", 1, False),
+        ("trial_repeat", 1, False),
+        ("trial_stop", 1, False),
+        ("trial_long", 1, False),
+        ("trial_429", 1, False),
+    ],
 )
 def test_late_image_wait(browser, tmp_path, monkeypatch, mode, after_file, excluded):
     profile = SearchProfile.parse(DEFAULTS | {"gallery": "fixture"})
@@ -34,6 +44,18 @@ def test_late_image_wait(browser, tmp_path, monkeypatch, mode, after_file, exclu
     failures = []
     injected = False
 
+    trial_mode = mode.startswith("trial_")
+    cooldown = 60 if trial_mode and mode != "trial_long" else 600
+    status = 429 if mode == "trial_429" else 503
+    saved_before_wait = {}
+
+    class TrialPanel(Panel):
+        def wait(self, seconds):
+            if mode == "trial_stop" and self.updates[-1].startswith("본문 이미지 HTTP 503"):
+                self.stop = True
+            else:
+                super().wait(seconds)
+
     def serve(route):
         url = route.request.url
         requests.append((url, clock.now()))
@@ -48,11 +70,11 @@ def test_late_image_wait(browser, tmp_path, monkeypatch, mode, after_file, exclu
             </div><div class="write_div"><img src="{images}a"><img src="{images}b">
             <div data-ad><img src="{images}ad"></div></div>"""
         elif url.startswith(images):
-            if url == failing_url and injected and not failures:
+            if url == failing_url and injected and (not failures or mode == "trial_repeat"):
                 failures.append(clock.now())
                 route.fulfill(
-                    status=503,
-                    headers={"Retry-After": "600", "Access-Control-Allow-Origin": "*"},
+                    status=status,
+                    headers={"Retry-After": str(cooldown), "Access-Control-Allow-Origin": "*"},
                     body="wait",
                 )
             else:
@@ -82,6 +104,8 @@ def test_late_image_wait(browser, tmp_path, monkeypatch, mode, after_file, exclu
                 result = publish(root, folder, *args)
                 if not injected and folder.name == f"image-{after_file}":
                     injected = True
+                    for path in (tmp_path / "saved-images").rglob("*.png"):
+                        saved_before_wait[path] = (path.read_bytes(), path.stat().st_mtime_ns)
                     # Reload the verified URL with a different request mode to bypass the
                     # already-decoded image. Chromium dispatches the response before returning.
                     page.evaluate(
@@ -111,9 +135,10 @@ def test_late_image_wait(browser, tmp_path, monkeypatch, mode, after_file, exclu
                 page,
                 tmp_path,
                 start,
-                Panel(clock),
+                TrialPanel(clock),
                 now=clock.now,
                 session_only=action == "session",
+                resume_short_image_503=trial_mode,
                 cycle_limit=1,
             )
             if action == "monitor" and report["status"] == "server_wait":
@@ -124,6 +149,41 @@ def test_late_image_wait(browser, tmp_path, monkeypatch, mode, after_file, exclu
             return report
 
     first = run()
+    if trial_mode:
+        resumed = mode in {"trial_once", "trial_repeat"}
+        due = failures[0] + timedelta(seconds=cooldown)
+        later = [at for url, at in requests if url == profile.url()][1:]
+        assert len(later) == int(resumed) and all(at >= due for at in later)
+        assert first["monitor_cycles"] == 1
+        assert ("image_503_resume_kst" in first) == resumed
+        assert len(saved_before_wait) == 1
+        assert all(
+            (p.read_bytes(), p.stat().st_mtime_ns) == original
+            for p, original in saved_before_wait.items()
+        )
+        if mode == "trial_once":
+            assert first["status"] == "monitor_completed"
+            assert first["saved_files"] == 2 and first["pending_candidates"] == 0
+            assert first["due_retry_completed"] == first["due_retry_verified_files"] == 1
+            assert "image_http_status" not in first
+        else:
+            assert first["status"] == ("cancelled" if mode == "trial_stop" else "server_wait")
+            assert first["image_http_status"] == status and first["pending_candidates"] == 1
+            assert first["saved_files"] == 1
+            assert datetime.fromisoformat(first["next_request_kst"]) >= failures[-1] + timedelta(
+                seconds=cooldown
+            )
+        print(
+            json.dumps(
+                {
+                    "image_wait_trial": mode,
+                    "status": first["status"],
+                    "resumed": resumed,
+                    "saved": first["saved_files"],
+                }
+            )
+        )
+        return
     assert len(failures) == 1
     complete = "page_checked" if mode == "batch" else "monitor_completed"
     if excluded:

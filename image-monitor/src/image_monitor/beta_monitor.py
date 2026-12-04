@@ -213,6 +213,7 @@ def _phase(root, profile, executable, leg, accepted_at, *, exercise_save_delay=F
             accepted_at,
             panel,
             cycle_limit=5,
+            resume_short_image_503=True,
             exercise_save_delay=exercise_save_delay,
         )
 
@@ -243,6 +244,7 @@ def run_trial(
         "status",
         "monitor_cycles",
         "image_http_status",
+        "image_503_resume_kst",
         "partial_head_cycles",
         "partial_heads_recovered",
         "last_partial_head",
@@ -393,6 +395,8 @@ def trial_summary(result):
             + http_503_summary(phase)
             + partial_head_summary(phase)
         )
+        if resumed := phase.get("image_503_resume_kst"):
+            parts.append(f"본문 이미지 HTTP 503 대기 후 {resumed}에 같은 회차 재개.")
         if phase["status"] == "server_wait" and phase.get("image_http_status"):
             parts.append(
                 f"본문 이미지 HTTP {phase['image_http_status']} 대기. "

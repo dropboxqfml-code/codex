@@ -40,6 +40,7 @@ PARTIAL_ROW = '<tr class="ub-content"><td class="gall_num">?</td><td class="gall
         "persistent_partial",
         "load_trial",
         "load_quiet",
+        "load_image_503",
         "load_retry",
     ],
 )
@@ -55,7 +56,8 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
     posts = []
     launches = []
     second_leg_reads = []
-    delayed_post = "101" if outcome == "load_quiet" else "100"
+    quiet_first = outcome in {"load_quiet", "load_image_503"}
+    delayed_post = "101" if quiet_first else "100"
     base = tmp_path / "saved-images" / "normal-comic_new6" / f"post-{delayed_post}"
     copy1 = base / "image-1" / "sample.png"
     copy2 = base / "image-2" / "sample.jpg"
@@ -67,7 +69,7 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
             clock.sleep(65)
         return answer
 
-    load_trial = outcome in {"load_trial", "load_quiet", "load_retry"}
+    load_trial = quiet_first or outcome in {"load_trial", "load_retry"}
     if not load_trial:
         monkeypatch.setattr(recorded_save, "_publish_collected_file", slow_publish)
 
@@ -130,7 +132,7 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
                 if len(arrivals) == 2:
                     heads.insert(0, "102")
             else:
-                new_visible = bool(arrivals) or (outcome == "load_quiet" and launches == [1, 2])
+                new_visible = bool(arrivals) or (quiet_first and launches == [1, 2])
                 heads = ["101", "100"] if new_visible else ["100"]
             html = listing(heads, f'<a href="{SECOND}">2</a>')
             if outcome == "persistent_partial" and launches == [1, 2]:
@@ -147,7 +149,7 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
                 if post == delayed_post or (outcome == "load_retry" and post == "101")
                 else ""
             )
-            if outcome == "load_quiet" and post == "100":
+            if quiet_first and post == "100":
                 pictures = f'<img src="{first}">'
             html = (
                 '<div class="gallview_head"><span class="gall_writer" data-nick="fx"></span>'
@@ -156,6 +158,10 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
                 f'<div class="write_div">{pictures}</div>'
             )
         elif url in content:
+            if outcome == "load_image_503" and launches == [1, 2] and url == second and not outages:
+                outages["image"] = clock.now()
+                route.fulfill(status=503, headers={"Retry-After": "60"}, body="wait")
+                return
             mime, data = content[url]
             route.fulfill(
                 content_type=mime,
@@ -182,6 +188,7 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
                 now=clock.now,
                 post_timer=lambda: clock.now().timestamp(),
                 cycle_limit=5,
+                resume_short_image_503=True,
                 exercise_save_delay=exercise_save_delay,
             )
 
@@ -316,6 +323,22 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
             assert p["last_http_503"]["outcome"] == "recovered"
             assert p["monitor_cycles"] == 5 and p["queue_accounted"]
         assert "자동 재요청" in trial_summary(result)
+    if outcome == "load_image_503":
+        from datetime import datetime
+
+        first_phase, second_phase = result["phases"]
+        assert "image_503_resume_kst" not in first_phase
+        assert datetime.fromisoformat(second_phase["image_503_resume_kst"]) >= outages[
+            "image"
+        ] + timedelta(seconds=60)
+        assert second_phase["first_list_requests"] == 6
+        assert second_phase["monitor_cycles"] == 5 and second_phase["saved_files"] == 2
+        assert all(
+            result["evidence"][k] for k in ("ten_cycles", "restart_preserved", "queue_accounted")
+        )
+        assert result["restart_files"]["unchanged"] == 1
+        assert "같은 회차 재개" in trial_summary(result)
+        return
     if outcome == "load_retry":
         assert launches == [1, 2] and len(arrivals) == 2
         assert [p["test_save_wait_seconds"] for p in result["phases"]] == [65, 65]

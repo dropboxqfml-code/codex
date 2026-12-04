@@ -8,7 +8,7 @@ from functools import partial
 from random import uniform
 
 from image_monitor import PUBLIC_VERSION
-from image_monitor.configured_search import _pending_count, preview, set_due, visit
+from image_monitor.configured_search import INTERVAL, _pending_count, preview, set_due, visit
 from image_monitor.paths import SEOUL
 from image_monitor.retry import schedule_retry
 from image_monitor.search_gap import recover_gap
@@ -223,6 +223,7 @@ def monitor(
     post_timer=time.monotonic,
     now=lambda: datetime.now(UTC),
     exercise_save_delay=False,
+    resume_short_image_503=False,
 ):
     if until_session_save:
         session_only = True
@@ -318,6 +319,7 @@ def monitor(
     # Keep overdue detail retries and archive reservations on different turns.
     visit_document = partial(_visit_with_recovery, panel=panel, report=report)
     retry_cycle = 2 if profile.mode == "since" else 1
+    repeat_cycle = False
     while not panel.stopped():
         if session_only:
             count = report.get("session_pending_candidates", 0)
@@ -325,7 +327,7 @@ def monitor(
         else:
             count = report.get("pending_candidates")
             pending = f" · 남은 대기 글 {count}건" if count is not None else ""
-        cycle_number = report["monitor_cycles"] + 1
+        cycle_number = report["monitor_cycles"] + (0 if repeat_cycle else 1)
         prioritize_next_list = not until_session_save and cycle_number != cycle_limit
         cycle = str(cycle_number)
         if cycle_limit is not None:
@@ -335,7 +337,12 @@ def monitor(
             f"{report['list_pages']}회, 본문 {report['detail_pages']}건, "
             f"새로 저장 {report['saved_files']}장{pending}"
         )
-        history_turn = profile.mode == "since" and not session_only and cycle_number % 3 == 1
+        history_turn = (
+            profile.mode == "since"
+            and not session_only
+            and not repeat_cycle
+            and cycle_number % 3 == 1
+        )
         turn = preview(
             db,
             profile,
@@ -351,8 +358,9 @@ def monitor(
             balance_followup_pages=prioritize_next_list,
             retry_partial_head=True,
             test_save_pause=pause_once_between_images if exercise_save_delay else None,
-            reserve_gap_turn=not session_only and cycle_number % 3 == 0,
-            reserve_retry_turn=not session_only and cycle_number % 3 == retry_cycle,
+            reserve_gap_turn=not session_only and not repeat_cycle and cycle_number % 3 == 0,
+            reserve_retry_turn=not session_only
+            and (repeat_cycle or cycle_number % 3 == retry_cycle),
             now=now,
             sleep=panel.wait,
             stop_requested=panel.stopped,
@@ -369,11 +377,11 @@ def monitor(
                     gap = report.get("last_gap_turn", {})
                     report["max_first_list_interval_seconds"] = elapsed
                     report["longest_interval_cycle"] = {
-                        "cycle_number": cycle_number - 1,
+                        "cycle_number": report["monitor_cycles"],
                         "list_pages": previous["list_pages"],
                         "detail_pages": previous["detail_pages"],
                         "gap_pages": gap["list_pages"]
-                        if gap.get("cycle_number") == cycle_number - 1
+                        if gap.get("cycle_number") == report["monitor_cycles"]
                         else 0,
                     }
                     if prior_history := previous.get("history_turn"):
@@ -508,7 +516,8 @@ def monitor(
             report["last_cycle"] = turn
         elif turn["status"] != "page_checked":
             report["final_list_check"] = turn
-        report["monitor_cycles"] += 1
+        report["monitor_cycles"] = cycle_number
+        repeat_cycle = False
         for field in ("list_pages", "detail_pages", "saved_files", "new_candidates"):
             report[field] += turn.get(field, 0)
         for status, count in turn.get("image_save_counts", {}).items():
@@ -553,6 +562,28 @@ def monitor(
                     report["http_status"] = history["http_status"]
                 break
         if turn["status"] != "page_checked":
+            if (
+                resume_short_image_503
+                and "image_503_resume_kst" not in report
+                and turn["status"] == "server_wait"
+                and turn.get("image_http_status") == 503
+            ):
+                due = datetime.fromisoformat(turn["next_request_kst"])
+                remaining = due - now()
+                if remaining <= INTERVAL:
+                    panel.update(
+                        f"본문 이미지 HTTP 503 · {due.astimezone(SEOUL):%H:%M:%S} "
+                        "이후 같은 회차를 이어갑니다."
+                    )
+                    panel.wait(max(0, remaining.total_seconds()))
+                    if panel.stopped():
+                        report["status"] = "cancelled"
+                        break
+                    if now() >= due:
+                        report["image_503_resume_kst"] = now().astimezone(SEOUL).isoformat()
+                        report.pop("image_http_status", None)
+                        repeat_cycle = True
+                        continue
             report["status"] = turn["status"]
             if "http_status" in turn:
                 report["http_status"] = turn["http_status"]

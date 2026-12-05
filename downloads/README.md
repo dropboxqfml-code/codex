@@ -10,13 +10,13 @@
 
 저장된 검색마다 대기 글 수를 확인할 수 있습니다. 첫 페이지 시험 결과에 저장된 검색 선택 여부와 시작·종료 대기 건수를 기록합니다. [Windows 시험 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
 
-개발판 ZIP에서 설정·패키징 78건, 부분 복구 73건, 기간별 수집 399건이 통과했습니다.
+개발판 ZIP에서 설정·패키징 78건, 부분 복구 73건, 기간별 수집 399건이 통과했습니다. [alpha.2 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47572569865)
 
 [0.6.0-alpha.1 Windows 개발판 ZIP 다운로드](image-monitor-windows-test-0.6.0-alpha.1.zip?raw=1)
 
 설정 화면에서 이전에 시작한 검색의 갤러리·키워드·검색 범위·날짜를 불러올 수 있습니다.
 
-개발판 ZIP으로 설정·패키징 시험 77건, 부분 복구 73건, 기간별 수집 399건이 통과했습니다. [개발판 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47566369712)
+개발판 ZIP으로 설정·패키징 시험 77건, 부분 복구 73건, 기간별 수집 399건이 통과했습니다. Windows 전체 시험은 4,829건 통과, 8건 건너뜀, 실패·오류 0건입니다. [alpha.1 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47566369712)
 
 [0.5.0-rc.1 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-rc.1.zip?raw=1)
 

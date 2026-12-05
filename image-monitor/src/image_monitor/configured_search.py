@@ -1848,6 +1848,29 @@ def search_trial(db, profile, page, cycles, *, saved_search_restored=False, **op
     }
 
 
+@dataclass(frozen=True)
+class PairedSearchTrial:
+    second: SearchProfile
+
+    def run(self, db, first, page, **options):
+        turns = []
+        for profile in (first, self.second):
+            remember_gallery(db, profile)
+            turn = search_trial(db, profile, page, 1, saved_search_restored=True, **options)
+            turns.append(turn)
+            if turn["status"] != "page_checked":
+                break
+        return {
+            "version": PUBLIC_VERSION,
+            "mode": "paired_search_trial",
+            "browser": first.browser,
+            "status": turns[-1]["status"],
+            "searches_requested": 2,
+            "searches_completed": sum(turn["status"] == "page_checked" for turn in turns),
+            "searches": turns,
+        }
+
+
 def run_setup(work_root: Path):
     from playwright.sync_api import sync_playwright
 
@@ -1872,7 +1895,8 @@ def run_setup(work_root: Path):
             return {"status": "cancelled", "version": PUBLIC_VERSION}
         profile, accepted_at, cycles, restored = selected
         with watch_run_lock(path, MONITOR_SCOPE):
-            remember_gallery(db, profile)
+            if not isinstance(cycles, PairedSearchTrial):
+                remember_gallery(db, profile)
             if cycles in {"beta_monitor", "beta_load"}:
                 from image_monitor.beta_monitor import prepare_load_trial, run_trial
 
@@ -1905,6 +1929,8 @@ def run_setup(work_root: Path):
             )
             try:
                 page = browser.new_context(accept_downloads=False).new_page()
+                if isinstance(cycles, PairedSearchTrial):
+                    return cycles.run(db, profile, page, accepted_at=accepted_at)
                 backlog_actions = {"collect_backlog", "collect_gap_backlog", "collect_gap_retries"}
                 if cycles in backlog_actions or cycles in {
                     *MONITOR_LIMITS,
@@ -2047,6 +2073,11 @@ def http_503_summary(result):
 
 
 def summary_ko(result):
+    if result.get("mode") == "paired_search_trial":
+        lines = [f"저장 검색 2개 중 {result['searches_completed']}개 시험을 마쳤습니다."]
+        for order, turn in enumerate(result["searches"], 1):
+            lines.append(f"{order}번째 검색. {summary_ko(turn)}")
+        return " ".join(lines)
     if result.get("mode") == "beta_monitor":
         from image_monitor.beta_monitor import trial_summary
 

@@ -3,6 +3,7 @@ import sqlite3
 import sys
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from types import SimpleNamespace
 
 import pytest
@@ -10,6 +11,7 @@ from test_search_list import browser as browser
 
 from image_monitor.configured_search import (
     DEFAULTS,
+    PairedSearchTrial,
     SearchProfile,
     classify,
     last_settings,
@@ -216,9 +218,9 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
     )
 
 
-@pytest.mark.parametrize("retype_keyword", [False, True])
+@pytest.mark.parametrize(("retype_keyword", "pair"), [(False, False), (True, False), (False, True)])
 def test_restore_saved_search_and_resume_legacy_queue(
-    browser, monkeypatch, tmp_path, retype_keyword
+    browser, monkeypatch, tmp_path, retype_keyword, pair
 ):
     from playwright.sync_api import expect
 
@@ -290,7 +292,17 @@ def test_restore_saved_search_and_resume_legacy_queue(
             keyword.fill(period.keyword)
             expect(picker).to_have_value("")
             expect(page.get_by_label("시작 전 확인")).to_contain_text(period.keyword)
-        page.get_by_role("button", name="첫 페이지 시험").click()
+        second = page.get_by_label("두 번째 저장 검색")
+        if pair:
+            expect(second.locator("option:disabled")).to_have_text(
+                picker.locator("option:checked").inner_text()
+            )
+            second.select_option(label=next(label for label in options if "마이너" in label))
+            page.get_by_role("button", name="두 검색 첫 페이지 시험").click()
+        else:
+            if retype_keyword:
+                expect(second).to_be_hidden()
+            page.get_by_role("button", name="첫 페이지 시험").click()
         return wait_for_selector(expr, **(kwargs | {"timeout": 5000}))
 
     monkeypatch.setattr(page, "wait_for_selector", exercise)
@@ -302,13 +314,96 @@ def test_restore_saved_search_and_resume_legacy_queue(
         )
         assert chosen == SearchProfile.parse({**vars(period), "browser": "edge"})
         assert restored is (not retype_keyword)
-        assert action == 1
+        assert action == (
+            PairedSearchTrial(SearchProfile.parse({**vars(other), "browser": "edge"}))
+            if pair
+            else 1
+        )
         assert start_search(db, chosen, accepted) == started
         assert db.execute("SELECT count(*) FROM search_profiles").fetchone() == (2,)
         assert db.execute(
             "SELECT post FROM search_candidates WHERE scope=?", (chosen.identity(),)
         ).fetchall() == [("22",)]
         assert db.execute("SELECT count(*) FROM search_candidates").fetchone() == (2,)
+
+
+@pytest.mark.parametrize("blocked", [None, "first", "second"])
+def test_paired_search_respects_queues_and_shared_request_deadline(browser, tmp_path, blocked):
+    clock = Clock()
+    fields = DEFAULTS | {"mode": "period", "start": "2026-11-29", "end": "2026-11-29"}
+    first, second = (SearchProfile.parse(fields | {"gallery": g}) for g in ("first", "second"))
+    stamp = "2026.11.29 09:00:00"
+    requests = []
+
+    def serve(route):
+        url = route.request.url
+        requests.append((url, clock.now()))
+        for profile in (first, second):
+            base = f"https://gall.dcinside.com/board/view/?id={profile.gallery}&no="
+            if url == profile.url():
+                if profile.gallery == blocked:
+                    route.fulfill(
+                        status=429,
+                        content_type="text/html",
+                        headers={"Retry-After": "600"},
+                        body="<p>Wait</p>",
+                    )
+                    return
+                rows = "".join(
+                    f'<tr class="ub-content"><td class="gall_num">{n}</td>'
+                    f'<td class="gall_tit"><a href="{base}{n}">글</a></td>'
+                    '<td class="gall_writer">닉</td>'
+                    f'<td class="gall_date" title="{stamp}">09:00</td></tr>'
+                    for n in (22, 21)
+                )
+                route.fulfill(
+                    content_type="text/html; charset=utf-8",
+                    body=f'<table class="gall_list">{rows}</table>',
+                )
+                return
+            if url in (base + "21", base + "22"):
+                route.fulfill(
+                    content_type="text/html; charset=utf-8",
+                    body=(
+                        '<div class="gallview_head">'
+                        '<span class="gall_writer" data-nick="닉"></span>'
+                        f'<span class="gall_date" title="{stamp}"></span>'
+                        '<span class="title_subject">글</span>'
+                        '</div><div class="write_div">본문</div>'
+                    ),
+                )
+                return
+        route.abort()
+
+    with browser.new_context() as ctx, closing(open_profiles(tmp_path / "db")) as db:
+        ctx.route("**/*", serve)
+        since = clock.now()
+        for profile in (second, first):
+            start_search(db, profile, since)
+        with db:
+            db.execute(
+                "INSERT INTO search_candidates(scope,post,first_seen,uncertain) VALUES(?,?,?,0)",
+                (second.identity(), "22", since.isoformat()),
+            )
+        result = PairedSearchTrial(second).run(
+            db, first, ctx.new_page(), now=clock.now, sleep=clock.sleep
+        )
+        completed = {None: 2, "first": 0, "second": 1}[blocked]
+        assert result["searches_completed"] == completed, result
+        assert result["status"] == ("server_wait" if blocked else "page_checked")
+        assert all(t["saved_search_restored"] and t["saved_files"] == 0 for t in result["searches"])
+        assert [(t["pending_at_start"], t["pending_at_end"]) for t in result["searches"]] == (
+            [(0, 0)] if blocked == "first" else [(0, 1), (1, 1)]
+        )
+        assert [url for url, _ in requests if "/lists/" in url] == (
+            [first.url()] if blocked == "first" else [first.url(), second.url()]
+        )
+        assert all(b[1] - a[1] >= timedelta(seconds=60) for a, b in pairwise(requests))
+        assert (
+            db.execute("SELECT count(DISTINCT scope) FROM inspected_posts").fetchone()[0]
+            == completed
+        )
+        assert f"2개 중 {completed}개" in summary_ko(result)
 
 
 def test_recent_galleries_seed_old_db_and_reopen_after_repeated_use(tmp_path):

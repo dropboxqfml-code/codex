@@ -7,6 +7,7 @@ from image_monitor.configured_search import (
     MODES,
     MONITOR_LIMITS,
     SCOPE_FIELDS,
+    PairedSearchTrial,
     SearchProfile,
     recent_galleries,
 )
@@ -35,6 +36,9 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <form><label>브라우저<select name="browser"></select></label>
 <label id="saved-row" hidden>저장된 검색 조건<select id="saved-search">
 <option value="">검색 조건 선택</option></select></label>
+<div id="pair-row" hidden><label>두 번째 저장 검색<select id="second-search">
+<option value="">검색 조건 선택</option></select></label>
+<button id="pair-submit" value="pair" hidden>두 검색 첫 페이지 시험</button></div>
 <label id="recent-row" hidden>최근 사용한 갤러리<select id="recent">
 <option value="">목록에서 선택</option></select></label>
 <div class="row"><label>갤러리 종류<select name="kind"><option value="normal">일반 갤러리</option>
@@ -89,7 +93,18 @@ function dates(){for(const [key,id,show] of [['start','from',f.mode.value!=='new
 f.mode.onchange=dates;f.start.onchange=dates;
 const recent=document.querySelector('#recent');
 const savedSearch=document.querySelector('#saved-search');
+const secondSearch=document.querySelector('#second-search');
+function pairAvailability(){
+ const enabled=Boolean(savedSearch.value)&&savedSearch.options.length>2;
+ document.querySelector('#pair-row').hidden=!enabled;
+ if(!enabled || secondSearch.value===savedSearch.value)secondSearch.selectedIndex=0;
+ document.querySelector('#pair-submit').hidden=!enabled || !secondSearch.value;
+}
 savedSearch.onchange=()=>{
+ secondSearch.selectedIndex=0;
+ for(const option of secondSearch.options){
+  option.disabled=Boolean(option.value)&&option.value===savedSearch.value;
+ }
  const fields=savedSearch.selectedOptions[0].scopeFields;
  if(!fields)return;
  for(const [name,value] of Object.entries(fields)) f[name].value=value;
@@ -127,7 +142,7 @@ function selectedFields(){
 }
 let revision=0;
 async function previewSelection(){
- betaAvailability();
+ betaAvailability();pairAvailability();
  const current=++revision;
  const output=document.querySelector('#selection');
  const summary=await window.describeSelection(selectedFields(),sessionOnly.checked);
@@ -138,6 +153,7 @@ form.addEventListener('change',previewSelection);
 form.onsubmit=e=>{e.preventDefault();window.submission=selectedFields();
  window.submission.savedScope=savedSearch.value;
  window.submission.cycles=e.submitter?.value || '1';
+ if(window.submission.cycles==='pair')window.submission.secondScope=secondSearch.value;
  if(window.submission.cycles==='monitor'){
   if(monitorEnd.value==='monitor_until_save')window.submission.cycles=monitorEnd.value;
   else window.submission.cycles=(sessionOnly.checked?'monitor_session':'monitor')+
@@ -224,6 +240,8 @@ def choose_profile(driver, executables, settings, db, image_root):
             lambda fields, only: selection_summary(fields, only, db, image_root),
         )
         page.set_content(FORM)
+        searches = saved_search_options(db)
+        by_scope = {scope: fields for _, scope, fields in searches}
         page.evaluate(
             """({fields,choices,galleries,searches})=>{
           for(const [key,items] of Object.entries(choices))
@@ -240,13 +258,14 @@ def choose_profile(driver, executables, settings, db, image_root):
             const option=new Option(label,scope);
             option.scopeFields=scopeFields;
             savedSearch.add(option);
+            secondSearch.add(new Option(label,scope));
           }
           document.querySelector('#saved-row').hidden=!searches.length;
           dates();
           return previewSelection();
         }""",
             {
-                "searches": saved_search_options(db),
+                "searches": searches,
                 "galleries": [
                     (kind, gid, gallery_label(db, kind, gid)) for kind, gid in recent_galleries(db)
                 ],
@@ -269,6 +288,16 @@ def choose_profile(driver, executables, settings, db, image_root):
             try:
                 cycles = fields.pop("cycles")
                 saved_scope = fields.pop("savedScope")
+                second_scope = fields.pop("secondScope", "")
+                profile = SearchProfile.parse(fields)
+                restored = profile.identity() == saved_scope and saved_scope in by_scope
+                if cycles == "pair":
+                    if not restored or second_scope == saved_scope or second_scope not in by_scope:
+                        raise ValueError("서로 다른 저장 검색 두 개를 선택하세요.")
+                    second = SearchProfile.parse(
+                        by_scope[second_scope] | {"browser": profile.browser}
+                    )
+                    return profile, datetime.now(UTC), PairedSearchTrial(second), True
                 if (
                     cycles in {"scan_period", "scan_date_position", "resume_date_position"}
                     and fields.get("mode") != "period"
@@ -298,8 +327,7 @@ def choose_profile(driver, executables, settings, db, image_root):
                     *MONITOR_LIMITS,
                 }:
                     raise ValueError("시험 횟수를 선택하세요.")
-                profile = SearchProfile.parse(fields)
-                return profile, datetime.now(UTC), cycles, saved_scope == profile.identity()
+                return profile, datetime.now(UTC), cycles, restored
             except ValueError as error:
                 page.evaluate(
                     """message=>{window.submission=null;

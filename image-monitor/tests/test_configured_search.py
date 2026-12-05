@@ -19,6 +19,7 @@ from image_monitor.configured_search import (
     remember_gallery,
     search_trial,
     start_search,
+    summary_ko,
 )
 from image_monitor.dcinside import DCSnapshotError
 from image_monitor.list_links import SEARCH_TYPES, validate_list_url
@@ -201,9 +202,10 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
             remember_gallery(
                 db, SearchProfile.parse(DEFAULTS | {"kind": "mini", "gallery": "fixture"})
             )
-        profile, accepted, cycles = choose_profile(
+        profile, accepted, cycles, restored = choose_profile(
             driver, {"edge": "fixture"}, DEFAULTS, db, tmp_path / "saved-images"
         )
+    assert not restored
     assert cycles == count
     assert accepted.utcoffset() == timedelta(0)
     assert (profile.browser, profile.search, profile.start, profile.end) == (
@@ -214,7 +216,10 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
     )
 
 
-def test_restore_saved_search_and_resume_legacy_queue(browser, monkeypatch, tmp_path):
+@pytest.mark.parametrize("retype_keyword", [False, True])
+def test_restore_saved_search_and_resume_legacy_queue(
+    browser, monkeypatch, tmp_path, retype_keyword
+):
     from playwright.sync_api import expect
 
     path = tmp_path / "profiles.sqlite"
@@ -256,6 +261,7 @@ def test_restore_saved_search_and_resume_legacy_queue(browser, monkeypatch, tmp_
                 "INSERT INTO search_candidates(scope,post,first_seen,uncertain) VALUES(?,?,?,0)",
                 (scope, post, started.isoformat()),
             )
+        db.execute("UPDATE search_candidates SET unavailable=1 WHERE post='21'")
         db.execute("INSERT INTO preferences VALUES ('last',?)", (json.dumps(vars(other)),))
 
     page = browser.new_page()
@@ -265,6 +271,8 @@ def test_restore_saved_search_and_resume_legacy_queue(browser, monkeypatch, tmp_
         picker = page.get_by_label("저장된 검색 조건")
         options = picker.locator("option").all_text_contents()
         assert len(options) == 3
+        assert next(label for label in options if period.keyword in label).endswith("대기 1건")
+        assert next(label for label in options if "마이너" in label).endswith("대기 0건")
         picker.select_option(label=next(label for label in options if period.keyword in label))
         expect(page.get_by_label("시작 전 확인")).to_contain_text("미니 갤러리 fixture")
         expect(page.get_by_label("시작 전 확인")).to_contain_text(period.keyword)
@@ -276,6 +284,12 @@ def test_restore_saved_search_and_resume_legacy_queue(browser, monkeypatch, tmp_
         expect(picker).to_have_value("")
         picker.select_option(label=next(label for label in options if period.keyword in label))
         expect(page.get_by_label("시작 전 확인")).to_contain_text(period.keyword)
+        if retype_keyword:
+            keyword = page.get_by_label("키워드", exact=True)
+            keyword.fill("수동 입력")
+            keyword.fill(period.keyword)
+            expect(picker).to_have_value("")
+            expect(page.get_by_label("시작 전 확인")).to_contain_text(period.keyword)
         page.get_by_role("button", name="첫 페이지 시험").click()
         return wait_for_selector(expr, **(kwargs | {"timeout": 5000}))
 
@@ -283,10 +297,11 @@ def test_restore_saved_search_and_resume_legacy_queue(browser, monkeypatch, tmp_
     owned = SimpleNamespace(new_page=lambda **_: page, is_connected=lambda: True, close=page.close)
     driver = SimpleNamespace(chromium=SimpleNamespace(launch=lambda **_: owned))
     with closing(open_profiles(path)) as db:
-        chosen, accepted, action = choose_profile(
+        chosen, accepted, action, restored = choose_profile(
             driver, {"edge": "fixture"}, last_settings(db), db, tmp_path
         )
         assert chosen == SearchProfile.parse({**vars(period), "browser": "edge"})
+        assert restored is (not retype_keyword)
         assert action == 1
         assert start_search(db, chosen, accepted) == started
         assert db.execute("SELECT count(*) FROM search_profiles").fetchone() == (2,)
@@ -610,10 +625,19 @@ def test_queue_survives_restart_changed_front_page_and_gone_post(tmp_path, monke
     page = Page()
     path = tmp_path / "search.sqlite"
     with closing(open_profiles(path)) as db:
-        first = preview(db, profile, page, now=clock.now, sleep=clock.sleep)
+        first = search_trial(db, profile, page, 1, now=clock.now, sleep=clock.sleep)
+        assert "시작 0건, 종료 6건" in summary_ko(first)
+        assert first["saved_search_restored"] is False
+        assert (first["pending_at_start"], first["pending_at_end"]) == (0, 6)
         assert (first["new_candidates"], first["pending_candidates"]) == (7, 6)
     with closing(open_profiles(path)) as db:
-        two = search_trial(db, profile, page, 2, now=clock.now, sleep=clock.sleep)
+        two = search_trial(
+            db, profile, page, 2, saved_search_restored=True, now=clock.now, sleep=clock.sleep
+        )
+        assert "저장된 검색을 선택했습니다." in summary_ko(two)
+        assert "시작 6건, 종료 5건" in summary_ko(two)
+        assert two["saved_search_restored"] is True
+        assert (two["pending_at_start"], two["pending_at_end"]) == (6, 5)
         a, b = two["cycles"]
         assert a["post_date_decision"] == "unavailable" and a["new_candidates"] == 1
         assert b["recorded_images"] == 4 and b["response_filename_hints"] == 0

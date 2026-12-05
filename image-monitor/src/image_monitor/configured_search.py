@@ -1814,18 +1814,26 @@ def _inspect_candidate(
     return result | {"status": "page_checked"}
 
 
-def search_trial(db, profile, page, cycles, **options):
+def search_trial(db, profile, page, cycles, *, saved_search_restored=False, **options):
     if type(cycles) is not int or cycles not in (1, 2):
         raise ValueError("Choose one or two first-page checks")
+    scope = profile.identity()
+    pending_before = _pending_count(db, scope)
     turns = []
     for _ in range(cycles):
         turn = preview(db, profile, page, **options)
         turns.append(turn)
         if turn["status"] != "page_checked":
             break
+    selection = {
+        "saved_search_restored": saved_search_restored,
+        "pending_at_start": pending_before,
+        "pending_at_end": _pending_count(db, scope),
+    }
     if cycles == 1:
-        return turns[0]
+        return turns[0] | selection
     return {
+        **selection,
         "version": PUBLIC_VERSION,
         "status": turns[-1]["status"],
         "browser": profile.browser,
@@ -1862,7 +1870,7 @@ def run_setup(work_root: Path):
         )
         if selected is None:
             return {"status": "cancelled", "version": PUBLIC_VERSION}
-        profile, accepted_at, cycles = selected
+        profile, accepted_at, cycles, restored = selected
         with watch_run_lock(path, MONITOR_SCOPE):
             remember_gallery(db, profile)
             if cycles in {"beta_monitor", "beta_load"}:
@@ -1969,6 +1977,7 @@ def run_setup(work_root: Path):
                     profile,
                     page,
                     cycles,
+                    saved_search_restored=restored,
                     accepted_at=accepted_at,
                 )
             finally:
@@ -2507,8 +2516,20 @@ def summary_ko(result):
         if result.get("next_request_kst") and result["status"] in {"waiting", "server_wait"}:
             text += f" 다음 요청 가능 시각 {result['next_request_kst']} (한국 시간)."
         return text + http_503_summary(result) + partial_head_summary(result)
+    selection_note = ""
+    if "saved_search_restored" in result:
+        source = (
+            "저장된 검색을 선택했습니다."
+            if result["saved_search_restored"]
+            else "화면의 검색 조건을 사용했습니다."
+        )
+        selection_note = (
+            f" {source} 이 검색의 대기 글은 시작 {result['pending_at_start']}건,"
+            f" 종료 {result['pending_at_end']}건입니다."
+        )
     if "cycles" in result:
-        return " ".join(f"{i}차: {summary_ko(turn)}" for i, turn in enumerate(result["cycles"], 1))
+        turns = " ".join(f"{i}차: {summary_ko(turn)}" for i, turn in enumerate(result["cycles"], 1))
+        return turns + selection_note
     parts = [messages[result["status"]]]
     if result["status"] == "cancelled" and "reference_attempt" in result:
         parts = ["사용자 요청으로 저장 파일명 대조를 중지했습니다."]
@@ -2641,4 +2662,4 @@ def summary_ko(result):
             f"응답 관찰 {result['observed_image_responses']}개, "
             f"응답에서 읽은 파일명 후보 {result['response_filename_hints']}개."
         )
-    return " ".join(parts)
+    return " ".join(parts) + selection_note

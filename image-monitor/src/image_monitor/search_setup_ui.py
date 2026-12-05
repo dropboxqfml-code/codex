@@ -136,6 +136,7 @@ async function previewSelection(){
 form.addEventListener('input',previewSelection);
 form.addEventListener('change',previewSelection);
 form.onsubmit=e=>{e.preventDefault();window.submission=selectedFields();
+ window.submission.savedScope=savedSearch.value;
  window.submission.cycles=e.submitter?.value || '1';
  if(window.submission.cycles==='monitor'){
   if(monitorEnd.value==='monitor_until_save')window.submission.cycles=monitorEnd.value;
@@ -158,8 +159,10 @@ def gallery_label(db, kind, gallery):
 
 def saved_search_options(db):
     options = []
-    for (scope,) in db.execute(
-        "SELECT scope FROM search_profiles ORDER BY started DESC, rowid DESC"
+    for scope, pending in db.execute(
+        """SELECT p.scope, (SELECT COUNT(*) FROM search_candidates c
+                            WHERE c.scope=p.scope AND c.unavailable=0)
+           FROM search_profiles p ORDER BY p.started DESC, p.rowid DESC"""
     ):
         values = json.loads(scope)
         fields = dict(zip(SCOPE_FIELDS, values, strict=True))
@@ -170,7 +173,7 @@ def saved_search_options(db):
         if fields["end"]:
             period += f" ~ {fields['end']}"
         label += f" · {SEARCH_TYPES[fields['search']]} ‘{fields['keyword']}’ · {period}"
-        options.append((label, fields))
+        options.append((f"{label} · 대기 {pending}건", scope, fields))
     return options
 
 
@@ -233,8 +236,8 @@ def choose_profile(driver, executables, settings, db, image_root):
             recent.add(option);
           }
           document.querySelector('#recent-row').hidden=!galleries.length;
-          for(const [label,scopeFields] of searches){
-            const option=new Option(label,String(savedSearch.options.length));
+          for(const [label,scope,scopeFields] of searches){
+            const option=new Option(label,scope);
             option.scopeFields=scopeFields;
             savedSearch.add(option);
           }
@@ -265,6 +268,7 @@ def choose_profile(driver, executables, settings, db, image_root):
                 raise
             try:
                 cycles = fields.pop("cycles")
+                saved_scope = fields.pop("savedScope")
                 if (
                     cycles in {"scan_period", "scan_date_position", "resume_date_position"}
                     and fields.get("mode") != "period"
@@ -272,7 +276,9 @@ def choose_profile(driver, executables, settings, db, image_root):
                     raise ValueError("지정 기간을 선택하세요.")
                 if cycles in {"beta_monitor", "beta_load"} and fields.get("mode") == "period":
                     raise ValueError("연속 감시할 조사 방식을 선택하세요.")
-                if cycles in {
+                if cycles in ("1", "2"):
+                    cycles = int(cycles)
+                elif cycles not in {
                     "beta_monitor",
                     "beta_load",
                     "scan_period",
@@ -291,10 +297,9 @@ def choose_profile(driver, executables, settings, db, image_root):
                     "collect_gap_retries",
                     *MONITOR_LIMITS,
                 }:
-                    return SearchProfile.parse(fields), datetime.now(UTC), cycles
-                if cycles not in ("1", "2"):
                     raise ValueError("시험 횟수를 선택하세요.")
-                return SearchProfile.parse(fields), datetime.now(UTC), int(cycles)
+                profile = SearchProfile.parse(fields)
+                return profile, datetime.now(UTC), cycles, saved_scope == profile.identity()
             except ValueError as error:
                 page.evaluate(
                     """message=>{window.submission=null;

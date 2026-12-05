@@ -24,6 +24,10 @@ class VerificationError(ValueError):
     pass
 
 
+class VerificationContentMismatch(VerificationError):
+    """The file bytes differ from the expected browser response."""
+
+
 class VerificationAccessDenied(VerificationError):
     """The local file could not be read to determine its contents."""
 
@@ -71,6 +75,7 @@ def verify_image(
     path: Path,
     *,
     writer_finished: bool,
+    expected_sha256: str | None = None,
     max_bytes: int = 256 * 1024 * 1024,
     max_pixels: int = 80_000_000,
     max_frames: int = 300,
@@ -101,6 +106,15 @@ def verify_image(
                 raise VerificationError("Empty file")
             if before.st_size > max_bytes:
                 raise VerificationIncomplete("File exceeds byte limit")
+            digest = hashlib.sha256()
+            while block := stream.read(1024 * 1024):
+                if time.monotonic() - start > max_seconds:
+                    raise VerificationIncomplete("Verification time budget exceeded")
+                digest.update(block)
+            checksum = digest.hexdigest()
+            if expected_sha256 is not None and checksum != expected_sha256:
+                raise VerificationContentMismatch("Staged bytes differ from browser response")
+            stream.seek(0)
             with Image.open(stream) as image:
                 fmt = image.format
                 if fmt not in EXTENSIONS:
@@ -120,12 +134,6 @@ def verify_image(
                     if pixels > max_pixels or time.monotonic() - start > max_seconds:
                         raise VerificationIncomplete("Decode budget exceeded")
                     image.load()
-            stream.seek(0)
-            digest = hashlib.sha256()
-            while block := stream.read(1024 * 1024):
-                if time.monotonic() - start > max_seconds:
-                    raise VerificationIncomplete("Verification time budget exceeded")
-                digest.update(block)
             after = os.fstat(stream.fileno())
             final_path = path.lstat()
             if _descriptor_state(before) != _descriptor_state(after) or _file_state(
@@ -133,7 +141,7 @@ def verify_image(
             ) != _file_state(final_path):
                 raise VerificationIncomplete("File changed during verification")
             return VerifiedImage(
-                fmt, EXTENSIONS[fmt], after.st_size, digest.hexdigest(), width, height, frames
+                fmt, EXTENSIONS[fmt], after.st_size, checksum, width, height, frames
             )
     except UnidentifiedImageError as error:
         raise VerificationIncomplete(

@@ -406,6 +406,8 @@ def trial_summary(result):
                 )
             else:
                 parts.append("중단된 글의 재시도 결과 미확인.")
+        if phase["status"] == "staged_file_mismatch":
+            parts.append("임시 파일이 이미지 응답과 달라 저장을 중단했습니다.")
         if phase["status"] == "file_read_denied":
             parts.append("파일 읽기 권한을 확인한 뒤 수집을 다시 시작하세요.")
         if phase["status"] == "file_write_failed":

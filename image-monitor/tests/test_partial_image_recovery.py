@@ -32,7 +32,12 @@ def run_phase(root, phase, fault):
     clock = Clock()
     start = clock.now()
     write_faults = {"disk_full", "repeated_disk_full", "permission_denied"}
-    storage_fault = fault in write_faults or fault in {"saved_read_denied", "staged_read_denied"}
+    storage_fault = fault in write_faults or fault in {
+        "saved_read_denied",
+        "staged_read_denied",
+        "staged_wrong_image",
+        "short_write",
+    }
     write_failure_at = None
     if phase == "partial" and (fault in write_faults or fault == "saved_read_denied"):
         write_failure_at = 7
@@ -64,10 +69,22 @@ def run_phase(root, phase, fault):
                 raise PermissionError(errno.EACCES, "simulated denied staged image")
         return original_open(path, mode, *args, **kwargs)
 
+    def image_bytes(n):
+        png = BytesIO()
+        Image.new("RGB", (8, 6), (n * 20, 40, 70)).save(png, format="PNG", compress_level=0)
+        return png.getvalue()
+
     def write_bytes(path, data):
         nonlocal writes
         if path.name == "body-image":
             writes += 1
+            if writes == 7 and phase == "partial":
+                if fault == "staged_wrong_image":
+                    other = image_bytes(1)
+                    assert other != data and len(other) == len(data)
+                    return original_write(path, other)
+                if fault == "short_write":
+                    return original_write(path, data[:8])
             if writes == write_failure_at:
                 if fault == "permission_denied":
                     raise PermissionError(errno.EACCES, "simulated denied image storage")
@@ -92,12 +109,10 @@ def run_phase(root, phase, fault):
         url = route.request.url
         if url in sources:
             n = sources.index(url) + 1
-            png = BytesIO()
-            Image.new("RGB", (8, 6), (n * 20, 40, 70)).save(png, format="PNG")
             name = quote(f"그림 {n}.PNG")
             route.fulfill(
                 content_type="image/png",
-                body=png.getvalue(),
+                body=image_bytes(n),
                 headers={"Content-Disposition": f"inline; filename*=UTF-8''{name}"},
             )
             return
@@ -151,6 +166,8 @@ def run_phase(root, phase, fault):
         expected_status = "file_write_failed" if fault == "permission_denied" else "disk_full"
         if blocked_existing or fault == "staged_read_denied":
             expected_status = "file_read_denied"
+        if fault in {"staged_wrong_image", "short_write"}:
+            expected_status = "staged_file_mismatch"
         stopped_at = 6 if blocked_existing else 7
         expected_writes = 1 if repeated else 7
         assert (
@@ -196,6 +213,8 @@ def run_phase(root, phase, fault):
         "permission_denied",
         "saved_read_denied",
         "staged_read_denied",
+        "staged_wrong_image",
+        "short_write",
     ],
 )
 def test_partial_image_recovery(tmp_path, fault):
@@ -232,6 +251,10 @@ def test_partial_image_recovery(tmp_path, fault):
     after = files()
     assert set(after) == {f"image-{n}/그림 {n}.PNG" for n in range(1, 11)}
     assert all(after[name] == state for name, state in before.items())
+    if fault in {"staged_wrong_image", "short_write"}:
+        for n in range(1, 11):
+            with Image.open(folder / f"image-{n}" / f"그림 {n}.PNG") as img:
+                assert img.getpixel((0, 0)) == (n * 20, 40, 70)
     print(
         json.dumps(
             dict(

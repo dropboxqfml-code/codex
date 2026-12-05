@@ -324,7 +324,9 @@ def test_focus_stop_resumes_same_post(browser, tmp_path, reason):
     )
 
 
-@pytest.mark.parametrize("fault", ["blocked_folder", "permission_denied", "staged_read_denied"])
+@pytest.mark.parametrize(
+    "fault", ["blocked_folder", "permission_denied", "staged_read_denied", "staged_wrong_bytes"]
+)
 def test_write_failure_stops_and_resumes(browser, tmp_path, fault):
     clock = Clock()
     profile = SearchProfile.parse(DEFAULTS)
@@ -338,6 +340,14 @@ def test_write_failure_stops_and_resumes(browser, tmp_path, fault):
     def publish_image(root, folder, name, *args):
         if fault == "permission_denied" and blocked and root / folder == slot:
             raise PermissionError(errno.EACCES, "fixture write denied")
+        if fault == "staged_wrong_bytes" and blocked and root / folder == slot:
+            write_bytes = Path.write_bytes
+
+            def corrupt_write(path, data):
+                return write_bytes(path, bytes(len(data)) if path.name == "body-image" else data)
+
+            with patch.object(Path, "write_bytes", corrupt_write):
+                return publish(root, folder, name, *args)
         if fault == "staged_read_denied" and blocked and root / folder == slot:
             original_open = Path.open
 
@@ -371,7 +381,10 @@ def test_write_failure_stops_and_resumes(browser, tmp_path, fault):
         slot.parent.mkdir(parents=True)
         slot.write_bytes(b"existing user file")
     stopped = run()
-    expected = "file_read_denied" if fault == "staged_read_denied" else "file_write_failed"
+    expected = {
+        "staged_wrong_bytes": "staged_file_mismatch",
+        "staged_read_denied": "file_read_denied",
+    }.get(fault, "file_write_failed")
     assert stopped["status"] == expected, stopped
     assert stopped["saved_files"] == 1 and stopped["remaining_name_holds"] == 2
     assert stopped["storage_stop_image_order"] == 2 and stopped["storage_unattempted_images"] == 1

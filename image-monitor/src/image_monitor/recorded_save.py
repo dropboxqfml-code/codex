@@ -21,6 +21,7 @@ from image_monitor.paths import RESERVED
 from image_monitor.validation import (
     EXTENSIONS,
     VerificationAccessDenied,
+    VerificationContentMismatch,
     VerificationError,
     verify_image,
 )
@@ -171,8 +172,17 @@ def publish_response(root, folder, name, data, width, height, result):
         return _response_mismatch(existing, name, width, height, result) or "already_saved"
     with TemporaryDirectory(dir=root) as temporary:
         staged = Path(temporary) / "body-image"
-        staged.write_bytes(data)
-        verified = verify_image(staged, writer_finished=True, max_bytes=MAX_BYTES)
+        if staged.write_bytes(data) != len(data):
+            return "staged_file_mismatch"
+        try:
+            verified = verify_image(
+                staged,
+                writer_finished=True,
+                max_bytes=MAX_BYTES,
+                expected_sha256=hashlib.sha256(data).hexdigest(),
+            )
+        except VerificationContentMismatch:
+            return "staged_file_mismatch"
         if mismatch := _response_mismatch(verified, name, width, height, result):
             return mismatch
         if _plain_path(target).exists():
@@ -181,8 +191,11 @@ def publish_response(root, folder, name, data, width, height, result):
         try:
             _publish(staged, target, verified.to_dict())
         except (ArtifactError, FileExistsError) as error:
-            if isinstance(error, ArtifactError) and str(error) != "destination_exists":
-                raise
+            if isinstance(error, ArtifactError):
+                if str(error) == "verification_mismatch":
+                    return "staged_file_mismatch"
+                if str(error) != "destination_exists":
+                    raise
             return "already_saved" if _matching_saved_image(target, data) else "save_name_conflict"
         result["saved_files"] = result.get("saved_files", 0) + 1
         return "body_saved"
@@ -546,7 +559,7 @@ def collect_images(
             status = "file_write_failed"
         outcomes[image["stable_key"]] = status
         counts[status] = counts.get(status, 0) + 1
-        if stop_for_storage:
+        if stop_for_storage or status == "staged_file_mismatch":
             result["storage_stop_image_order"] = image["body_order"]
             result["storage_unattempted_images"] = len(images) - index - 1
             break

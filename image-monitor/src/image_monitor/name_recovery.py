@@ -446,7 +446,12 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                     result["storage_checkpoint_error"] = "SQLITE_FULL"
                     outcome = "disk_full"
                 counts[outcome] = counts.get(outcome, 0) + 1
-                if outcome in {"disk_full", "file_write_failed", "file_read_denied"}:
+                if outcome in {
+                    "disk_full",
+                    "file_write_failed",
+                    "file_read_denied",
+                    "staged_file_mismatch",
+                }:
                     result["storage_stop_post"] = post_id
                     result["storage_stop_image_order"] = current_order or order
                     result["storage_unattempted_images"] = len(targets) - index - 1

@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-beta.17 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.17.zip?raw=1)
+
+임시 파일과 이미지 응답이 다를 때의 중단과 재개를 확인합니다. [Windows 실행 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
+
 [0.5.0-beta.16 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.16.zip?raw=1)
 
 파일 검증 중 읽기 권한이 거부됐을 때의 중단과 재개를 확인합니다. [Windows 실행 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)

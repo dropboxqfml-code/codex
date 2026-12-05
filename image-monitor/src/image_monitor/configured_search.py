@@ -1723,6 +1723,8 @@ def _inspect_candidate(
         return result | {"status": interrupted}
     if "disk_full" in outcomes.values():
         return result | {"status": "disk_full"}
+    if "file_read_denied" in outcomes.values():
+        return result | {"status": "file_read_denied"}
     if "file_write_failed" in outcomes.values():
         status = "file_write_failed" if "storage_stop_image_order" in result else "collection_retry"
         return result | {"status": status}
@@ -2030,6 +2032,7 @@ def summary_ko(result):
         "queue_deferred": "남은 대기 글은 모두 재시도 대기 중입니다.",
         "recovery_post_unavailable": "원문을 열 수 없어 이 글의 저장명 복구를 마쳤습니다.",
         "disk_full": "저장 공간이 부족합니다. 공간을 확보한 뒤 수집을 다시 시작하세요.",
+        "file_read_denied": "파일 읽기 권한을 확인한 뒤 수집을 다시 시작하세요.",
         "file_write_failed": "저장 폴더의 쓰기 권한을 확인한 뒤 수집을 다시 시작하세요.",
         "collection_retry": "응답 읽기나 파일 쓰기를 마치지 못해 글을 재시도 목록에 남겼습니다.",
         "partial_page": "검색 목록에 식별하지 못한 행이 남았습니다.",
@@ -2246,10 +2249,15 @@ def summary_ko(result):
             )
         elif result.get("focus_resumptions"):
             stop = f" 전용 창에서 저장명 복구를 {result['focus_resumptions']}회 재개했습니다."
-        if result["status"] in {"disk_full", "file_write_failed"}:
+        if result["status"] in {"disk_full", "file_write_failed", "file_read_denied"}:
             if result["status"] == "disk_full":
                 messages["disk_full"] = "저장 공간이 부족합니다."
                 stop = " 공간 확보 후 같은 설정에서 ‘보류 이미지 저장명 복구’를 다시 실행하세요."
+            elif result["status"] == "file_read_denied":
+                messages["file_read_denied"] = (
+                    "이미지 파일을 읽을 수 없어 저장명 복구를 중단했습니다."
+                )
+                stop = " 읽기 권한을 확인한 뒤 저장명 복구를 다시 실행하세요."
             else:
                 messages["file_write_failed"] = (
                     "이미지 파일을 쓸 수 없어 저장명 복구를 중단했습니다."

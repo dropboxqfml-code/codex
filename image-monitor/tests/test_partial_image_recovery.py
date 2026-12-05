@@ -31,8 +31,13 @@ def run_phase(root, phase, fault):
 
     clock = Clock()
     start = clock.now()
-    storage_fault = fault in {"disk_full", "repeated_disk_full", "permission_denied"}
-    write_status = "file_write_failed" if fault == "permission_denied" else "disk_full"
+    write_faults = {"disk_full", "repeated_disk_full", "permission_denied"}
+    storage_fault = fault in write_faults or fault in {"saved_read_denied", "staged_read_denied"}
+    write_failure_at = None
+    if phase == "partial" and (fault in write_faults or fault == "saved_read_denied"):
+        write_failure_at = 7
+    elif phase == "retry_full" and fault in write_faults:
+        write_failure_at = 1
     if phase == "retry_full":
         clock.sleep(120)
     elif phase == "resume":
@@ -48,15 +53,22 @@ def run_phase(root, phase, fault):
     stamp = "2026.11.29 09:00:01"
     visits = []
     writes = 0
+    original_open = Path.open
     original_write = Path.write_bytes
+
+    def open_file(path, mode="r", *args, **kwargs):
+        if mode == "rb" and phase != "resume":
+            if fault == "saved_read_denied" and phase == "retry_full" and path.name == "그림 6.PNG":
+                raise PermissionError(errno.EACCES, "simulated denied saved image")
+            if fault == "staged_read_denied" and path.name == "body-image" and writes == 7:
+                raise PermissionError(errno.EACCES, "simulated denied staged image")
+        return original_open(path, mode, *args, **kwargs)
 
     def write_bytes(path, data):
         nonlocal writes
         if path.name == "body-image":
             writes += 1
-            if storage_fault and (
-                (phase == "partial" and writes == 7) or (phase == "retry_full" and writes == 1)
-            ):
+            if writes == write_failure_at:
                 if fault == "permission_denied":
                     raise PermissionError(errno.EACCES, "simulated denied image storage")
                 original_write(path, data[:8])
@@ -124,6 +136,7 @@ def run_phase(root, phase, fault):
         with (
             browser.new_context(service_workers="block") as ctx,
             patch.object(recorded_save, "displayed_responses", responses),
+            patch.object(Path, "open", open_file),
             patch.object(Path, "write_bytes", write_bytes),
             patch.object(recorded_save, "publish_response", publish_then_interrupt),
         ):
@@ -134,17 +147,24 @@ def run_phase(root, phase, fault):
         browser.close()
     if storage_fault and phase != "resume":
         repeated = phase == "retry_full"
+        blocked_existing = fault == "saved_read_denied" and repeated
+        expected_status = "file_write_failed" if fault == "permission_denied" else "disk_full"
+        if blocked_existing or fault == "staged_read_denied":
+            expected_status = "file_read_denied"
+        stopped_at = 6 if blocked_existing else 7
+        expected_writes = 1 if repeated else 7
         assert (
-            report["status"] == write_status
+            report["status"] == expected_status
             and visits == ["22"]
-            and writes == (1 if repeated else 7)
-        )
+            and writes == (0 if blocked_existing else expected_writes)
+        ), (report["status"], writes, report["image_save_counts"])
         item = report["last_cycle"]["post_results"][0]
-        assert item["storage_stop_image_order"] == 7 and item["storage_unattempted_images"] == 3
+        assert item["storage_stop_image_order"] == stopped_at
+        assert item["storage_unattempted_images"] == 10 - stopped_at
         assert "storage_checkpoint_error" not in item
         assert report["image_save_counts"] == {
-            ("already_saved" if repeated else "body_saved"): 6,
-            write_status: 1,
+            ("already_saved" if repeated else "body_saved"): stopped_at - 1,
+            expected_status: 1,
         }
         assert report["pending_candidates"] == 2 and report["queue_change"]["completed"] == 0
         assert not list((root / "saved-images").rglob("body-image"))
@@ -167,7 +187,16 @@ def run_phase(root, phase, fault):
 
 
 @pytest.mark.parametrize(
-    "fault", ["response", "disk_full", "process_exit", "repeated_disk_full", "permission_denied"]
+    "fault",
+    [
+        "response",
+        "disk_full",
+        "process_exit",
+        "repeated_disk_full",
+        "permission_denied",
+        "saved_read_denied",
+        "staged_read_denied",
+    ],
 )
 def test_partial_image_recovery(tmp_path, fault):
     if sys.platform != "win32":
@@ -196,7 +225,7 @@ def test_partial_image_recovery(tmp_path, fault):
     run("partial")
     before = files()
     assert set(before) == {f"image-{n}/그림 {n}.PNG" for n in range(1, 7)}
-    if fault in {"repeated_disk_full", "permission_denied"}:
+    if fault in {"repeated_disk_full", "permission_denied", "saved_read_denied"}:
         run("retry_full")
         assert files() == before
     run("resume")

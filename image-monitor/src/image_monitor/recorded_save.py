@@ -18,7 +18,12 @@ from image_monitor.dcinside import inspect_post, validate_post_url
 from image_monitor.image_responses import direct_image_mime, disposition_name, usable_name
 from image_monitor.name_trial import matching_recorded_image
 from image_monitor.paths import RESERVED
-from image_monitor.validation import EXTENSIONS, VerificationError, verify_image
+from image_monitor.validation import (
+    EXTENSIONS,
+    VerificationAccessDenied,
+    VerificationError,
+    verify_image,
+)
 
 MAX_BYTES = 32 * 1024 * 1024
 SUFFIX_FORMAT = {"." + suffix: fmt for fmt, suffix in EXTENSIONS.items()} | {
@@ -141,6 +146,8 @@ def _matching_saved_image(target, data, digest=None):
         return None
     try:
         existing = verify_image(target, writer_finished=True, max_bytes=MAX_BYTES)
+    except VerificationAccessDenied:
+        raise
     except VerificationError:
         return None
     return existing if existing.sha256 == (digest or hashlib.sha256(data).hexdigest()) else None
@@ -520,6 +527,9 @@ def collect_images(
                     "name_format_mismatch",
                 }:
                     held_digests[key] = digest
+        except VerificationAccessDenied:
+            status = "file_read_denied"
+            stop_for_storage = True
         except VerificationError:
             status = "invalid_image_bytes"
         except BrowserError:
@@ -618,6 +628,8 @@ def run_recorded_save(
                 folder = target.parent.relative_to(save_root.absolute())
         status = publish_response(save_root, folder, name, data, width, height, result)
         return result | {"stage": "complete", "status": status}
+    except VerificationAccessDenied:
+        return result | {"status": "file_read_denied"}
     except VerificationError:
         return result | {"status": "invalid_image_bytes"}
     except Exception as error:

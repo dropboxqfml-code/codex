@@ -32,7 +32,7 @@ from image_monitor.recorded_save import (
     recorded_filename,
     usable_native_stem,
 )
-from image_monitor.validation import VerificationError, verify_image
+from image_monitor.validation import VerificationAccessDenied, VerificationError, verify_image
 
 PENDING = """FROM image_collection_results c
     JOIN search_body_images i USING(scope,post,stable_key,browser)
@@ -109,6 +109,8 @@ def _native_save_path(db, slot, target, order, browser, name, digest, direct):
         return None
     try:
         previous = verify_image(base, writer_finished=True, max_bytes=MAX_BYTES)
+    except VerificationAccessDenied:
+        raise
     except VerificationError:
         return None
     return relative if previous.sha256 == rows[0][0] else None
@@ -197,6 +199,8 @@ def _recover_image(db, page, ui, target, order, responses, waits, read, result, 
         outcome = publish_response(
             save_root, folder / Path(relative).parent, name, payload[0], width, height, result
         )
+    except VerificationAccessDenied:
+        return "file_read_denied", None, None
     except VerificationError:
         return "invalid_image_bytes", None, None
     except OSError as error:
@@ -442,7 +446,7 @@ def _recover_post(db, profile, page, bind, root, scope, targets, result, now, sl
                     result["storage_checkpoint_error"] = "SQLITE_FULL"
                     outcome = "disk_full"
                 counts[outcome] = counts.get(outcome, 0) + 1
-                if outcome in {"disk_full", "file_write_failed"}:
+                if outcome in {"disk_full", "file_write_failed", "file_read_denied"}:
                     result["storage_stop_post"] = post_id
                     result["storage_stop_image_order"] = current_order or order
                     result["storage_unattempted_images"] = len(targets) - index - 1

@@ -324,7 +324,7 @@ def test_focus_stop_resumes_same_post(browser, tmp_path, reason):
     )
 
 
-@pytest.mark.parametrize("fault", ["blocked_folder", "permission_denied"])
+@pytest.mark.parametrize("fault", ["blocked_folder", "permission_denied", "staged_read_denied"])
 def test_write_failure_stops_and_resumes(browser, tmp_path, fault):
     clock = Clock()
     profile = SearchProfile.parse(DEFAULTS)
@@ -338,6 +338,16 @@ def test_write_failure_stops_and_resumes(browser, tmp_path, fault):
     def publish_image(root, folder, name, *args):
         if fault == "permission_denied" and blocked and root / folder == slot:
             raise PermissionError(errno.EACCES, "fixture write denied")
+        if fault == "staged_read_denied" and blocked and root / folder == slot:
+            original_open = Path.open
+
+            def open_file(path, mode="r", *options, **kwargs):
+                if path.name == "body-image" and mode == "rb":
+                    raise PermissionError(errno.EACCES, "fixture read denied")
+                return original_open(path, mode, *options, **kwargs)
+
+            with patch.object(Path, "open", open_file):
+                return publish(root, folder, name, *args)
         return publish(root, folder, name, *args)
 
     def run():
@@ -361,7 +371,8 @@ def test_write_failure_stops_and_resumes(browser, tmp_path, fault):
         slot.parent.mkdir(parents=True)
         slot.write_bytes(b"existing user file")
     stopped = run()
-    assert stopped["status"] == "file_write_failed", stopped
+    expected = "file_read_denied" if fault == "staged_read_denied" else "file_write_failed"
+    assert stopped["status"] == expected, stopped
     assert stopped["saved_files"] == 1 and stopped["remaining_name_holds"] == 2
     assert stopped["storage_stop_image_order"] == 2 and stopped["storage_unattempted_images"] == 1
     assert "글 17" in summary_ko(stopped) and "이후 1장" in summary_ko(stopped)
@@ -370,7 +381,7 @@ def test_write_failure_stops_and_resumes(browser, tmp_path, fault):
     clock.sleep(1)
     add_post("18", "body_saved")
     again = run()
-    assert again["status"] == "file_write_failed" and again["saved_files"] == 0
+    assert again["status"] == expected and again["saved_files"] == 0
     assert [post for post, _ in visits] == ["17", "17"]
     assert not (root / name_recovery.image_folder(profile, "17", 3)).exists()
     if fault == "blocked_folder":

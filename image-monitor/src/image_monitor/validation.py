@@ -24,6 +24,10 @@ class VerificationError(ValueError):
     pass
 
 
+class VerificationAccessDenied(VerificationError):
+    """The local file could not be read to determine its contents."""
+
+
 class VerificationIncomplete(VerificationError):
     """Limits or unsupported formats need review, not an automatic corruption label."""
 
@@ -139,5 +143,7 @@ def verify_image(
         raise VerificationIncomplete("Image exceeds Pillow safety budget") from error
     except SyntaxError as error:
         raise VerificationError("Image structure verification failed") from error
+    except PermissionError as error:
+        raise VerificationAccessDenied("File access denied during verification") from error
     except OSError as error:
         raise VerificationError("File access or image decoding failed") from error

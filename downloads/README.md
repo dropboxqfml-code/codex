@@ -1,8 +1,12 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-rc.1 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-rc.1.zip?raw=1)
+
+0.5 정식 후보 1판입니다. 기존 검색에서 실사이트 운용 점검을 실행해 재시작 전후 각 5회와 파일 보존을 확인합니다. [Windows 실행 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
+
 [0.5.0-beta.18 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.18.zip?raw=1)
 
-손상되거나 크기가 다른 이미지 응답을 재시도하고, 이전 버전에서 완료 처리된 글의 누락 파일을 복구합니다. [Windows 실행 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
+사용자 Windows 부분 복구 73/73건 통과. 세 복구 사례 모두 기존 6장을 보존하고 4장을 추가했습니다. Windows 전체 시험은 4,828건 통과, 8건 건너뜀, 실패·오류 0건입니다. [Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47549101469)
 
 [0.5.0-beta.17 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.17.zip?raw=1)
 

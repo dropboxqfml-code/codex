@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-beta.18 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.18.zip?raw=1)
+
+손상되거나 크기가 다른 이미지 응답을 재시도하고, 이전 버전에서 완료 처리된 글의 누락 파일을 복구합니다. [Windows 실행 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
+
 [0.5.0-beta.17 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.17.zip?raw=1)
 
 임시 파일과 이미지 응답이 다를 때의 중단과 재개를 확인합니다. [Windows 실행 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)

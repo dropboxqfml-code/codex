@@ -314,6 +314,20 @@ def open_profiles(path):
                    WHERE decision='in_range' AND image_count>0""",
                 (datetime.now(UTC).isoformat(),),
             )
+        first_response_retry = db.execute(
+            "INSERT OR IGNORE INTO preferences VALUES ('rejected_image_response_requeue','1')"
+        )
+        if first_response_retry.rowcount:
+            # Older collectors completed posts even when an image response failed validation.
+            db.execute(
+                """INSERT OR IGNORE INTO search_candidates(scope,post,first_seen,uncertain)
+                   SELECT DISTINCT p.scope,p.post,?,0 FROM inspected_posts p
+                   JOIN search_body_images i USING(scope,post)
+                   JOIN image_collection_results r USING(scope,post,stable_key,browser)
+                   WHERE p.decision='in_range'
+                     AND r.outcome IN ('invalid_image_bytes','reference_changed')""",
+                (datetime.now(UTC).isoformat(),),
+            )
     return db
 
 
@@ -1729,13 +1743,17 @@ def _inspect_candidate(
         return result | {"status": status}
     if "save_name_conflict" in outcomes.values():
         return result | {"status": "save_name_conflict"}
-    if "body_response_unavailable" in outcomes.values():
+    if {"body_response_unavailable", "invalid_image_bytes", "reference_changed"}.intersection(
+        outcomes.values()
+    ):
         return result | {"status": "image_response_pending"}
     images = post["images"] if decision == "in_range" else []
     observed = now().isoformat()
     hints = 0
     seen_responses = 0
     with db:
+        # A reopened post may already have a completed inventory from an older collector.
+        db.execute("DELETE FROM search_body_images WHERE scope=? AND post=?", (key, post_id))
         for image in images:
             evidence, name = name_evidence(image, responses)
             db.execute(
@@ -2043,7 +2061,7 @@ def summary_ko(result):
         "list_requires_review": "검색 결과 목록을 식별할 수 없습니다.",
         "post_date_uncertain": "본문 작성 시각을 확정할 수 없습니다.",
         "post_structure_unconfirmed": "본문 구조를 확인하지 못해 이 글의 판정을 보류했습니다.",
-        "image_response_pending": "일부 본문 이미지의 응답 데이터를 읽지 못했습니다.",
+        "image_response_pending": "일부 본문 이미지의 응답을 검증하지 못했습니다.",
         "images_pending": "로딩 또는 확인이 끝나지 않은 본문 이미지가 있습니다.",
         "inspection_failed": "페이지 확인 중 중단했습니다.",
         "no_recorded_image": "비교할 이미지가 없습니다. 먼저 첫 페이지 시험을 실행하세요.",
@@ -2421,7 +2439,7 @@ def summary_ko(result):
                 f"그중 {result['image_list_confirmations']}회 목록을 확인했습니다."
             )
         if count := result.get("response_deferred_posts"):
-            text += f" 이미지 응답을 읽지 못해 1시간 뒤로 미룬 글 {count}건(누적 시도 기준)."
+            text += f" 이미지 응답을 검증하지 못해 1시간 뒤로 미룬 글 {count}건(누적 시도 기준)."
         if count := result.get("date_deferred_posts"):
             text += f" 본문 작성 시각 확인을 1시간 뒤로 미룬 횟수 {count}회."
         if count := result.get("structure_deferred_posts"):
@@ -2548,7 +2566,7 @@ def summary_ko(result):
             f"남은 본문 후보 {result['pending_candidates']}건."
         )
     if count := result.get("response_deferred_posts"):
-        parts.append(f"이미지 응답을 읽지 못한 글 {count}건은 1시간 후부터 다시 확인합니다.")
+        parts.append(f"이미지 응답을 검증하지 못한 글 {count}건은 1시간 후부터 다시 확인합니다.")
     if count := result.get("date_deferred_posts"):
         parts.append(f"본문 작성 시각을 확인하지 못한 글 {count}건은 1시간 후부터 다시 확인합니다.")
     if count := result.get("structure_deferred_posts"):

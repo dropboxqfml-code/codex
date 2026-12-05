@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 from contextlib import closing, contextmanager
@@ -24,6 +25,8 @@ from image_monitor.native_probe import browser_executable
 from image_monitor.search_monitor import monitor
 
 INTERRUPTED_EXIT = 86
+REJECTED_RESPONSES = {"invalid_image_bytes", "reference_changed"}
+REJECTED_ORDERS = {2, 4, 7, 9}
 
 
 def run_phase(root, phase, fault):
@@ -43,7 +46,9 @@ def run_phase(root, phase, fault):
         write_failure_at = 7
     elif phase == "retry_full" and fault in write_faults:
         write_failure_at = 1
-    if phase == "retry_full":
+    if phase == "before_due":
+        clock.sleep(600)
+    elif phase == "retry_full":
         clock.sleep(120)
     elif phase == "resume":
         resume_delay = {"disk_full": 120, "repeated_disk_full": 360, "permission_denied": 360}.get(
@@ -69,9 +74,9 @@ def run_phase(root, phase, fault):
                 raise PermissionError(errno.EACCES, "simulated denied staged image")
         return original_open(path, mode, *args, **kwargs)
 
-    def image_bytes(n):
+    def image_bytes(n, size=(8, 6)):
         png = BytesIO()
-        Image.new("RGB", (8, 6), (n * 20, 40, 70)).save(png, format="PNG", compress_level=0)
+        Image.new("RGB", size, (n * 20, 40, 70)).save(png, format="PNG", compress_level=0)
         return png.getvalue()
 
     def write_bytes(path, data):
@@ -103,7 +108,21 @@ def run_phase(root, phase, fault):
     @contextmanager
     def responses(page):
         with original(page) as read:
-            yield lambda url: None if url in withheld else read(url)
+
+            def captured(url):
+                if url in withheld:
+                    return None
+                payload = read(url)
+                if phase == "partial" and fault in REJECTED_RESPONSES and url in sources:
+                    n = sources.index(url) + 1
+                    if n in REJECTED_ORDERS:
+                        data, header = payload
+                        if fault == "invalid_image_bytes":
+                            return data[:8], header
+                        return image_bytes(n, size=(9, 6)), header
+                return payload
+
+            yield captured
 
     def serve(route):
         url = route.request.url
@@ -187,13 +206,26 @@ def run_phase(root, phase, fault):
         assert not list((root / "saved-images").rglob("body-image"))
         return
     assert report["status"] == "monitor_completed", report["status"]
-    if phase == "partial":
-        assert visits == ["22", "21"] and report["response_deferred_posts"] == 1
+    if phase == "legacy_setup":
+        assert report["pending_candidates"] == 0 and writes == 10
+        return
+    if phase == "before_due":
+        assert visits == [] and writes == 0
         assert report["queue_change"]["retry_waiting"] == 1
-        assert report["image_save_counts"] == {"body_saved": 6, "body_response_unavailable": 4}
+        return
+    if phase == "partial":
+        assert visits == ["22", "21"] and report.get("response_deferred_posts") == 1, (
+            report["image_save_counts"],
+            report["pending_candidates"],
+        )
+        assert report["queue_change"]["retry_waiting"] == 1
+        reason = fault if fault in REJECTED_RESPONSES else "body_response_unavailable"
+        assert report["image_save_counts"] == {"body_saved": 6, reason: 4}
     else:
         assert writes == 4, f"Expected staging writes only for the four new images, got {writes}"
-        if fault == "process_exit":
+        if fault == "legacy_response":
+            assert visits == ["22"]
+        elif fault == "process_exit":
             assert sorted(visits) == ["21", "22"]
         else:
             assert visits == (["22", "21"] if storage_fault else ["22"])
@@ -215,6 +247,9 @@ def run_phase(root, phase, fault):
         "staged_read_denied",
         "staged_wrong_image",
         "short_write",
+        "invalid_image_bytes",
+        "reference_changed",
+        "legacy_response",
     ],
 )
 def test_partial_image_recovery(tmp_path, fault):
@@ -241,9 +276,39 @@ def test_partial_image_recovery(tmp_path, fault):
         expected = INTERRUPTED_EXIT if (phase, fault) == ("partial", "process_exit") else 0
         assert child.returncode == expected
 
-    run("partial")
+    if fault == "legacy_response":
+        run("legacy_setup")
+        # Recreate the beta.17 inventory: the post was marked complete with six receipts
+        # and four rejected responses. Only the temporary test profile is modified.
+        with closing(sqlite3.connect(tmp_path / "search.db")) as db, db:
+            for order in sorted(REJECTED_ORDERS):
+                (stable,) = db.execute(
+                    "SELECT stable_key FROM search_body_images WHERE post='22' AND body_order=?",
+                    (order,),
+                ).fetchone()
+                reason = "reference_changed" if order % 2 else "invalid_image_bytes"
+                db.execute(
+                    "UPDATE image_collection_results SET outcome=? WHERE post='22'"
+                    " AND stable_key=?",
+                    (reason, stable),
+                )
+                db.execute(
+                    "DELETE FROM saved_response_files WHERE post='22' AND body_order=?", (order,)
+                )
+                (folder / f"image-{order}" / f"그림 {order}.PNG").unlink()
+            db.execute("DELETE FROM preferences WHERE key='rejected_image_response_requeue'")
+    else:
+        run("partial")
     before = files()
-    assert set(before) == {f"image-{n}/그림 {n}.PNG" for n in range(1, 7)}
+    preserved = (
+        set(range(1, 11)) - REJECTED_ORDERS
+        if fault in REJECTED_RESPONSES | {"legacy_response"}
+        else range(1, 7)
+    )
+    assert set(before) == {f"image-{n}/그림 {n}.PNG" for n in preserved}
+    if fault in REJECTED_RESPONSES:
+        run("before_due")
+        assert files() == before
     if fault in {"repeated_disk_full", "permission_denied", "saved_read_denied"}:
         run("retry_full")
         assert files() == before
@@ -251,7 +316,7 @@ def test_partial_image_recovery(tmp_path, fault):
     after = files()
     assert set(after) == {f"image-{n}/그림 {n}.PNG" for n in range(1, 11)}
     assert all(after[name] == state for name, state in before.items())
-    if fault in {"staged_wrong_image", "short_write"}:
+    if fault in {"staged_wrong_image", "short_write"} | REJECTED_RESPONSES:
         for n in range(1, 11):
             with Image.open(folder / f"image-{n}" / f"그림 {n}.PNG") as img:
                 assert img.getpixel((0, 0)) == (n * 20, 40, 70)

@@ -1,8 +1,15 @@
 """A local settings form; the selected site's first request is made after submission."""
 
+import json
 from datetime import UTC, datetime
 
-from image_monitor.configured_search import MODES, MONITOR_LIMITS, SearchProfile, recent_galleries
+from image_monitor.configured_search import (
+    MODES,
+    MONITOR_LIMITS,
+    SCOPE_FIELDS,
+    SearchProfile,
+    recent_galleries,
+)
 from image_monitor.list_links import SEARCH_TYPES
 from image_monitor.paths import SEOUL
 
@@ -26,6 +33,8 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 </style><main><h1>검색 설정</h1>
 <p>연속 감시는 검색 첫 쪽을 확인하고 한 주기에 최대 세 글의 본문 이미지를 수집합니다.</p>
 <form><label>브라우저<select name="browser"></select></label>
+<label id="saved-row" hidden>저장된 검색 조건<select id="saved-search">
+<option value="">검색 조건 선택</option></select></label>
 <label id="recent-row" hidden>최근 사용한 갤러리<select id="recent">
 <option value="">목록에서 선택</option></select></label>
 <div class="row"><label>갤러리 종류<select name="kind"><option value="normal">일반 갤러리</option>
@@ -79,9 +88,20 @@ function dates(){for(const [key,id,show] of [['start','from',f.mode.value!=='new
  }}
 f.mode.onchange=dates;f.start.onchange=dates;
 const recent=document.querySelector('#recent');
+const savedSearch=document.querySelector('#saved-search');
+savedSearch.onchange=()=>{
+ const fields=savedSearch.selectedOptions[0].scopeFields;
+ if(!fields)return;
+ for(const [name,value] of Object.entries(fields)) f[name].value=value;
+ recent.selectedIndex=0;
+ dates();
+};
+form.addEventListener('input',event=>{
+ if(event.target.name && event.target.name!=='browser')savedSearch.selectedIndex=0;
+});
 recent.onchange=()=>{
  const option=recent.selectedOptions[0];
- if(option.value){f.kind.value=option.dataset.kind;f.gallery.value=option.value;}
+ if(option.value){savedSearch.selectedIndex=0;f.kind.value=option.dataset.kind;f.gallery.value=option.value;}
 };
 f.kind.addEventListener('change',()=>recent.selectedIndex=0);
 f.gallery.addEventListener('input',()=>recent.selectedIndex=0);
@@ -110,7 +130,6 @@ async function previewSelection(){
  betaAvailability();
  const current=++revision;
  const output=document.querySelector('#selection');
- output.textContent='';
  const summary=await window.describeSelection(selectedFields(),sessionOnly.checked);
  if(current===revision) output.textContent=summary;
 }
@@ -135,6 +154,24 @@ def gallery_label(db, kind, gallery):
     ).fetchone()
     category = {"normal": "일반", "minor": "마이너", "mini": "미니"}[kind]
     return f"{row[0]} ({category} · {gallery})" if row else f"{category} 갤러리 {gallery}"
+
+
+def saved_search_options(db):
+    options = []
+    for (scope,) in db.execute(
+        "SELECT scope FROM search_profiles ORDER BY started DESC, rowid DESC"
+    ):
+        values = json.loads(scope)
+        fields = dict(zip(SCOPE_FIELDS, values, strict=True))
+        label = gallery_label(db, fields["kind"], fields["gallery"])
+        period = MODES[fields["mode"]]
+        if fields["start"]:
+            period += f" {fields['start']}"
+        if fields["end"]:
+            period += f" ~ {fields['end']}"
+        label += f" · {SEARCH_TYPES[fields['search']]} ‘{fields['keyword']}’ · {period}"
+        options.append((label, fields))
+    return options
 
 
 def selection_summary(fields, session_only, db, image_root):
@@ -185,7 +222,7 @@ def choose_profile(driver, executables, settings, db, image_root):
         )
         page.set_content(FORM)
         page.evaluate(
-            """({fields,choices,galleries})=>{
+            """({fields,choices,galleries,searches})=>{
           for(const [key,items] of Object.entries(choices))
             for(const [value,label] of Object.entries(items))
               form.elements[key].add(new Option(label,value));
@@ -196,10 +233,17 @@ def choose_profile(driver, executables, settings, db, image_root):
             recent.add(option);
           }
           document.querySelector('#recent-row').hidden=!galleries.length;
+          for(const [label,scopeFields] of searches){
+            const option=new Option(label,String(savedSearch.options.length));
+            option.scopeFields=scopeFields;
+            savedSearch.add(option);
+          }
+          document.querySelector('#saved-row').hidden=!searches.length;
           dates();
           return previewSelection();
         }""",
             {
+                "searches": saved_search_options(db),
                 "galleries": [
                     (kind, gid, gallery_label(db, kind, gid)) for kind, gid in recent_galleries(db)
                 ],

@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0 정식판**이다. rc.1에서 검증한 수집기와 실행기를 사용한다. [Windows ZIP](../../downloads/image-monitor-windows-test-0.5.0.zip?raw=1)
+현재 개발판은 **0.6.0-alpha.1**, 정식판은 **0.5.0**이다. 개발판에서 기존 검색 조건을 선택해 불러올 수 있다. [개발판 ZIP](../../downloads/image-monitor-windows-test-0.6.0-alpha.1.zip?raw=1) · [정식판 ZIP](../../downloads/image-monitor-windows-test-0.5.0.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **0.5.0 정식 인수 결과**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **0.6.0-alpha.1에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -77,6 +77,12 @@
 | 지정 기간·재개 인수 | [날짜와 대기열](../src/image_monitor/configured_search.py), [중지·재개 시험](../tests/test_period_resume.py), [여러 쪽 수집](../src/image_monitor/period_scan.py), [목록 재개 시험](../tests/test_period_scan.py) |
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 기간 회귀 시험은 임시 DB와 로컬 시험 글을 사용하고, 실사이트 운용 점검은 선택한 검색의 기존 DB를 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
+
+## 0.6.0-alpha.1에서 이어갈 작업
+
+사용자 Windows 0.5.0 결과는 `monitor_completed`, 2/2회, 새 파일 4장, 기존 파일 확인 1장, 마지막 줄 `RESULT: SEARCH_SETUP`이었다. 등록 20건 중 6건 완료, 남은 후보 14건이다. [검증 기록](validation.md#050-정식판-실행과-060-alpha1-저장된-검색-조건)
+
+개발판에서는 설정 화면에서 저장된 검색을 골라 갤러리·검색 범위·키워드·날짜를 복원한다. 검색마다 한 번에 하나씩 실행한다. Windows에서 저장된 검색 선택 후 시작 전 요약과 ‘첫 페이지 시험’의 정상 종료를 확인한다. [시험 안내](../WINDOWS_TEST_GUIDE.txt)
 
 ## 0.5.0 정식 인수 결과
 

@@ -49,6 +49,7 @@ DEFAULTS = dict(
     start="",
     end="",
 )
+SCOPE_FIELDS = ("kind", "gallery", "search", "keyword", "mode", "start", "end")
 MODES = {"new": "지금부터 새 글만", "period": "지정 기간만", "since": "지정일부터 계속"}
 MONITOR_LIMITS = {
     "monitor": None,
@@ -134,7 +135,7 @@ class SearchProfile:
 
     def identity(self):
         return json.dumps(
-            [self.kind, self.gallery, self.search, self.keyword, self.mode, self.start, self.end],
+            [getattr(self, field) for field in SCOPE_FIELDS],
             ensure_ascii=False,
         )
 

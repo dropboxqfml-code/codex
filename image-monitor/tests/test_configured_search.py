@@ -18,6 +18,7 @@ from image_monitor.configured_search import (
     recent_galleries,
     remember_gallery,
     search_trial,
+    start_search,
 )
 from image_monitor.dcinside import DCSnapshotError
 from image_monitor.list_links import SEARCH_TYPES, validate_list_url
@@ -211,6 +212,88 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
         "2026-11-25",
         "" if count in {"beta_monitor", "beta_load"} else "2026-11-29",
     )
+
+
+def test_restore_saved_search_and_resume_legacy_queue(browser, monkeypatch, tmp_path):
+    from playwright.sync_api import expect
+
+    path = tmp_path / "profiles.sqlite"
+    started = datetime(2026, 11, 29, tzinfo=UTC)
+    period = SearchProfile.parse(
+        DEFAULTS
+        | {
+            "gallery": "fixture",
+            "kind": "mini",
+            "search": "search_subject",
+            "keyword": "그림 & <사진>",
+            "mode": "period",
+            "start": "2026-11-25",
+            "end": "2026-11-29",
+        }
+    )
+    other = SearchProfile.parse(DEFAULTS | {"gallery": "fixture", "kind": "minor"})
+    # Use the persisted 0.5.0 scope layout, including its exact JSON serialization.
+    rows = [
+        (
+            [
+                "mini",
+                "fixture",
+                "search_subject",
+                "그림 & <사진>",
+                "period",
+                "2026-11-25",
+                "2026-11-29",
+            ],
+            "22",
+        ),
+        (["minor", "fixture", "search_subject_memo", "ai", "new", "", ""], "21"),
+    ]
+    with closing(open_profiles(path)) as db, db:
+        for fields, post in rows:
+            scope = json.dumps(fields, ensure_ascii=False)
+            db.execute("INSERT INTO search_profiles VALUES (?,?)", (scope, started.isoformat()))
+            db.execute(
+                "INSERT INTO search_candidates(scope,post,first_seen,uncertain) VALUES(?,?,?,0)",
+                (scope, post, started.isoformat()),
+            )
+        db.execute("INSERT INTO preferences VALUES ('last',?)", (json.dumps(vars(other)),))
+
+    page = browser.new_page()
+    wait_for_selector = page.wait_for_selector
+
+    def exercise(expr, **kwargs):
+        picker = page.get_by_label("저장된 검색 조건")
+        options = picker.locator("option").all_text_contents()
+        assert len(options) == 3
+        picker.select_option(label=next(label for label in options if period.keyword in label))
+        expect(page.get_by_label("시작 전 확인")).to_contain_text("미니 갤러리 fixture")
+        expect(page.get_by_label("시작 전 확인")).to_contain_text(period.keyword)
+        expect(page.get_by_role("button", name="지정 기간 목록 이어서 수집")).to_be_visible()
+        picker.select_option(label=next(label for label in options if "마이너" in label))
+        expect(page.get_by_label("시작 전 확인")).to_contain_text("기존 감시")
+        expect(page.locator("[name=end]")).to_be_disabled()
+        page.get_by_label("키워드", exact=True).fill("수정")
+        expect(picker).to_have_value("")
+        picker.select_option(label=next(label for label in options if period.keyword in label))
+        expect(page.get_by_label("시작 전 확인")).to_contain_text(period.keyword)
+        page.get_by_role("button", name="첫 페이지 시험").click()
+        return wait_for_selector(expr, **(kwargs | {"timeout": 5000}))
+
+    monkeypatch.setattr(page, "wait_for_selector", exercise)
+    owned = SimpleNamespace(new_page=lambda **_: page, is_connected=lambda: True, close=page.close)
+    driver = SimpleNamespace(chromium=SimpleNamespace(launch=lambda **_: owned))
+    with closing(open_profiles(path)) as db:
+        chosen, accepted, action = choose_profile(
+            driver, {"edge": "fixture"}, last_settings(db), db, tmp_path
+        )
+        assert chosen == SearchProfile.parse({**vars(period), "browser": "edge"})
+        assert action == 1
+        assert start_search(db, chosen, accepted) == started
+        assert db.execute("SELECT count(*) FROM search_profiles").fetchone() == (2,)
+        assert db.execute(
+            "SELECT post FROM search_candidates WHERE scope=?", (chosen.identity(),)
+        ).fetchall() == [("22",)]
+        assert db.execute("SELECT count(*) FROM search_candidates").fetchone() == (2,)
 
 
 def test_recent_galleries_seed_old_db_and_reopen_after_repeated_use(tmp_path):

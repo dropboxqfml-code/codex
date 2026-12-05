@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 배포판은 **0.5.0-rc.1**이다. beta.18의 사용자 Windows 인수와 전체 회귀를 마치고 같은 수집기로 정식 후보 인수를 시작했다. [Windows ZIP](../../downloads/image-monitor-windows-test-0.5.0-rc.1.zip?raw=1)
+현재 배포판은 **0.5.0 정식판**이다. rc.1에서 검증한 수집기와 실행기를 사용한다. [Windows ZIP](../../downloads/image-monitor-windows-test-0.5.0.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **rc.1에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **0.5.0 정식 인수 결과**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -77,6 +77,12 @@
 | 지정 기간·재개 인수 | [날짜와 대기열](../src/image_monitor/configured_search.py), [중지·재개 시험](../tests/test_period_resume.py), [여러 쪽 수집](../src/image_monitor/period_scan.py), [목록 재개 시험](../tests/test_period_scan.py) |
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 기간 회귀 시험은 임시 DB와 로컬 시험 글을 사용하고, 실사이트 운용 점검은 선택한 검색의 기존 DB를 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
+
+## 0.5.0 정식 인수 결과
+
+rc.1 사용자 Windows 실사이트 점검은 재시작 전후 각 5회를 완료했다. 재시작 전 파일 332장을 모두 보존했고 같은 순번의 새 복사본은 0장이었다. 정식판은 같은 수집기를 배포한다. [검증 기록](validation.md#rc1-windows-인수와-050-정식-배포)
+
+기본 실행은 `START_IMAGE_MONITOR.cmd`에서 검색을 선택한 뒤 ‘연속 감시 시작’을 누른다. 다음 기능 단계인 0.6의 범위는 다중 갤러리와 운영 기능이다. [단계별 계획](development-roadmap.ko.md)
 
 ## rc.1에서 이어갈 작업
 

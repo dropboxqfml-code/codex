@@ -1,10 +1,14 @@
-# Image Monitor Windows 개발판
+# Image Monitor Windows 배포판
+
+[0.5.0 정식 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0.zip?raw=1)
+
+단일 갤러리의 검색 결과를 감시하고 본문 이미지를 저장합니다. ZIP을 푼 뒤 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요. [시작 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
 
 [0.5.0-rc.1 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-rc.1.zip?raw=1)
 
-0.5 정식 후보 1판입니다. 기존 검색에서 실사이트 운용 점검을 실행해 재시작 전후 각 5회와 파일 보존을 확인합니다. [Windows 실행 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
+사용자 Windows 실사이트에서 재시작 전후 각 5회를 완료했습니다. 기존 332장을 보존했고 변경·누락·같은 순번 중복은 0장이었습니다.
 
-배포 ZIP에서 부분 복구 73/73건과 기간별 수집 399/399건이 통과했습니다. [rc.1 Windows 전체 시험](https://github.com/dropboxqfml-code/codex/actions/runs/47555265594)
+배포 ZIP에서 부분 복구 73/73건과 기간별 수집 399/399건이 통과했습니다. Windows 전체 회귀는 4,828건 통과, 8건 건너뜀, 실패·오류 0건입니다. [rc.1 Windows 전체 시험](https://github.com/dropboxqfml-code/codex/actions/runs/47555265594)
 
 [0.5.0-beta.18 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.18.zip?raw=1)
 

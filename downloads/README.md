@@ -4,11 +4,13 @@
 
 단일 갤러리의 검색 결과를 감시하고 본문 이미지를 저장합니다. ZIP을 푼 뒤 `image-monitor/START_IMAGE_MONITOR.cmd`를 실행하세요.
 
+정식판 Windows 전체 시험은 4,828건 통과, 8건 건너뜀, 실패·오류 0건입니다. [0.5.0 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47561283960)
+
 [0.6.0-alpha.1 Windows 개발판 ZIP 다운로드](image-monitor-windows-test-0.6.0-alpha.1.zip?raw=1)
 
 설정 화면에서 이전에 시작한 검색의 갤러리·키워드·검색 범위·날짜를 불러올 수 있습니다. [Windows 시험 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
 
-개발판 ZIP으로 설정·패키징 시험 77건, 부분 복구 73건, 기간별 수집 399건이 통과했습니다.
+개발판 ZIP으로 설정·패키징 시험 77건, 부분 복구 73건, 기간별 수집 399건이 통과했습니다. [개발판 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47566369712)
 
 [0.5.0-rc.1 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-rc.1.zip?raw=1)
 

@@ -8,7 +8,14 @@ from functools import partial
 from random import uniform
 
 from image_monitor import PUBLIC_VERSION
-from image_monitor.configured_search import INTERVAL, _pending_count, preview, set_due, visit
+from image_monitor.configured_search import (
+    INTERVAL,
+    Image503Retry,
+    _pending_count,
+    preview,
+    set_due,
+    visit,
+)
 from image_monitor.paths import SEOUL
 from image_monitor.retry import schedule_retry
 from image_monitor.search_gap import recover_gap
@@ -319,6 +326,7 @@ def monitor(
     # Keep overdue detail retries and archive reservations on different turns.
     visit_document = partial(_visit_with_recovery, panel=panel, report=report)
     retry_cycle = 2 if profile.mode == "since" else 1
+    image_503_retry = Image503Retry() if resume_short_image_503 else None
     repeat_cycle = False
     while not panel.stopped():
         if session_only:
@@ -357,6 +365,7 @@ def monitor(
             history_panel=panel if history_turn else None,
             balance_followup_pages=prioritize_next_list,
             retry_partial_head=True,
+            image_503_retry=image_503_retry,
             test_save_pause=pause_once_between_images if exercise_save_delay else None,
             reserve_gap_turn=not session_only and not repeat_cycle and cycle_number % 3 == 0,
             reserve_retry_turn=not session_only
@@ -441,6 +450,13 @@ def monitor(
                 report["session_skipped_posts"] += 1
             if post.get("session_date_decision") == "in_range":
                 report["session_post_saved_files"] += post["saved_files"]
+            if post.get("retried_after_image_503"):
+                report["image_503_post_retry"] = dict(
+                    status=post.get("missing_post_outcome", post["status"]),
+                    completed=bool(post.get("queue_completed")),
+                    verified_files=post.get("image_save_counts", {}).get("already_saved", 0),
+                    saved_files=saved,
+                )
             if post.get("selection_reason") == "due_retry":
                 report["due_retry_attempts"] += 1
                 report["due_retry_completed"] += post.get("queue_completed", 0)
@@ -517,6 +533,8 @@ def monitor(
         elif turn["status"] != "page_checked":
             report["final_list_check"] = turn
         report["monitor_cycles"] = cycle_number
+        if repeat_cycle:
+            image_503_retry = None
         repeat_cycle = False
         for field in ("list_pages", "detail_pages", "saved_files", "new_candidates"):
             report[field] += turn.get(field, 0)

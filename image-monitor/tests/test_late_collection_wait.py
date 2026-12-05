@@ -24,6 +24,8 @@ from image_monitor.search_monitor import monitor
         ("monitor", 2, False),
         ("batch", 1, True),
         ("trial_once", 1, False),
+        ("trial_competing", 1, False),
+        ("trial_competing_repeat", 1, False),
         ("trial_repeat", 1, False),
         ("trial_stop", 1, False),
         ("trial_long", 1, False),
@@ -44,6 +46,8 @@ def test_late_image_wait(browser, tmp_path, monkeypatch, mode, after_file, exclu
     failures = []
     injected = False
 
+    competing = mode.startswith("trial_competing")
+    other_post = post.replace("no=22", "no=21")
     trial_mode = mode.startswith("trial_")
     cooldown = 60 if trial_mode and mode != "trial_long" else 600
     status = 429 if mode == "trial_429" else 503
@@ -63,14 +67,22 @@ def test_late_image_wait(browser, tmp_path, monkeypatch, mode, after_file, exclu
             html = f"""<table class="gall_list"><tr class="ub-content"><td class="gall_num">22</td>
             <td class="gall_tit"><a href="{post}">사진</a></td><td class="gall_writer">닉</td>
             <td class="gall_date" title="{stamp}">09:00</td></tr></table>"""
-        elif url == post:
+        elif url in (post, other_post):
             html = f"""<div class="gallview_head"><span class="gall_writer" data-nick="닉"></span>
             <span class="gall_date" title="{stamp}">09:00</span>
             <span class="title_subject">사진</span>
             </div><div class="write_div"><img src="{images}a"><img src="{images}b">
             <div data-ad><img src="{images}ad"></div></div>"""
+            if url == other_post:
+                html = (
+                    html.split('<div class="write_div">')[0] + '<div class="write_div">본문</div>'
+                )
         elif url.startswith(images):
-            if url == failing_url and injected and (not failures or mode == "trial_repeat"):
+            if (
+                url == failing_url
+                and injected
+                and (not failures or mode in {"trial_repeat", "trial_competing_repeat"})
+            ):
                 failures.append(clock.now())
                 route.fulfill(
                     status=status,
@@ -104,6 +116,14 @@ def test_late_image_wait(browser, tmp_path, monkeypatch, mode, after_file, exclu
                 result = publish(root, folder, *args)
                 if not injected and folder.name == f"image-{after_file}":
                     injected = True
+                    if competing:
+                        with db:
+                            db.execute(
+                                """INSERT INTO search_candidates
+                                   (scope,post,first_seen,uncertain,attempts,retry_after_utc)
+                                   VALUES(?, '21', ?, 0, 1, ?)""",
+                                (profile.identity(), start.isoformat(), start.isoformat()),
+                            )
                     for path in (tmp_path / "saved-images").rglob("*.png"):
                         saved_before_wait[path] = (path.read_bytes(), path.stat().st_mtime_ns)
                     # Reload the verified URL with a different request mode to bypass the
@@ -150,7 +170,7 @@ def test_late_image_wait(browser, tmp_path, monkeypatch, mode, after_file, exclu
 
     first = run()
     if trial_mode:
-        resumed = mode in {"trial_once", "trial_repeat"}
+        resumed = competing or mode in {"trial_once", "trial_repeat"}
         due = failures[0] + timedelta(seconds=cooldown)
         later = [at for url, at in requests if url == profile.url()][1:]
         assert len(later) == int(resumed) and all(at >= due for at in later)
@@ -161,14 +181,32 @@ def test_late_image_wait(browser, tmp_path, monkeypatch, mode, after_file, exclu
             (p.read_bytes(), p.stat().st_mtime_ns) == original
             for p, original in saved_before_wait.items()
         )
-        if mode == "trial_once":
+        if competing:
+            posts_after_wait = [
+                url for url, at in requests if at >= due and url in (post, other_post)
+            ]
+            assert posts_after_wait[0] == post
+        if resumed:
+            post_retry = first["image_503_post_retry"]
+            completed = mode in {"trial_once", "trial_competing"}
+            assert post_retry == {
+                "status": "page_checked" if completed else "server_wait",
+                "completed": completed,
+                "verified_files": int(completed),
+                "saved_files": int(completed),
+            }
+        else:
+            assert "image_503_post_retry" not in first
+        if mode in {"trial_once", "trial_competing"}:
             assert first["status"] == "monitor_completed"
             assert first["saved_files"] == 2 and first["pending_candidates"] == 0
             assert first["due_retry_completed"] == first["due_retry_verified_files"] == 1
             assert "image_http_status" not in first
         else:
             assert first["status"] == ("cancelled" if mode == "trial_stop" else "server_wait")
-            assert first["image_http_status"] == status and first["pending_candidates"] == 1
+            assert first["image_http_status"] == status and first["pending_candidates"] == 1 + int(
+                competing
+            )
             assert first["saved_files"] == 1
             assert datetime.fromisoformat(first["next_request_kst"]) >= failures[-1] + timedelta(
                 seconds=cooldown
@@ -180,6 +218,7 @@ def test_late_image_wait(browser, tmp_path, monkeypatch, mode, after_file, exclu
                     "status": first["status"],
                     "resumed": resumed,
                     "saved": first["saved_files"],
+                    "post_retry": first.get("image_503_post_retry"),
                 }
             )
         )

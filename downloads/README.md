@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-beta.14 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.14.zip?raw=1)
+
+이미지 503으로 중단된 글의 재시도 순서와 파일 보존을 확인합니다. 부분 복구 시험은 63건입니다. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
+
 [0.5.0-beta.13 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.13.zip?raw=1)
 
 실사이트 점검에서 본문 이미지 HTTP 503의 대기 시각을 지키고 같은 회차를 재개합니다. 부분 복구 시험은 61건입니다. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)

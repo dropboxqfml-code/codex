@@ -245,6 +245,7 @@ def run_trial(
         "monitor_cycles",
         "image_http_status",
         "image_503_resume_kst",
+        "image_503_post_retry",
         "partial_head_cycles",
         "partial_heads_recovered",
         "last_partial_head",
@@ -397,6 +398,14 @@ def trial_summary(result):
         )
         if resumed := phase.get("image_503_resume_kst"):
             parts.append(f"본문 이미지 HTTP 503 대기 후 {resumed}에 같은 회차 재개.")
+            if retry := phase.get("image_503_post_retry"):
+                outcome = "완료" if retry["completed"] else retry["status"]
+                parts.append(
+                    f"중단된 글 재시도 결과 {outcome}, 기존 파일 {retry['verified_files']}장 확인, "
+                    f"새 파일 {retry['saved_files']}장 저장."
+                )
+            else:
+                parts.append("중단된 글의 재시도 결과 미확인.")
         if phase["status"] == "server_wait" and phase.get("image_http_status"):
             parts.append(
                 f"본문 이미지 HTTP {phase['image_http_status']} 대기. "

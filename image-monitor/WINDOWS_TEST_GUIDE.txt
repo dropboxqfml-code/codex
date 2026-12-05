@@ -1,6 +1,10 @@
-﻿실사이트 점검 중 본문 이미지 HTTP 503 대기와 재개 (0.5.0-beta.13)
+﻿이미지 HTTP 503으로 중단된 글 우선 재시도 (0.5.0-beta.14)
 
-실사이트 운용·부하 점검에서 본문 이미지가 HTTP 503을 반환하고 다음 요청까지 60초 이하가 남으면, 예약 시각까지 기다린 뒤 같은 회차를 한 번 이어갑니다. 재개는 재시작 전후 각 구간에서 한 번씩 가능하며 재시도 시각이 된 글에 먼저 처리 차례를 줍니다. 503이 반복되거나 대기가 더 길면 다음 요청 시각을 기록하고 점검을 마칩니다. 재개한 구간의 TXT에 image_503_resume_kst가 표시됩니다. 새 폴더에 ZIP을 풀고 image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd를 실행하면 로컬 시험 61건을 확인할 수 있습니다. 실사이트 결과는 START_IMAGE_MONITOR.cmd에서 기존 검색의 실사이트 부하 점검으로 확인합니다.
+실사이트 점검이 본문 이미지 HTTP 503 대기 후 같은 회차를 재개할 때, 중단된 글이 재시도 가능한 상태이면 먼저 처리합니다. 결과 TXT의 image_503_post_retry에서 그 글의 완료 여부, 재확인한 기존 파일 수, 새로 저장한 파일 수를 확인할 수 있습니다. TEST_PARTIAL_IMAGE_RECOVERY.cmd의 trial_competing에서는 기존 파일 1장을 확인하고 1장을 추가합니다. trial_competing_repeat에서는 두 번째 503에서 대기하고 기존 파일 1장을 보존합니다. 정상 결과는 63/63 통과, 종료 코드 0입니다.
+
+실사이트 점검 중 본문 이미지 HTTP 503 대기와 재개 (0.5.0-beta.13)
+
+실사이트 운용·부하 점검에서 본문 이미지가 HTTP 503을 반환하고 다음 요청까지 60초 이하가 남으면, 예약 시각까지 기다린 뒤 같은 회차를 한 번 이어갑니다. 재개는 재시작 전후 각 구간에서 한 번씩 가능하며 재시도 시각이 된 글에 먼저 처리 차례를 줍니다. 503이 반복되거나 대기가 더 길면 다음 요청 시각을 기록하고 점검을 마칩니다. 재개한 구간의 TXT에 image_503_resume_kst가 표시됩니다. 새 폴더에 ZIP을 풀고 image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd를 실행하면 로컬 시험 63건을 확인할 수 있습니다. 실사이트 결과는 START_IMAGE_MONITOR.cmd에서 기존 검색의 실사이트 부하 점검으로 확인합니다.
 
 저장 중 목록의 서버 대기 직후 종료와 재개 (0.5.0-beta.12)
 
@@ -12,7 +16,7 @@
 
 파일 저장 중 일부 목록 행 재확인
 
-새 폴더에 ZIP을 풀고 image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd를 실행하세요. 로컬 시험 결과의 save_list_recheck 세 행에서 recovered는 신규 후보 2건·조회 후 저장 1장, partial_page는 후보 2건·조회 후 저장 0장, server_wait는 후보 1건·조회 후 저장 0장입니다. 세 경우 모두 조회 전 파일 1장을 확인합니다. 정상 결과는 61/61 통과, 종료 코드 0, 마지막 줄 RESULT: PARTIAL_IMAGE_RECOVERY입니다.
+새 폴더에 ZIP을 풀고 image-monitor/TEST_PARTIAL_IMAGE_RECOVERY.cmd를 실행하세요. 로컬 시험 결과의 save_list_recheck 세 행에서 recovered는 신규 후보 2건·조회 후 저장 1장, partial_page는 후보 2건·조회 후 저장 0장, server_wait는 후보 1건·조회 후 저장 0장입니다. 세 경우 모두 조회 전 파일 1장을 확인합니다. 정상 결과는 63/63 통과, 종료 코드 0, 마지막 줄 RESULT: PARTIAL_IMAGE_RECOVERY입니다.
 
 실사이트 부하 점검
 
@@ -24,7 +28,7 @@
 
 결과 TXT의 write_failure 두 행을 확인하세요. blocked_folder는 임시 저장 폴더 위치를 일반 파일이 차지한 경우이고, permission_denied는 쓰기 권한 거부를 모의합니다. 두 경우 모두 중단된 17번부터 재개해 18번까지 처리하며 기존 1장 보존, 4장 추가, 최종 5장입니다.
 
-결과 TXT의 focus_recovery 두 행은 메뉴 입력 중 포커스 이탈과 입력 데스크톱 사용 불가를 모의합니다. 두 번 연속 중단된 뒤에도 17번, 18번 순서로 복구합니다. 두 행 모두 기존 파일 1장 보존, 3장 추가, 최종 4장입니다. 부분 복구 시험은 총 61건입니다.
+결과 TXT의 focus_recovery 두 행은 메뉴 입력 중 포커스 이탈과 입력 데스크톱 사용 불가를 모의합니다. 두 번 연속 중단된 뒤에도 17번, 18번 순서로 복구합니다. 두 행 모두 기존 파일 1장 보존, 3장 추가, 최종 4장입니다. 부분 복구 시험은 총 63건입니다.
 
 결과 TXT의 storage_recovery 세 행에서 resumed_posts는 17, 18 순서입니다. published_exit(파일 저장 직후 종료)와 repeated_full(반복 공간 부족)은 기존 1장 보존·3장 추가, sqlite_full(파일 저장 후 DB 공간 부족)은 기존 2장 보존·2장 추가이며 각각 최종 4장입니다.
 

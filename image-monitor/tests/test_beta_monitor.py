@@ -337,7 +337,15 @@ def test_two_sessions_with_a_large_queue_and_a_slow_save(browser, tmp_path, monk
             result["evidence"][k] for k in ("ten_cycles", "restart_preserved", "queue_accounted")
         )
         assert result["restart_files"]["unchanged"] == 1
-        assert "같은 회차 재개" in trial_summary(result)
+        assert second_phase["image_503_post_retry"] == {
+            "status": "page_checked",
+            "completed": True,
+            "verified_files": 0,
+            "saved_files": 2,
+        }
+        assert "중단된 글 재시도 결과 완료, 기존 파일 0장 확인, 새 파일 2장 저장" in trial_summary(
+            result
+        )
         return
     if outcome == "load_retry":
         assert launches == [1, 2] and len(arrivals) == 2

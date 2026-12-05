@@ -64,6 +64,12 @@ POST_RETRY_DELAY = timedelta(hours=1)
 BACKLOG_LIMIT = 10
 
 
+@dataclass
+class Image503Retry:
+    # Keep the interrupted post local to the trial worker, outside the public report.
+    post: str | None = None
+
+
 @dataclass(frozen=True)
 class SearchProfile:
     browser: str
@@ -893,6 +899,7 @@ def preview(
     reserve_gap_turn=False,
     history_panel=None,
     reserve_retry_turn=False,
+    image_503_retry=None,
     post_timer=time.monotonic,
     yield_after_slow_post=False,
     balance_followup_pages=False,
@@ -996,7 +1003,14 @@ def preview(
         priority = {}
         if reserve_retry_turn:
             query, params = _pending_query(key, None, False)
-            due = db.execute(_first_due_retry_sql(query), (*params, eligible_at)).fetchone()
+            due = None
+            if image_503_retry and image_503_retry.post:
+                due = db.execute(
+                    _first_due_retry_sql(query + " AND post=?"),
+                    (*params, image_503_retry.post, eligible_at),
+                ).fetchone()
+            if due is None:
+                due = db.execute(_first_due_retry_sql(query), (*params, eligible_at)).fetchone()
             if due:
                 priority[due[0]] = "due_retry"
         # An early list read can insert the newest candidate before the next regular cycle.
@@ -1068,6 +1082,7 @@ def preview(
         yield_after_slow_post=yield_after_slow_post,
         test_save_pause=test_save_pause,
         visit_document=visit_document,
+        image_503_retry=image_503_retry,
         session_started_at=accepted_at if prefer_fresh else None,
         session_only=session_only,
     )
@@ -1263,6 +1278,7 @@ def _collect_candidates(
     *,
     batch,
     checked="page_checked",
+    image_503_retry=None,
     present=None,
     prefer_fresh=False,
     session_started_at=None,
@@ -1316,6 +1332,11 @@ def _collect_candidates(
             if not batch:
                 raise
             record_failure(turn, error)
+        if image_503_retry is not None:
+            if image_503_retry.post == post_id and reason == "due_retry":
+                turn["retried_after_image_503"] = True
+            elif turn["status"] == "server_wait" and turn.get("image_http_status") == 503:
+                image_503_retry.post = post_id
         if started is not None:
             turn["post_work_seconds"] = post_timer() - started
         for observation in turn.get("during_save_lists", ()):

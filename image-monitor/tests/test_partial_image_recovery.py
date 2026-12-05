@@ -31,11 +31,14 @@ def run_phase(root, phase, fault):
 
     clock = Clock()
     start = clock.now()
-    disk_fault = fault in {"disk_full", "repeated_disk_full"}
+    storage_fault = fault in {"disk_full", "repeated_disk_full", "permission_denied"}
+    write_status = "file_write_failed" if fault == "permission_denied" else "disk_full"
     if phase == "retry_full":
         clock.sleep(120)
     elif phase == "resume":
-        resume_delay = {"disk_full": 120, "repeated_disk_full": 360}.get(fault, 7200)
+        resume_delay = {"disk_full": 120, "repeated_disk_full": 360, "permission_denied": 360}.get(
+            fault, 7200
+        )
         clock.sleep(resume_delay)
     profile = SearchProfile.parse(DEFAULTS | {"gallery": "fixture"})
     base = "https://gall.dcinside.com/board/view/?id=fixture&no="
@@ -51,9 +54,11 @@ def run_phase(root, phase, fault):
         nonlocal writes
         if path.name == "body-image":
             writes += 1
-            if disk_fault and (
+            if storage_fault and (
                 (phase == "partial" and writes == 7) or (phase == "retry_full" and writes == 1)
             ):
+                if fault == "permission_denied":
+                    raise PermissionError(errno.EACCES, "simulated denied image storage")
                 original_write(path, data[:8])
                 raise OSError(errno.ENOSPC, "simulated full image storage")
         return original_write(path, data)
@@ -127,10 +132,10 @@ def run_phase(root, phase, fault):
                 db, profile, ctx.new_page(), root, start, Panel(clock), now=clock.now, cycle_limit=1
             )
         browser.close()
-    if disk_fault and phase != "resume":
+    if storage_fault and phase != "resume":
         repeated = phase == "retry_full"
         assert (
-            report["status"] == "disk_full"
+            report["status"] == write_status
             and visits == ["22"]
             and writes == (1 if repeated else 7)
         )
@@ -139,7 +144,7 @@ def run_phase(root, phase, fault):
         assert "storage_checkpoint_error" not in item
         assert report["image_save_counts"] == {
             ("already_saved" if repeated else "body_saved"): 6,
-            "disk_full": 1,
+            write_status: 1,
         }
         assert report["pending_candidates"] == 2 and report["queue_change"]["completed"] == 0
         assert not list((root / "saved-images").rglob("body-image"))
@@ -154,14 +159,16 @@ def run_phase(root, phase, fault):
         if fault == "process_exit":
             assert sorted(visits) == ["21", "22"]
         else:
-            assert visits == (["22", "21"] if disk_fault else ["22"])
+            assert visits == (["22", "21"] if storage_fault else ["22"])
             assert report["due_retry_completed"] == 1
             assert report["due_retry_verified_files"] == 6 and report["due_retry_saved_files"] == 4
         assert report["image_save_counts"] == {"already_saved": 6, "body_saved": 4}
         assert report["pending_candidates"] == 0
 
 
-@pytest.mark.parametrize("fault", ["response", "disk_full", "process_exit", "repeated_disk_full"])
+@pytest.mark.parametrize(
+    "fault", ["response", "disk_full", "process_exit", "repeated_disk_full", "permission_denied"]
+)
 def test_partial_image_recovery(tmp_path, fault):
     if sys.platform != "win32":
         pytest.importorskip("playwright.sync_api")
@@ -189,7 +196,7 @@ def test_partial_image_recovery(tmp_path, fault):
     run("partial")
     before = files()
     assert set(before) == {f"image-{n}/그림 {n}.PNG" for n in range(1, 7)}
-    if fault == "repeated_disk_full":
+    if fault in {"repeated_disk_full", "permission_denied"}:
         run("retry_full")
         assert files() == before
     run("resume")

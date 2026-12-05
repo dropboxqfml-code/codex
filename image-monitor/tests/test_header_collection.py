@@ -211,7 +211,8 @@ def test_batch_reads_list_once_and_resumes_queue(browser, tmp_path, interrupted)
 
 
 @pytest.mark.parametrize(
-    ("winerror", "expected"), [(39, "disk_full"), (112, "disk_full"), (5, "file_write_failed")]
+    ("winerror", "expected"),
+    [(39, "disk_full"), (112, "disk_full"), (5, "file_write_failed"), (19, "file_write_failed")],
 )
 def test_windows_write_error_controls_remaining_images(tmp_path, monkeypatch, winerror, expected):
     profile = SearchProfile.parse(DEFAULTS | {"gallery": "fixture"})
@@ -230,12 +231,9 @@ def test_windows_write_error_controls_remaining_images(tmp_path, monkeypatch, wi
     outcomes = recorded_save.collect_images(
         profile, "22", images, lambda _: (b"data", "test.png"), tmp_path, result
     )
-    if expected == "disk_full":
-        assert outcomes == {"1": expected}
-        assert result["storage_unattempted_images"] == 1
-    else:
-        assert outcomes == {"1": expected, "2": expected}
-        assert "storage_unattempted_images" not in result
+    assert outcomes == {"1": expected}
+    assert result["storage_stop_image_order"] == 1
+    assert result["storage_unattempted_images"] == 1
 
 
 @pytest.mark.parametrize(

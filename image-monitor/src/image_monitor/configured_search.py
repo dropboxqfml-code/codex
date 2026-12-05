@@ -1682,7 +1682,7 @@ def _inspect_candidate(
                 if early_due := result.get("during_save_list", {}).get("next_request_kst"):
                     due = max(due, datetime.fromisoformat(early_due))
                 server_pause = image_wait or result.get("save_interrupted") == "server_wait"
-                if disk_full or server_pause:
+                if "storage_stop_image_order" in result or server_pause:
                     retry_at = due if server_pause else finished
                     # set_due commits this marker together with the request cooldown.
                     db.execute(
@@ -1724,7 +1724,8 @@ def _inspect_candidate(
     if "disk_full" in outcomes.values():
         return result | {"status": "disk_full"}
     if "file_write_failed" in outcomes.values():
-        return result | {"status": "collection_retry"}
+        status = "file_write_failed" if "storage_stop_image_order" in result else "collection_retry"
+        return result | {"status": status}
     if "save_name_conflict" in outcomes.values():
         return result | {"status": "save_name_conflict"}
     if "body_response_unavailable" in outcomes.values():
@@ -2029,6 +2030,7 @@ def summary_ko(result):
         "queue_deferred": "남은 대기 글은 모두 재시도 대기 중입니다.",
         "recovery_post_unavailable": "원문을 열 수 없어 이 글의 저장명 복구를 마쳤습니다.",
         "disk_full": "저장 공간이 부족합니다. 공간을 확보한 뒤 수집을 다시 시작하세요.",
+        "file_write_failed": "저장 폴더의 쓰기 권한을 확인한 뒤 수집을 다시 시작하세요.",
         "collection_retry": "응답 읽기나 파일 쓰기를 마치지 못해 글을 재시도 목록에 남겼습니다.",
         "partial_page": "검색 목록에 식별하지 못한 행이 남았습니다.",
         "cancelled": "설정 창을 닫았습니다.",

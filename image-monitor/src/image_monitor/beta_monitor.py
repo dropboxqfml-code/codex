@@ -406,6 +406,8 @@ def trial_summary(result):
                 )
             else:
                 parts.append("중단된 글의 재시도 결과 미확인.")
+        if phase["status"] == "file_write_failed":
+            parts.append("저장 폴더의 쓰기 권한을 확인한 뒤 수집을 다시 시작하세요.")
         if phase["status"] == "server_wait" and phase.get("image_http_status"):
             parts.append(
                 f"본문 이미지 HTTP {phase['image_http_status']} 대기. "

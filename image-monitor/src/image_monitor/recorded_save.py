@@ -478,6 +478,7 @@ def collect_images(
     for index, image in enumerate(images):
         if index and between_images is not None and not between_images():
             break
+        stop_for_storage = False
         try:
             payload = read(image["display_url"])
             if payload is None:
@@ -525,14 +526,19 @@ def collect_images(
             status = "body_response_unavailable"
         except OSError as error:
             status = file_write_status(error)
-            if status == "disk_full":
-                result["storage_stop_image_order"] = image["body_order"]
-                result["storage_unattempted_images"] = len(images) - index - 1
+            stop_for_storage = (
+                status == "disk_full"
+                or isinstance(error, PermissionError)
+                or error.errno == errno.EROFS
+                or getattr(error, "winerror", None) in {5, 19}
+            )
         except ArtifactError:
             status = "file_write_failed"
         outcomes[image["stable_key"]] = status
         counts[status] = counts.get(status, 0) + 1
-        if status == "disk_full":
+        if stop_for_storage:
+            result["storage_stop_image_order"] = image["body_order"]
+            result["storage_unattempted_images"] = len(images) - index - 1
             break
     return outcomes
 

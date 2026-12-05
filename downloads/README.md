@@ -1,5 +1,9 @@
 # Image Monitor Windows 개발판
 
+[0.5.0-beta.15 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.15.zip?raw=1)
+
+이번 Windows 확인은 부분 복구 시험 한 가지입니다. [실행 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
+
 [0.5.0-beta.14 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.14.zip?raw=1)
 
 이미지 503으로 중단된 글의 재시도 순서와 파일 보존을 확인합니다. 부분 복구 시험은 63건입니다. [Windows 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)

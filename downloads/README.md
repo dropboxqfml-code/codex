@@ -4,6 +4,8 @@
 
 파일 검증 중 읽기 권한이 거부됐을 때의 중단과 재개를 확인합니다. [Windows 실행 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
 
+배포 ZIP에서 부분 복구 67건과 기간별 수집 399건이 모두 통과했다. Windows 전체 시험은 4,822건 통과, 8건 건너뜀, 실패·오류 0건이었다. [Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47526466262)
+
 [0.5.0-beta.15 Windows ZIP 다운로드](image-monitor-windows-test-0.5.0-beta.15.zip?raw=1)
 
 이번 Windows 확인은 부분 복구 시험 한 가지입니다. [실행 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)

@@ -945,3 +945,111 @@ def test_overview_from_setup_displays_local_gallery_and_returns_anonymous_report
     assert report["mode"] == "gallery_storage_overview" and report["galleries_checked"] == 1
     assert "알림 꺼짐 1곳" in configured_search.summary_ko(report)
     assert profile.gallery not in str(report) and len(pages) == 2
+
+
+def test_saved_path_search_from_setup_pages_filters_and_redacts(browser, monkeypatch, tmp_path):
+    from contextlib import nullcontext
+
+    from playwright import sync_api
+
+    from image_monitor import configured_search
+
+    profile = SearchProfile.parse(DEFAULTS | {"gallery": "history_private"})
+    second = SearchProfile.parse(DEFAULTS | {"gallery": profile.gallery, "keyword": "second"})
+    other = SearchProfile.parse(DEFAULTS | {"gallery": profile.gallery, "kind": "minor"})
+    with closing(open_profiles(tmp_path / "search-profiles.sqlite")) as db, db:
+        for p in (profile, second, other):
+            db.execute("INSERT INTO search_profiles VALUES(?,?)", (p.identity(), "2026"))
+        for idx in range(55):
+            db.execute(
+                "INSERT INTO saved_response_files VALUES(?,?,?,?,?,?,?)",
+                (
+                    profile.identity(),
+                    str(100 + idx),
+                    "key",
+                    "chrome",
+                    1,
+                    f"photo-{idx}.png",
+                    "0" * 64,
+                ),
+            )
+        for p, engine in (
+            (profile, "chrome"),
+            (profile, "edge"),
+            (second, "chrome"),
+            (other, "edge"),
+        ):
+            db.execute(
+                "INSERT INTO saved_response_files VALUES(?,?,?,?,?,?,?)",
+                (
+                    p.identity(),
+                    "123",
+                    "extra",
+                    engine,
+                    2,
+                    "revision-abc/Private_%<사진>.png",
+                    "0" * 64,
+                ),
+            )
+        db.execute(
+            "INSERT INTO saved_response_files VALUES(?,?,?,?,?,?,?)",
+            (other.identity(), "900", "excluded", "chrome", 1, "foreign.png", "0" * 64),
+        )
+
+    pages = []
+    actual_wait = sync_api.Page.wait_for_selector
+
+    def wait(page, selector, **kwargs):
+        if len(pages) == 1:
+            page.get_by_label("저장된 검색 조건").select_option(profile.identity())
+            page.get_by_role("button", name="갤러리 저장 기록 검색").click()
+        else:
+            rows = page.locator("tbody tr")
+            assert rows.count() == 50
+            page.get_by_role("button", name="다음", exact=True).click()
+            assert rows.count() == 6
+            page.get_by_role("button", name="이전", exact=True).click()
+            box = page.get_by_label("검색어", exact=True)
+            box.fill("revision-abc")
+            assert rows.count() == 0
+            box.fill("private_%")
+            assert rows.count() == 1 and rows.first.locator("td").all_text_contents() == [
+                "123",
+                "2",
+                "revision-abc/Private_%<사진>.png",
+                "2",
+            ]
+            page.get_by_label("검색 기준").select_option("post")
+            box.fill("12")
+            assert rows.count() == 0
+            box.fill("123")
+            assert rows.count() == 2
+            page.get_by_role("button", name="결과 저장 및 종료").click()
+        return actual_wait(page, selector, **(kwargs | {"timeout": 5000}))
+
+    def new_page(**kwargs):
+        page = browser.new_page(**kwargs)
+        pages.append(page)
+        return page
+
+    owned = SimpleNamespace(
+        new_page=new_page, close=lambda: pages[-1].close(), is_connected=lambda: True
+    )
+    driver = SimpleNamespace(chromium=SimpleNamespace(launch=lambda **_: owned))
+    monkeypatch.setattr(sync_api, "sync_playwright", lambda: nullcontext(driver))
+    monkeypatch.setattr(sync_api.Page, "wait_for_selector", wait)
+    monkeypatch.setattr(configured_search, "browser_executable", lambda _: "fixture")
+    report = configured_search.run_setup(tmp_path)
+    assert report == {
+        "version": configured_search.PUBLIC_VERSION,
+        "status": "gallery_history_checked",
+        "mode": "gallery_save_history",
+        "recorded_paths": 56,
+        "filter_mode": "post",
+        "matching_paths": 2,
+        "displayed_paths": 2,
+        "page_number": 1,
+        "list_pages": 0,
+        "detail_pages": 0,
+        "saved_files": 0,
+    }

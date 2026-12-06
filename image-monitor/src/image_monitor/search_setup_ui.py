@@ -46,7 +46,8 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <button value="collect_pair">두 검색에서 다음 글 1건씩 수집</button>
 <button value="shared_history">공통 저장 파일 확인</button>
 <button value="recent_history">최근 공통 글 5건 확인</button></span></div>
-<div id="gallery-storage" hidden><button value="gallery_storage">갤러리 저장 용량 확인</button>
+<div id="gallery-storage" hidden><button value="gallery_history">갤러리 저장 기록 검색</button>
+<button value="gallery_storage">갤러리 저장 용량 확인</button>
 <label>조회 시 용량 알림 기준 (MiB, 0은 해제)
 <input id="storage-alert" inputmode="numeric" maxlength="13" value="0"></label>
 <button value="set_storage_alert">용량 알림 기준 저장 및 확인</button></div>
@@ -324,7 +325,10 @@ def choose_profile(driver, executables, settings, db, image_root):
                     return profile, datetime.now(UTC), cycles, False
                 profile = SearchProfile.parse(fields)
                 restored = profile.identity() == saved_scope and saved_scope in by_scope
-                if cycles in {"gallery_storage", "set_storage_alert"} and not restored:
+                if (
+                    cycles in {"gallery_storage", "set_storage_alert", "gallery_history"}
+                    and not restored
+                ):
                     raise ValueError("저장된 검색 조건을 선택하세요.")
                 if cycles == "set_storage_alert":
                     return profile, datetime.now(UTC), GalleryStorageAlert.parse(alert_text), True
@@ -355,6 +359,7 @@ def choose_profile(driver, executables, settings, db, image_root):
                 if cycles in ("1", "2"):
                     cycles = int(cycles)
                 elif cycles not in {
+                    "gallery_history",
                     "gallery_storage",
                     "beta_monitor",
                     "beta_load",

@@ -1952,6 +1952,13 @@ def run_setup(work_root: Path):
         if selected is None:
             return {"status": "cancelled", "version": PUBLIC_VERSION}
         profile, accepted_at, cycles, restored = selected
+        if cycles == "gallery_history":
+            from image_monitor.gallery_history import gallery_history_rows, show_gallery_history
+
+            with watch_run_lock(path, MONITOR_SCOPE):
+                rows = gallery_history_rows(db, profile)
+                label = gallery_label(db, profile.kind, profile.gallery)
+            return show_gallery_history(driver, executables[profile.browser], label, rows)
         if cycles == "storage_overview":
             with watch_run_lock(path, MONITOR_SCOPE):
                 report, identities = storage_overview(db, work_root / "saved-images")
@@ -2144,6 +2151,11 @@ def http_503_summary(result):
 
 
 def summary_ko(result):
+    if result.get("mode") == "gallery_save_history":
+        return (
+            f"저장 경로 {result['recorded_paths']:,}개 중 {result['matching_paths']:,}개가 "
+            f"검색 조건에 맞았습니다. 마지막 화면에 {result['displayed_paths']:,}개를 표시했습니다."
+        )
     if result.get("mode") == "gallery_storage_overview":
         counts = result["alert_counts"]
         return (

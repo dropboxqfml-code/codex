@@ -3291,3 +3291,9 @@ alpha.9은 갤러리 종류와 ID별로 용량 조회 시 사용할 알림 기�
 사용자 Windows 결과 `WINDOWS_TEST_RESULT-13942-9594.txt`는 기준 저장(`alert_updated=true`), `WINDOWS_TEST_RESULT-14131-10409.txt`는 재조회(`false`)였다. 둘 다 0.6.0-alpha.9, `gallery_storage_checked`, 190 MiB, `reached`, 마지막 줄 `RESULT: SEARCH_SETUP`이다. 두 실행 모두 기록 352건, 경로 349개, 공유 경로 3개, 파일 349장, 206,082,066바이트였다. 추가 별칭·누락·확인 불가·새 저장·목록과 본문 방문은 모두 0건이었다. Windows 전체 시험은 4,859건 통과, 8건 건너뜀, 실패·오류 0건이었다. [alpha.9 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47632397714)
 
 alpha.10은 저장된 검색의 갤러리 종류·ID별로 용량을 한 번 집계한다. 같은 갤러리의 검색 두 개, 같은 ID의 다른 종류 갤러리, 저장 이력이 없는 갤러리, 빈 DB를 시험한다. 로컬 결과 표와 공유 TXT는 같은 순서이며 갤러리의 이름과 ID는 로컬 표에만 표시한다.
+
+## 0.6.0-alpha.10 전체 용량 현황과 alpha.11 저장 기록 검색
+
+사용자 Windows 결과 `WINDOWS_TEST_RESULT-32056-26012.txt`는 0.6.0-alpha.10, `gallery_storage_overview`, `gallery_storage_checked`, 마지막 줄 `RESULT: SEARCH_SETUP`이다. 갤러리 1곳 중 기준 도달 1곳, 기준 미만·판정 보류·알림 꺼짐은 0곳이었다. 190 MiB 기준에 파일 349장, 206,082,066바이트로 alpha.9와 일치했다. 누락·확인 불가 경로와 새 저장·목록 및 본문 방문은 모두 0건이었다. Windows 전체 시험은 4,861건 통과, 8건 건너뜀, 실패·오류 0건이었다. [alpha.10 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47644068915)
+
+alpha.11은 선택한 갤러리의 저장 기록을 글·본문 순번·상대 경로로 묶어 한 번 읽은 뒤 로컬 화면에서 필터링한다. 시험에서 고유 경로 56개를 50개와 6개로 나눠 표시하고, 다른 갤러리 종류의 기록을 제외했다. 파일명 대소문자와 특수문자, 수정본 폴더, 중복 경로의 검색 수, 일치하는 글번호, 결과가 없는 경우를 검사한다. 공유 TXT에는 검색 문자열과 실제 경로를 포함하지 않는다.

@@ -28,7 +28,7 @@ class GalleryStorageAlert:
         return cls(value)
 
 
-def _record_scopes(db):
+def record_scopes(db):
     groups = {}
     for kind, gallery, scope in db.execute(
         """SELECT json_extract(scope,'$[0]'),json_extract(scope,'$[1]'),scope
@@ -39,7 +39,7 @@ def _record_scopes(db):
 
 
 def gallery_storage(db, profile, save_root, *, update_alert=None):
-    scopes = _record_scopes(db).get((profile.kind, profile.gallery), [])
+    scopes = record_scopes(db).get((profile.kind, profile.gallery), [])
     return _gallery_storage(db, profile, save_root, scopes, update_alert)
 
 
@@ -120,7 +120,7 @@ def _gallery_storage(db, profile, save_root, scopes, update_alert=None):
 
 
 def storage_overview(db, save_root):
-    scopes = _record_scopes(db)
+    scopes = record_scopes(db)
     rows = []
     for kind, gallery in db.execute(
         """SELECT DISTINCT json_extract(scope,'$[0]'), json_extract(scope,'$[1]')

@@ -1851,24 +1851,41 @@ def search_trial(db, profile, page, cycles, *, saved_search_restored=False, **op
 @dataclass(frozen=True)
 class PairedSearchTrial:
     second: SearchProfile
+    collect: bool = False
 
-    def run(self, db, first, page, **options):
+    def run(self, db, first, page, *, work_root=None, **options):
+        if self.collect and work_root is None:
+            raise ValueError("Collection requires an output directory")
         turns = []
         for profile in (first, self.second):
             remember_gallery(db, profile)
-            turn = search_trial(db, profile, page, 1, saved_search_restored=True, **options)
+            turn = search_trial(
+                db,
+                profile,
+                page,
+                1,
+                saved_search_restored=True,
+                collect_root=work_root if self.collect else None,
+                **options,
+            )
             turns.append(turn)
             if turn["status"] != "page_checked":
                 break
-        return {
+        report = {
             "version": PUBLIC_VERSION,
-            "mode": "paired_search_trial",
+            "mode": "paired_search_collection" if self.collect else "paired_search_trial",
             "browser": first.browser,
             "status": turns[-1]["status"],
             "searches_requested": 2,
             "searches_completed": sum(turn["status"] == "page_checked" for turn in turns),
             "searches": turns,
         }
+        if self.collect:
+            report["saved_files"] = sum(turn["saved_files"] for turn in turns)
+            report["already_saved"] = sum(
+                turn.get("image_save_counts", {}).get("already_saved", 0) for turn in turns
+            )
+        return report
 
 
 def run_setup(work_root: Path):
@@ -1930,7 +1947,9 @@ def run_setup(work_root: Path):
             try:
                 page = browser.new_context(accept_downloads=False).new_page()
                 if isinstance(cycles, PairedSearchTrial):
-                    return cycles.run(db, profile, page, accepted_at=accepted_at)
+                    return cycles.run(
+                        db, profile, page, work_root=work_root, accepted_at=accepted_at
+                    )
                 backlog_actions = {"collect_backlog", "collect_gap_backlog", "collect_gap_retries"}
                 if cycles in backlog_actions or cycles in {
                     *MONITOR_LIMITS,
@@ -2073,8 +2092,15 @@ def http_503_summary(result):
 
 
 def summary_ko(result):
-    if result.get("mode") == "paired_search_trial":
-        lines = [f"저장 검색 2개 중 {result['searches_completed']}개 시험을 마쳤습니다."]
+    if result.get("mode") in {"paired_search_trial", "paired_search_collection"}:
+        if result["mode"] == "paired_search_collection":
+            lines = [
+                f"저장 검색 2개 중 {result['searches_completed']}개 수집을 마쳤습니다. "
+                f"새로 저장 {result['saved_files']}장, "
+                f"기존 파일 재확인 {result['already_saved']}장."
+            ]
+        else:
+            lines = [f"저장 검색 2개 중 {result['searches_completed']}개 시험을 마쳤습니다."]
         for order, turn in enumerate(result["searches"], 1):
             lines.append(f"{order}번째 검색. {summary_ko(turn)}")
         return " ".join(lines)

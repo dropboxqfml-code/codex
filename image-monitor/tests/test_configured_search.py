@@ -218,7 +218,9 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
     )
 
 
-@pytest.mark.parametrize(("retype_keyword", "pair"), [(False, False), (True, False), (False, True)])
+@pytest.mark.parametrize(
+    ("retype_keyword", "pair"), [(False, None), (True, None), (False, "trial"), (False, "collect")]
+)
 def test_restore_saved_search_and_resume_legacy_queue(
     browser, monkeypatch, tmp_path, retype_keyword, pair
 ):
@@ -298,7 +300,10 @@ def test_restore_saved_search_and_resume_legacy_queue(
                 picker.locator("option:checked").inner_text()
             )
             second.select_option(label=next(label for label in options if "마이너" in label))
-            page.get_by_role("button", name="두 검색 첫 페이지 시험").click()
+            label = (
+                "두 검색에서 다음 글 1건씩 수집" if pair == "collect" else "두 검색 첫 페이지 시험"
+            )
+            page.get_by_role("button", name=label).click()
         else:
             if retype_keyword:
                 expect(second).to_be_hidden()
@@ -315,7 +320,9 @@ def test_restore_saved_search_and_resume_legacy_queue(
         assert chosen == SearchProfile.parse({**vars(period), "browser": "edge"})
         assert restored is (not retype_keyword)
         assert action == (
-            PairedSearchTrial(SearchProfile.parse({**vars(other), "browser": "edge"}))
+            PairedSearchTrial(
+                SearchProfile.parse({**vars(other), "browser": "edge"}), collect=pair == "collect"
+            )
             if pair
             else 1
         )

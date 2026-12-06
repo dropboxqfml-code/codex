@@ -38,7 +38,8 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <option value="">검색 조건 선택</option></select></label>
 <div id="pair-row" hidden><label>두 번째 저장 검색<select id="second-search">
 <option value="">검색 조건 선택</option></select></label>
-<button id="pair-submit" value="pair" hidden>두 검색 첫 페이지 시험</button></div>
+<span id="pair-actions" hidden><button value="pair">두 검색 첫 페이지 시험</button>
+<button value="collect_pair">두 검색에서 다음 글 1건씩 수집</button></span></div>
 <label id="recent-row" hidden>최근 사용한 갤러리<select id="recent">
 <option value="">목록에서 선택</option></select></label>
 <div class="row"><label>갤러리 종류<select name="kind"><option value="normal">일반 갤러리</option>
@@ -98,7 +99,7 @@ function pairAvailability(){
  const enabled=Boolean(savedSearch.value)&&savedSearch.options.length>2;
  document.querySelector('#pair-row').hidden=!enabled;
  if(!enabled || secondSearch.value===savedSearch.value)secondSearch.selectedIndex=0;
- document.querySelector('#pair-submit').hidden=!enabled || !secondSearch.value;
+ document.querySelector('#pair-actions').hidden=!enabled || !secondSearch.value;
 }
 savedSearch.onchange=()=>{
  secondSearch.selectedIndex=0;
@@ -153,7 +154,8 @@ form.addEventListener('change',previewSelection);
 form.onsubmit=e=>{e.preventDefault();window.submission=selectedFields();
  window.submission.savedScope=savedSearch.value;
  window.submission.cycles=e.submitter?.value || '1';
- if(window.submission.cycles==='pair')window.submission.secondScope=secondSearch.value;
+ if(['pair','collect_pair'].includes(window.submission.cycles))
+  window.submission.secondScope=secondSearch.value;
  if(window.submission.cycles==='monitor'){
   if(monitorEnd.value==='monitor_until_save')window.submission.cycles=monitorEnd.value;
   else window.submission.cycles=(sessionOnly.checked?'monitor_session':'monitor')+
@@ -291,13 +293,18 @@ def choose_profile(driver, executables, settings, db, image_root):
                 second_scope = fields.pop("secondScope", "")
                 profile = SearchProfile.parse(fields)
                 restored = profile.identity() == saved_scope and saved_scope in by_scope
-                if cycles == "pair":
+                if cycles in {"pair", "collect_pair"}:
                     if not restored or second_scope == saved_scope or second_scope not in by_scope:
                         raise ValueError("서로 다른 저장 검색 두 개를 선택하세요.")
                     second = SearchProfile.parse(
                         by_scope[second_scope] | {"browser": profile.browser}
                     )
-                    return profile, datetime.now(UTC), PairedSearchTrial(second), True
+                    return (
+                        profile,
+                        datetime.now(UTC),
+                        PairedSearchTrial(second, collect=cycles == "collect_pair"),
+                        True,
+                    )
                 if (
                     cycles in {"scan_period", "scan_date_position", "resume_date_position"}
                     and fields.get("mode") != "period"

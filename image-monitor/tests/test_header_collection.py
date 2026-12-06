@@ -11,9 +11,11 @@ from test_windows_post_pipeline import fixture_assets
 from image_monitor import recorded_save
 from image_monitor.configured_search import (
     DEFAULTS,
+    PairedSearchTrial,
     SearchProfile,
     open_profiles,
     preview,
+    start_search,
     summary_ko,
 )
 
@@ -98,6 +100,86 @@ def test_collect_new_post_on_first_visit_and_resume_partial_save(browser, tmp_pa
         assert db.execute("SELECT count(*) FROM image_collection_results").fetchone() == (4,)
         assert second["response_filename_hints"] == 3
         assert run()["detail_pages"] == 0
+
+
+@pytest.mark.parametrize("disk_full", [False, True])
+def test_two_searches_collect_one_shared_file(browser, tmp_path, monkeypatch, disk_full):
+    clock = Clock()
+    first, second = [
+        SearchProfile.parse(DEFAULTS | {"gallery": "fixture", "keyword": word})
+        for word in ("그림", "사진")
+    ]
+    post = "https://gall.dcinside.com/board/view/?id=fixture&no=22"
+    src = "https://images.example/shared.png"
+    data = fixture_assets("trial")["/render-first.png"][1]
+    stamp = "2026.11.29 09:00:10"
+    html = (
+        f'<table class="gall_list"><tr class="ub-content"><td class="gall_num">22</td>'
+        f'<td class="gall_tit"><a href="{post}">그림 사진</a></td><td class="gall_writer">닉</td>'
+        f'<td class="gall_date" title="{stamp}">09:00</td></tr></table>'
+    )
+    body = (
+        f'<div class="gallview_head"><span class="gall_writer" data-nick="닉"></span>'
+        f'<span class="gall_date" title="{stamp}"></span><span class="title_subject">글</span>'
+        f'</div><div class="write_div"><img src="{src}"></div>'
+    )
+    observed = []
+
+    def serve(route):
+        url = route.request.url
+        if url == second.url():
+            (saved,) = (tmp_path / "saved-images").rglob("shared.png")
+            observed.append((saved, saved.read_bytes(), saved.stat().st_mtime_ns))
+        if url in (first.url(), second.url(), post):
+            route.fulfill(
+                content_type="text/html; charset=utf-8", body=body if url == post else html
+            )
+        elif url == src:
+            route.fulfill(
+                content_type="image/png",
+                body=data,
+                headers={"Content-Disposition": 'inline; filename="shared.png"'},
+            )
+        else:
+            route.abort()
+
+    def full(*_):
+        raise OSError(errno.ENOSPC, "simulated disk full")
+
+    with closing(open_profiles(tmp_path / "db")) as db, browser.new_context() as ctx:
+        for profile in (first, second):
+            start_search(db, profile, clock.now())
+        ctx.route("**/*", serve)
+        page = ctx.new_page()
+        action = PairedSearchTrial(second, collect=True)
+        options = dict(work_root=tmp_path, now=clock.now, sleep=clock.sleep)
+        if disk_full:
+            with monkeypatch.context() as m:
+                m.setattr(recorded_save, "publish_response", full)
+                stopped = action.run(db, first, page, **options)
+            assert stopped["status"] == "disk_full" and len(stopped["searches"]) == 1
+            assert stopped["saved_files"] == 0 and not observed
+            assert stopped["searches"][0]["pending_at_end"] == 1
+        result = action.run(db, first, page, **options)
+        assert result["mode"] == "paired_search_collection"
+        assert result["status"] == "page_checked" and result["searches_completed"] == 2, result
+        assert (result["saved_files"], result["already_saved"]) == (1, 1)
+        assert [t["image_save_counts"] for t in result["searches"]] == [
+            {"body_saved": 1},
+            {"already_saved": 1},
+        ]
+        assert all(t["pending_at_end"] == 0 for t in result["searches"])
+        ((saved, before_bytes, before_time),) = observed
+        assert list((tmp_path / "saved-images").rglob("shared.png")) == [saved]
+        assert (
+            saved.read_bytes() == before_bytes == data and saved.stat().st_mtime_ns == before_time
+        )
+        receipts = db.execute(
+            "SELECT scope,relative_path,sha256 FROM saved_response_files WHERE post='22'"
+        ).fetchall()
+        assert {r[0] for r in receipts} == {first.identity(), second.identity()}
+        assert len({r[1:] for r in receipts}) == 1
+        assert "새로 저장 1장, 기존 파일 재확인 1장" in summary_ko(result)
 
 
 @pytest.mark.parametrize("interrupted", [False, True])

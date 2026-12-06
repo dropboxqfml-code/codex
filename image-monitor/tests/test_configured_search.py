@@ -13,6 +13,7 @@ from image_monitor.configured_search import (
     DEFAULTS,
     PairedSearchTrial,
     SearchProfile,
+    _shared_ready_post,
     classify,
     last_settings,
     open_profiles,
@@ -219,7 +220,8 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
 
 
 @pytest.mark.parametrize(
-    ("retype_keyword", "pair"), [(False, None), (True, None), (False, "trial"), (False, "collect")]
+    ("retype_keyword", "pair"),
+    [(False, None), (True, None), (False, "trial"), (False, "collect"), (False, "shared")],
 )
 def test_restore_saved_search_and_resume_legacy_queue(
     browser, monkeypatch, tmp_path, retype_keyword, pair
@@ -300,8 +302,10 @@ def test_restore_saved_search_and_resume_legacy_queue(
                 picker.locator("option:checked").inner_text()
             )
             second.select_option(label=next(label for label in options if "마이너" in label))
+            if pair == "shared":
+                page.get_by_label("수집 시 공통 대기 글 우선").check()
             label = (
-                "두 검색에서 다음 글 1건씩 수집" if pair == "collect" else "두 검색 첫 페이지 시험"
+                "두 검색 첫 페이지 시험" if pair == "trial" else "두 검색에서 다음 글 1건씩 수집"
             )
             page.get_by_role("button", name=label).click()
         else:
@@ -321,7 +325,9 @@ def test_restore_saved_search_and_resume_legacy_queue(
         assert restored is (not retype_keyword)
         assert action == (
             PairedSearchTrial(
-                SearchProfile.parse({**vars(other), "browser": "edge"}), collect=pair == "collect"
+                SearchProfile.parse({**vars(other), "browser": "edge"}),
+                collect=pair != "trial",
+                prefer_shared=pair == "shared",
             )
             if pair
             else 1
@@ -332,6 +338,20 @@ def test_restore_saved_search_and_resume_legacy_queue(
             "SELECT post FROM search_candidates WHERE scope=?", (chosen.identity(),)
         ).fetchall() == [("22",)]
         assert db.execute("SELECT count(*) FROM search_candidates").fetchone() == (2,)
+
+
+@pytest.mark.parametrize("other", [{"kind": "minor"}, {"gallery": "other"}])
+def test_same_number_in_distinct_galleries_is_not_a_shared_candidate(tmp_path, other):
+    now = Clock().now()
+    first = SearchProfile.parse(DEFAULTS)
+    second = SearchProfile.parse(DEFAULTS | other)
+    with closing(open_profiles(tmp_path / "db")) as db, db:
+        for profile in (first, second):
+            db.execute(
+                "INSERT INTO search_candidates(scope,post,first_seen,uncertain) VALUES(?,?,?,0)",
+                (profile.identity(), "22", now.isoformat()),
+            )
+        assert _shared_ready_post(db, first, second, now) is None
 
 
 @pytest.mark.parametrize("blocked", [None, "first", "second"])

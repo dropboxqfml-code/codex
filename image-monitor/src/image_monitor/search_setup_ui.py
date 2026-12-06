@@ -39,6 +39,7 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <div id="pair-row" hidden><label>두 번째 저장 검색<select id="second-search">
 <option value="">검색 조건 선택</option></select></label>
 <span id="pair-actions" hidden><button value="pair">두 검색 첫 페이지 시험</button>
+<label><input type="checkbox" id="prefer-shared"> 수집 시 공통 대기 글 우선</label>
 <button value="collect_pair">두 검색에서 다음 글 1건씩 수집</button></span></div>
 <label id="recent-row" hidden>최근 사용한 갤러리<select id="recent">
 <option value="">목록에서 선택</option></select></label>
@@ -156,6 +157,8 @@ form.onsubmit=e=>{e.preventDefault();window.submission=selectedFields();
  window.submission.cycles=e.submitter?.value || '1';
  if(['pair','collect_pair'].includes(window.submission.cycles))
   window.submission.secondScope=secondSearch.value;
+ if(window.submission.cycles==='collect_pair')
+  window.submission.preferShared=document.querySelector('#prefer-shared').checked;
  if(window.submission.cycles==='monitor'){
   if(monitorEnd.value==='monitor_until_save')window.submission.cycles=monitorEnd.value;
   else window.submission.cycles=(sessionOnly.checked?'monitor_session':'monitor')+
@@ -291,6 +294,7 @@ def choose_profile(driver, executables, settings, db, image_root):
                 cycles = fields.pop("cycles")
                 saved_scope = fields.pop("savedScope")
                 second_scope = fields.pop("secondScope", "")
+                prefer_shared = fields.pop("preferShared", False)
                 profile = SearchProfile.parse(fields)
                 restored = profile.identity() == saved_scope and saved_scope in by_scope
                 if cycles in {"pair", "collect_pair"}:
@@ -302,7 +306,9 @@ def choose_profile(driver, executables, settings, db, image_root):
                     return (
                         profile,
                         datetime.now(UTC),
-                        PairedSearchTrial(second, collect=cycles == "collect_pair"),
+                        PairedSearchTrial(
+                            second, collect=cycles == "collect_pair", prefer_shared=prefer_shared
+                        ),
                         True,
                     )
                 if (

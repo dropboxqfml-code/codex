@@ -922,6 +922,7 @@ def preview(
     stop_requested=None,
     visit_document=visit,
     test_save_pause=None,
+    preferred_pair_post=None,
 ):
     """Read the current search under its lease, then collect a bounded set of queued posts."""
     if batch and collect_root is None:
@@ -1014,6 +1015,13 @@ def preview(
         candidates = {post: "session" for (post,) in rows}
     else:
         candidates = _queued_candidates(db, key, eligible_at, limit)
+        if preferred_pair_post is not None:
+            preferred = _queued_candidates(
+                db, key, eligible_at, 1, page_posts=[preferred_pair_post]
+            )
+            result["shared_candidate_selected"] = bool(preferred)
+            if preferred:
+                candidates = preferred
     if prefer_fresh and not session_only:
         priority = {}
         if reserve_retry_turn:
@@ -1848,14 +1856,31 @@ def search_trial(db, profile, page, cycles, *, saved_search_restored=False, **op
     }
 
 
+def _shared_ready_post(db, first, second, now):
+    if (first.kind, first.gallery) != (second.kind, second.gallery):
+        return None
+    cutoff = now.astimezone(UTC).isoformat()
+    row = db.execute(
+        """SELECT a.post FROM search_candidates a JOIN search_candidates b ON b.post=a.post
+           WHERE a.scope=? AND b.scope=? AND a.unavailable=0 AND b.unavailable=0
+             AND a.retry_after_utc<=? AND b.retry_after_utc<=?
+           ORDER BY a.attempts+b.attempts, a.first_seen, a.rowid LIMIT 1""",
+        (first.identity(), second.identity(), cutoff, cutoff),
+    ).fetchone()
+    return row[0] if row else None
+
+
 @dataclass(frozen=True)
 class PairedSearchTrial:
     second: SearchProfile
     collect: bool = False
+    prefer_shared: bool = False
 
-    def run(self, db, first, page, *, work_root=None, **options):
+    def run(self, db, first, page, *, work_root=None, now=lambda: datetime.now(UTC), **options):
         if self.collect and work_root is None:
             raise ValueError("Collection requires an output directory")
+        prefer_shared = self.collect and self.prefer_shared
+        shared = _shared_ready_post(db, first, self.second, now()) if prefer_shared else None
         turns = []
         for profile in (first, self.second):
             remember_gallery(db, profile)
@@ -1866,6 +1891,8 @@ class PairedSearchTrial:
                 1,
                 saved_search_restored=True,
                 collect_root=work_root if self.collect else None,
+                preferred_pair_post=shared,
+                now=now,
                 **options,
             )
             turns.append(turn)
@@ -1880,6 +1907,14 @@ class PairedSearchTrial:
             "searches_completed": sum(turn["status"] == "page_checked" for turn in turns),
             "searches": turns,
         }
+        if prefer_shared:
+            report["shared_candidate_found"] = shared is not None
+            report["shared_post_checked"] = len(turns) == 2 and all(
+                turn.get("shared_candidate_selected")
+                and turn["status"] == "page_checked"
+                and turn.get("post_date_decision") == "in_range"
+                for turn in turns
+            )
         if self.collect:
             report["saved_files"] = sum(turn["saved_files"] for turn in turns)
             report["already_saved"] = sum(
@@ -2101,6 +2136,13 @@ def summary_ko(result):
             ]
         else:
             lines = [f"저장 검색 2개 중 {result['searches_completed']}개 시험을 마쳤습니다."]
+        if "shared_candidate_found" in result:
+            if result["shared_post_checked"]:
+                lines.append("두 검색에서 같은 대기 글의 본문을 확인했습니다.")
+            elif result["shared_candidate_found"]:
+                lines.append("공통 대기 글을 선택했고, 두 검색의 본문 확인은 끝나지 않았습니다.")
+            else:
+                lines.append("시작 시 함께 처리할 공통 대기 글이 없어 검색별 순서를 적용했습니다.")
         for order, turn in enumerate(result["searches"], 1):
             lines.append(f"{order}번째 검색. {summary_ko(turn)}")
         return " ".join(lines)

@@ -102,8 +102,17 @@ def test_collect_new_post_on_first_visit_and_resume_partial_save(browser, tmp_pa
         assert run()["detail_pages"] == 0
 
 
-@pytest.mark.parametrize("disk_full", [False, True])
-def test_two_searches_collect_one_shared_file(browser, tmp_path, monkeypatch, disk_full):
+@pytest.mark.parametrize(
+    ("disk_full", "sharing"),
+    [
+        (False, "off"),
+        (True, "off"),
+        (False, "ready"),
+        (True, "ready"),
+        (False, "empty"),
+    ],
+)
+def test_two_searches_collect_one_shared_file(browser, tmp_path, monkeypatch, disk_full, sharing):
     clock = Clock()
     first, second = [
         SearchProfile.parse(DEFAULTS | {"gallery": "fixture", "keyword": word})
@@ -149,9 +158,26 @@ def test_two_searches_collect_one_shared_file(browser, tmp_path, monkeypatch, di
     with closing(open_profiles(tmp_path / "db")) as db, browser.new_context() as ctx:
         for profile in (first, second):
             start_search(db, profile, clock.now())
+        if sharing == "ready":
+            with db:
+                for profile, private in ((first, "30"), (second, "31")):
+                    for post_id in (private, "41", "42", "22"):
+                        db.execute(
+                            "INSERT INTO search_candidates(scope,post,first_seen,uncertain,"
+                            "retry_after_utc,unavailable) VALUES(?,?,?,0,?,?)",
+                            (
+                                profile.identity(),
+                                post_id,
+                                clock.now().isoformat(),
+                                "2099-01-01T00:00:00+00:00"
+                                if profile == second and post_id == "41"
+                                else "",
+                                int(profile == first and post_id == "42"),
+                            ),
+                        )
         ctx.route("**/*", serve)
         page = ctx.new_page()
-        action = PairedSearchTrial(second, collect=True)
+        action = PairedSearchTrial(second, collect=True, prefer_shared=sharing != "off")
         options = dict(work_root=tmp_path, now=clock.now, sleep=clock.sleep)
         if disk_full:
             with monkeypatch.context() as m:
@@ -159,7 +185,9 @@ def test_two_searches_collect_one_shared_file(browser, tmp_path, monkeypatch, di
                 stopped = action.run(db, first, page, **options)
             assert stopped["status"] == "disk_full" and len(stopped["searches"]) == 1
             assert stopped["saved_files"] == 0 and not observed
-            assert stopped["searches"][0]["pending_at_end"] == 1
+            assert stopped["searches"][0]["pending_at_end"] == (3 if sharing == "ready" else 1)
+            if sharing == "ready":
+                assert stopped["shared_candidate_found"] and not stopped["shared_post_checked"]
         result = action.run(db, first, page, **options)
         assert result["mode"] == "paired_search_collection"
         assert result["status"] == "page_checked" and result["searches_completed"] == 2, result
@@ -168,7 +196,14 @@ def test_two_searches_collect_one_shared_file(browser, tmp_path, monkeypatch, di
             {"body_saved": 1},
             {"already_saved": 1},
         ]
-        assert all(t["pending_at_end"] == 0 for t in result["searches"])
+        if sharing == "off":
+            assert "shared_candidate_found" not in result
+        else:
+            assert result["shared_candidate_found"] is (sharing == "ready")
+            assert result["shared_post_checked"] is (sharing == "ready")
+        assert [t["pending_at_end"] for t in result["searches"]] == (
+            [2, 3] if sharing == "ready" else [0, 0]
+        )
         ((saved, before_bytes, before_time),) = observed
         assert list((tmp_path / "saved-images").rglob("shared.png")) == [saved]
         assert (

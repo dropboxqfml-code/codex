@@ -10,6 +10,8 @@
 
 선택한 검색의 재시도·열람 불가 글을 로컬 JSON으로 내보냅니다. [Windows 시험 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
 
+배포 ZIP에서 내보내기·이력 검색·용량·감시 창·설정·수집·패키징 시험 204건, 부분 복구 73건, 기간별 수집 399건이 통과했습니다. Windows 전체 시험은 4,865건 통과, 8건 건너뜀, 실패·오류 0건입니다. [alpha.12 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47664116119)
+
 [0.6.0-alpha.11 Windows 개발판 ZIP 다운로드](image-monitor-windows-test-0.6.0-alpha.11.zip?raw=1)
 
 저장된 검색을 선택해 해당 갤러리의 저장 이력을 파일명이나 글번호로 조회합니다.

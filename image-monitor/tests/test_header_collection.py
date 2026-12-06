@@ -244,6 +244,42 @@ def test_two_searches_collect_one_shared_file(browser, tmp_path, monkeypatch, di
         assert not history.run(reopened, first, root)["shared_post_found"]
 
 
+@pytest.mark.parametrize("post_count", [0, 1, 5, 6])
+def test_recent_shared_files_count_distinct_posts_and_respect_limit(tmp_path, post_count):
+    first, second = [SearchProfile.parse(DEFAULTS | {"keyword": k}) for k in ("first", "second")]
+    with closing(open_profiles(tmp_path / "db")) as db:
+        for post in range(1, post_count + 1):
+            for profile in (first, second):
+                for order in range(1, post + 1):
+                    db.execute(
+                        "INSERT INTO saved_response_files VALUES(?,?,?,?,?,?,?)",
+                        (
+                            profile.identity(),
+                            str(post),
+                            str(order),
+                            "chrome",
+                            order,
+                            "p.png",
+                            "0" * 64,
+                        ),
+                    )
+        # A newer receipt belonging only to the first search cannot displace a common post.
+        db.execute(
+            "INSERT INTO saved_response_files VALUES(?,?,?,?,?,?,?)",
+            (first.identity(), "9", "1", "chrome", 1, "p.png", "0" * 64),
+        )
+        result = SharedSaveHistory(second, recent=True).run(db, first, tmp_path)
+        assert result["posts_checked"] == min(post_count, 5)
+        assert result["more_posts"] is (post_count > 5)
+        counts = list(range(post_count, max(post_count - 5, 0), -1))
+        assert [p["shared_files"] for p in result["posts"]] == counts
+        if counts:
+            assert result["file_checks"]["missing"] == sum(counts)
+            assert result["matching_records"] == result["shared_files"] == sum(counts)
+            assert result["search_record_counts"] == [sum(counts)] * 2
+            assert f"공통 글 {len(counts)}건" in summary_ko(result)
+
+
 @pytest.mark.parametrize("interrupted", [False, True])
 def test_batch_reads_list_once_and_resumes_queue(browser, tmp_path, interrupted):
     clock = Clock()

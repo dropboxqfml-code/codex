@@ -229,6 +229,7 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
         (False, "collect"),
         (False, "shared"),
         (False, "history"),
+        (False, "recent"),
     ],
 )
 def test_restore_saved_search_and_resume_legacy_queue(
@@ -317,6 +318,7 @@ def test_restore_saved_search_and_resume_legacy_queue(
                 "collect": "두 검색에서 다음 글 1건씩 수집",
                 "shared": "두 검색에서 다음 글 1건씩 수집",
                 "history": "공통 저장 파일 확인",
+                "recent": "최근 공통 글 5건 확인",
             }[pair]
             page.get_by_role("button", name=label).click()
         else:
@@ -335,8 +337,8 @@ def test_restore_saved_search_and_resume_legacy_queue(
         assert chosen == SearchProfile.parse({**vars(period), "browser": "edge"})
         assert restored is (not retype_keyword)
         second = SearchProfile.parse({**vars(other), "browser": "edge"})
-        if pair == "history":
-            assert action == SharedSaveHistory(second)
+        if pair in {"history", "recent"}:
+            assert action == SharedSaveHistory(second, recent=pair == "recent")
         elif pair:
             assert action == PairedSearchTrial(
                 second, collect=pair != "trial", prefer_shared=pair == "shared"

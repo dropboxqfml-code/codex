@@ -3,7 +3,9 @@
 import json
 import re
 import secrets
+import socket
 import threading
+import time
 import uuid
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -400,6 +402,27 @@ class _MonitorHandler(BaseHTTPRequestHandler):
         except Exception:
             self._respond(500, {"error": "monitor_status_unavailable"})
 
+    def _reject_post(self, status, payload):
+        self._respond(status, payload)
+        # Deliver the final response before closing a Windows socket whose peer
+        # may still be transmitting the request body. Never dispatch that body.
+        try:
+            self.wfile.flush()
+            self.connection.shutdown(socket.SHUT_WR)
+            deadline = time.monotonic() + 0.5
+            remaining = MAX_BODY_BYTES
+            while remaining:
+                timeout = deadline - time.monotonic()
+                if timeout <= 0:
+                    break
+                self.connection.settimeout(timeout)
+                chunk = self.connection.recv(remaining)
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass
+
     def do_POST(self):
         token = self._one_header("X-Image-Monitor-Token")
         if (
@@ -410,13 +433,13 @@ class _MonitorHandler(BaseHTTPRequestHandler):
             or len(token) > 128
             or not secrets.compare_digest(token, self.server.token)
         ):
-            self._respond(403, {"error": "forbidden"})
+            self._reject_post(403, {"error": "forbidden"})
             return
         if self.path != self.server.base_path + "api/action":
-            self._respond(404, {"error": "not_found"})
+            self._reject_post(404, {"error": "not_found"})
             return
         if self.headers.get_all("Transfer-Encoding"):
-            self._respond(400, {"error": "invalid_request_body"})
+            self._reject_post(400, {"error": "invalid_request_body"})
             return
         length = self._one_header("Content-Length")
         if (
@@ -425,14 +448,14 @@ class _MonitorHandler(BaseHTTPRequestHandler):
             or not length.isascii()
             or not length.isdigit()
         ):
-            self._respond(400, {"error": "invalid_request_body"})
+            self._reject_post(400, {"error": "invalid_request_body"})
             return
         length = int(length)
         if not 1 <= length <= MAX_BODY_BYTES:
-            self._respond(413, {"error": "request_body_too_large"})
+            self._reject_post(413, {"error": "request_body_too_large"})
             return
         if self._one_header("Content-Type") != "application/json":
-            self._respond(415, {"error": "json_required"})
+            self._reject_post(415, {"error": "json_required"})
             return
         try:
             raw = self.rfile.read(length)

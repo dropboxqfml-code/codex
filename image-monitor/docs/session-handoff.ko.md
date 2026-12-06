@@ -1,11 +1,11 @@
 # Image Monitor 개발 인수인계
 
-현재 개발판은 **0.6.0-alpha.6**, 정식판은 **0.5.0**이다. 재시작 후 두 검색의 공통 저장 기록과 실제 이미지 파일을 대조할 수 있다. [개발판 ZIP](../../downloads/image-monitor-windows-test-0.6.0-alpha.6.zip?raw=1) · [정식판 ZIP](../../downloads/image-monitor-windows-test-0.5.0.zip?raw=1)
+현재 개발판은 **0.6.0-alpha.7**, 정식판은 **0.5.0**이다. 두 검색이 공통으로 저장한 최근 글을 최대 5건까지 한 번에 확인한다. [개발판 ZIP](../../downloads/image-monitor-windows-test-0.6.0-alpha.7.zip?raw=1) · [정식판 ZIP](../../downloads/image-monitor-windows-test-0.5.0.zip?raw=1)
 
 ## 어디서 이어갈지
 
 - 저장소 `dropboxqfml-code/codex`의 브랜치 `artifacts/image-monitor-native-probe-20261114`에서 작업한다. 프로젝트는 `image-monitor/`, 버전별 Windows ZIP은 저장소 루트의 `downloads/`에 있다. [배포 목록](../../downloads/README.md)
-- 먼저 이 문서의 **0.6.0-alpha.6에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
+- 먼저 이 문서의 **0.6.0-alpha.7에서 이어갈 작업**을 읽고, 첨부 TXT의 버전과 마지막 `RESULT`를 대조한다. 초기 요구사항은 [전체 구조 설계](program-design.ko.md), 버전별 완료 기준은 [5단계 개발 계획](development-roadmap.ko.md), 상세 수치와 시험 범위는 [검증 기록](validation.md)에 있다.
 - 이 세션의 시작점은 alpha.39 커밋 `347640cd00b06085578dadcdb01cf188241598bc`였다. alpha.98 동작을 재현할 기준 커밋은 `8a7bba80c055275a36e53e53f221814d1a51df4f`다. [이전 인계서](../../downloads/IMAGE_MONITOR_HANDOFF_alpha39_ko.txt)
 
 ## 유지할 사용자 요구사항
@@ -77,6 +77,12 @@
 | 지정 기간·재개 인수 | [날짜와 대기열](../src/image_monitor/configured_search.py), [중지·재개 시험](../tests/test_period_resume.py), [여러 쪽 수집](../src/image_monitor/period_scan.py), [목록 재개 시험](../tests/test_period_scan.py) |
 
 일반 실행 진입점은 `START_IMAGE_MONITOR.cmd`다. 설정 기반 작업 기록은 `%LOCALAPPDATA%\ImageMonitorSearch\search-profiles.sqlite`, 파일은 같은 폴더의 `saved-images` 아래에 있다. 과거 버전의 자료는 보존한다. 기간 회귀 시험은 임시 DB와 로컬 시험 글을 사용하고, 실사이트 운용 점검은 선택한 검색의 기존 DB를 사용한다. 이전 버전 파일에 우클릭 이름 확인 근거를 소급해 부여하지 않는다.
+
+## 0.6.0-alpha.7에서 이어갈 작업
+
+alpha.6 사용자 TXT 세 개에서 각 검색의 기록 2건과 공통 파일 2장이 일치했다. Windows 전체 회귀는 로컬 감시 창이 거절 응답을 보낸 뒤 연결을 닫는 시험에서 멈췄다. [검증 기록](validation.md#060-alpha6-공통-파일-대조와-alpha7-최근-이력-조회)
+
+alpha.7의 ‘최근 공통 글 5건 확인’에서 글 수와 글별 결과, 파일 검증 합계를 확인한다. 공통 글이 한 건뿐이면 그 한 건으로 완료한다. [시험 안내](../WINDOWS_TEST_GUIDE.txt)
 
 ## 0.6.0-alpha.6에서 이어갈 작업
 

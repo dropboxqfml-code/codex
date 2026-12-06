@@ -42,7 +42,8 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <span id="pair-actions" hidden><button value="pair">두 검색 첫 페이지 시험</button>
 <label><input type="checkbox" id="prefer-shared"> 수집 시 공통 대기 글 우선</label>
 <button value="collect_pair">두 검색에서 다음 글 1건씩 수집</button>
-<button value="shared_history">공통 저장 파일 확인</button></span></div>
+<button value="shared_history">공통 저장 파일 확인</button>
+<button value="recent_history">최근 공통 글 5건 확인</button></span></div>
 <label id="recent-row" hidden>최근 사용한 갤러리<select id="recent">
 <option value="">목록에서 선택</option></select></label>
 <div class="row"><label>갤러리 종류<select name="kind"><option value="normal">일반 갤러리</option>
@@ -157,7 +158,7 @@ form.addEventListener('change',previewSelection);
 form.onsubmit=e=>{e.preventDefault();window.submission=selectedFields();
  window.submission.savedScope=savedSearch.value;
  window.submission.cycles=e.submitter?.value || '1';
- if(['pair','collect_pair','shared_history'].includes(window.submission.cycles))
+ if(['pair','collect_pair','shared_history','recent_history'].includes(window.submission.cycles))
   window.submission.secondScope=secondSearch.value;
  if(window.submission.cycles==='collect_pair')
   window.submission.preferShared=document.querySelector('#prefer-shared').checked;
@@ -299,14 +300,15 @@ def choose_profile(driver, executables, settings, db, image_root):
                 prefer_shared = fields.pop("preferShared", False)
                 profile = SearchProfile.parse(fields)
                 restored = profile.identity() == saved_scope and saved_scope in by_scope
-                if cycles in {"pair", "collect_pair", "shared_history"}:
+                if cycles in {"pair", "collect_pair", "shared_history", "recent_history"}:
                     if not restored or second_scope == saved_scope or second_scope not in by_scope:
                         raise ValueError("서로 다른 저장 검색 두 개를 선택하세요.")
                     second = SearchProfile.parse(
                         by_scope[second_scope] | {"browser": profile.browser}
                     )
-                    if cycles == "shared_history":
-                        return profile, datetime.now(UTC), SharedSaveHistory(second), True
+                    if cycles in {"shared_history", "recent_history"}:
+                        history = SharedSaveHistory(second, recent=cycles == "recent_history")
+                        return profile, datetime.now(UTC), history, True
                     return (
                         profile,
                         datetime.now(UTC),

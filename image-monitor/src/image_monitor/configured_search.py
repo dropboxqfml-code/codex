@@ -2136,7 +2136,8 @@ def summary_ko(result):
         first, second = result["search_record_counts"]
         checks = result["file_checks"]
         return (
-            f"공통 글 1건의 저장 기록은 첫 검색 {first}건, 둘째 검색 {second}건이며 "
+            f"공통 글 {result.get('posts_checked', 1)}건의 저장 기록은 "
+            f"첫 검색 {first}건, 둘째 검색 {second}건이며 "
             f"그중 {result['matching_records']}건이 일치합니다. "
             f"공통 파일 {result['shared_files']}장 중 "
             f"내용 확인 {checks['verified']}장, 누락 {checks['missing']}장, "

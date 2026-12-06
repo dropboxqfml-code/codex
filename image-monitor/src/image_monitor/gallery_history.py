@@ -6,14 +6,25 @@ from image_monitor import PUBLIC_VERSION
 from image_monitor.gallery_storage import record_scopes
 
 
-def gallery_history_rows(db, profile):
-    scopes = record_scopes(db).get((profile.kind, profile.gallery), [])
-    return db.execute(
-        """SELECT post,body_order,relative_path,COUNT(DISTINCT scope)
-           FROM saved_response_files WHERE scope IN (SELECT value FROM json_each(?))
-           GROUP BY post,body_order,relative_path ORDER BY MAX(rowid) DESC""",
-        (json.dumps(scopes),),
+def gallery_history_rows(db, gallery=None):
+    groups = record_scopes(db)
+    identities = [
+        identity
+        for identity in groups
+        if (gallery is None or identity == gallery)
+        and identity[0] in ("normal", "minor", "mini")
+        and isinstance(identity[1], str)
+    ]
+    scope_indices = {
+        scope: index for index, identity in enumerate(identities) for scope in groups[identity]
+    }
+    rows = db.execute(
+        """SELECT post,body_order,relative_path,COUNT(DISTINCT scope),g.value
+           FROM json_each(?) AS g JOIN saved_response_files AS f ON f.scope=g.key
+           GROUP BY g.value,post,body_order,relative_path ORDER BY MAX(f.rowid) DESC""",
+        (json.dumps(scope_indices),),
     ).fetchall()
+    return identities, rows
 
 
 _VIEW = """<!doctype html><html lang="ko"><meta charset="utf-8">
@@ -33,7 +44,12 @@ border-bottom:1px solid #bbb;overflow-wrap:anywhere} output{display:block;margin
 <button id="prev">이전</button><button id="next">다음</button>
 <button id="done">결과 저장 및 종료</button></html>"""
 
-_INIT = """([label,rows])=>{
+_INIT = """([label,rows,galleries])=>{
+if(galleries!==null){
+  document.title=document.querySelector('h1').textContent='전체 갤러리 저장 기록 검색';
+  const th=document.createElement('th');th.textContent='갤러리';
+  document.querySelector('thead tr').prepend(th);
+}
 document.querySelector('#gallery').textContent=label;
 const term=document.querySelector('#term'), field=document.querySelector('#field');
 const prev=document.querySelector('#prev'), next=document.querySelector('#next');
@@ -43,9 +59,10 @@ let matches=rows, offset=0, mode='all';
 function render(){
   const visible=matches.slice(offset,offset+size);
   body.replaceChildren();
-  for(const row of visible){
+  for(const [post,order,path,count,index] of visible){
     const tr=body.insertRow();
-    for(const value of row)tr.insertCell().textContent=value;
+    if(galleries!==null)tr.insertCell().textContent=galleries[index];
+    for(const value of [post,order,path,count])tr.insertCell().textContent=value;
   }
   prev.disabled=offset===0;next.disabled=offset+size>=matches.length;
   document.querySelector('#status').textContent=matches.length
@@ -71,14 +88,14 @@ render();
 }"""
 
 
-def show_gallery_history(driver, executable, label, rows):
+def show_gallery_history(driver, executable, label, rows, galleries=None):
     from playwright.sync_api import Error
 
     browser = driver.chromium.launch(executable_path=str(executable), headless=False)
     try:
         page = browser.new_page(viewport={"width": 960, "height": 680})
         page.set_content(_VIEW)
-        page.evaluate(_INIT, [label, rows])
+        page.evaluate(_INIT, [label, rows, galleries])
         try:
             page.wait_for_selector("#done:disabled", state="attached", timeout=0)
             counts = page.evaluate("window.finishedCounts")
@@ -88,7 +105,8 @@ def show_gallery_history(driver, executable, label, rows):
             raise
         return {
             "version": PUBLIC_VERSION,
-            "mode": "gallery_save_history",
+            "mode": "all_gallery_save_history" if galleries is not None else "gallery_save_history",
+            **({"galleries_with_paths": len(galleries)} if galleries is not None else {}),
             "status": "gallery_history_checked",
             "recorded_paths": len(rows),
             **counts,

@@ -1952,13 +1952,19 @@ def run_setup(work_root: Path):
         if selected is None:
             return {"status": "cancelled", "version": PUBLIC_VERSION}
         profile, accepted_at, cycles, restored = selected
-        if cycles == "gallery_history":
+        if cycles in {"gallery_history", "all_gallery_history"}:
             from image_monitor.gallery_history import gallery_history_rows, show_gallery_history
 
             with watch_run_lock(path, MONITOR_SCOPE):
-                rows = gallery_history_rows(db, profile)
-                label = gallery_label(db, profile.kind, profile.gallery)
-            return show_gallery_history(driver, executables[profile.browser], label, rows)
+                gallery = (profile.kind, profile.gallery) if cycles == "gallery_history" else None
+                identities, rows = gallery_history_rows(db, gallery)
+                if gallery is None:
+                    labels = [gallery_label(db, *identity) for identity in identities]
+                    title = f"저장 기록이 있는 갤러리 {len(labels)}곳"
+                else:
+                    labels = None
+                    title = gallery_label(db, *gallery)
+            return show_gallery_history(driver, executables[profile.browser], title, rows, labels)
         if cycles == "storage_overview":
             with watch_run_lock(path, MONITOR_SCOPE):
                 report, identities = storage_overview(db, work_root / "saved-images")
@@ -2175,9 +2181,14 @@ def summary_ko(result):
             f"열람 불가 글 {result['unavailable_posts']:,}건을 내보냈습니다. "
             rf"저장 파일은 %LOCALAPPDATA%\ImageMonitorSearch\exports\{result['export_file']}입니다."
         )
-    if result.get("mode") == "gallery_save_history":
+    if result.get("mode") in {"gallery_save_history", "all_gallery_save_history"}:
+        prefix = (
+            f"갤러리 {result['galleries_with_paths']:,}곳의 "
+            if result["mode"] == "all_gallery_save_history"
+            else ""
+        )
         return (
-            f"저장 경로 {result['recorded_paths']:,}개 중 {result['matching_paths']:,}개가 "
+            f"{prefix}저장 경로 {result['recorded_paths']:,}개 중 {result['matching_paths']:,}개가 "
             f"검색 조건에 맞았습니다. 마지막 화면에 {result['displayed_paths']:,}개를 표시했습니다."
         )
     if result.get("mode") == "gallery_storage_overview":

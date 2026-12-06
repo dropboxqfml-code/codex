@@ -952,7 +952,10 @@ def test_overview_from_setup_displays_local_gallery_and_returns_anonymous_report
     assert profile.gallery not in str(report) and len(pages) == 2
 
 
-def test_saved_path_search_from_setup_pages_filters_and_redacts(browser, monkeypatch, tmp_path):
+@pytest.mark.parametrize("all_galleries", [False, True])
+def test_saved_path_search_from_setup_pages_filters_and_redacts(
+    browser, monkeypatch, tmp_path, all_galleries
+):
     from contextlib import nullcontext
 
     from playwright import sync_api
@@ -1006,29 +1009,48 @@ def test_saved_path_search_from_setup_pages_filters_and_redacts(browser, monkeyp
 
     def wait(page, selector, **kwargs):
         if len(pages) == 1:
-            page.get_by_label("저장된 검색 조건").select_option(profile.identity())
-            page.get_by_role("button", name="갤러리 저장 기록 검색").click()
+            if all_galleries:
+                page.get_by_label("키워드").fill("")
+                page.get_by_role("button", name="전체 갤러리 저장 기록 검색", exact=True).click()
+            else:
+                page.get_by_label("저장된 검색 조건").select_option(profile.identity())
+                page.get_by_role("button", name="갤러리 저장 기록 검색", exact=True).click()
         else:
             rows = page.locator("tbody tr")
             assert rows.count() == 50
             page.get_by_role("button", name="다음", exact=True).click()
-            assert rows.count() == 6
+            assert rows.count() == (8 if all_galleries else 6)
             page.get_by_role("button", name="이전", exact=True).click()
             box = page.get_by_label("검색어", exact=True)
             box.fill("revision-abc")
             assert rows.count() == 0
             box.fill("private_%")
-            assert rows.count() == 1 and rows.first.locator("td").all_text_contents() == [
+            expected = [
                 "123",
                 "2",
                 "revision-abc/Private_%<사진>.png",
                 "2",
             ]
+            if all_galleries:
+                assert rows.count() == 2
+                assert rows.nth(0).locator("td").all_text_contents() == [
+                    "마이너 갤러리 history_private",
+                    *expected[:-1],
+                    "1",
+                ]
+                assert rows.nth(1).locator("td").all_text_contents() == [
+                    "일반 갤러리 history_private",
+                    *expected,
+                ]
+            else:
+                assert (
+                    rows.count() == 1 and rows.first.locator("td").all_text_contents() == expected
+                )
             page.get_by_label("검색 기준").select_option("post")
             box.fill("12")
             assert rows.count() == 0
             box.fill("123")
-            assert rows.count() == 2
+            assert rows.count() == (3 if all_galleries else 2)
             page.get_by_role("button", name="결과 저장 및 종료").click()
         return actual_wait(page, selector, **(kwargs | {"timeout": 5000}))
 
@@ -1048,11 +1070,12 @@ def test_saved_path_search_from_setup_pages_filters_and_redacts(browser, monkeyp
     assert report == {
         "version": configured_search.PUBLIC_VERSION,
         "status": "gallery_history_checked",
-        "mode": "gallery_save_history",
-        "recorded_paths": 56,
+        "mode": "all_gallery_save_history" if all_galleries else "gallery_save_history",
+        **({"galleries_with_paths": 2} if all_galleries else {}),
+        "recorded_paths": 58 if all_galleries else 56,
         "filter_mode": "post",
-        "matching_paths": 2,
-        "displayed_paths": 2,
+        "matching_paths": 3 if all_galleries else 2,
+        "displayed_paths": 3 if all_galleries else 2,
         "page_number": 1,
         "list_pages": 0,
         "detail_pages": 0,

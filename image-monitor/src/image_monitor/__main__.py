@@ -208,6 +208,7 @@ def main() -> int:
                 "shared_history_checked",
                 "gallery_storage_checked",
                 "gallery_history_checked",
+                "queue_issues_exported",
                 "saved_name_checked",
                 "no_saved_reference",
                 "saved_references_deferred",

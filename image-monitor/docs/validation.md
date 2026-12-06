@@ -3297,3 +3297,9 @@ alpha.10은 저장된 검색의 갤러리 종류·ID별로 용량을 한 번 집
 사용자 Windows 결과 `WINDOWS_TEST_RESULT-32056-26012.txt`는 0.6.0-alpha.10, `gallery_storage_overview`, `gallery_storage_checked`, 마지막 줄 `RESULT: SEARCH_SETUP`이다. 갤러리 1곳 중 기준 도달 1곳, 기준 미만·판정 보류·알림 꺼짐은 0곳이었다. 190 MiB 기준에 파일 349장, 206,082,066바이트로 alpha.9와 일치했다. 누락·확인 불가 경로와 새 저장·목록 및 본문 방문은 모두 0건이었다. Windows 전체 시험은 4,861건 통과, 8건 건너뜀, 실패·오류 0건이었다. [alpha.10 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47644068915)
 
 alpha.11은 선택한 갤러리의 저장 기록을 글·본문 순번·상대 경로로 묶어 한 번 읽은 뒤 로컬 화면에서 필터링한다. 시험에서 고유 경로 56개를 50개와 6개로 나눠 표시하고, 다른 갤러리 종류의 기록을 제외했다. 파일명 대소문자와 특수문자, 수정본 폴더, 중복 경로의 검색 수, 일치하는 글번호, 결과가 없는 경우를 검사한다. 공유 TXT에는 검색 문자열과 실제 경로를 포함하지 않는다.
+
+## 0.6.0-alpha.11 글번호 검색과 alpha.12 대기열 내보내기
+
+사용자 Windows 결과 `WINDOWS_TEST_RESULT-22565-29069.txt`는 0.6.0-alpha.11, `gallery_save_history`, `gallery_history_checked`, 마지막 줄 `RESULT: SEARCH_SETUP`이다. 전체 저장 경로 349개에서 `filter_mode=post`로 2개가 일치했고 1페이지에 2개 모두 표시됐다. 새 저장·목록 및 본문 방문은 모두 0건이었다. Windows 전체 시험은 4,862건 통과, 8건 건너뜀, 실패·오류 0건이었다. [alpha.11 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47652310088)
+
+alpha.12 대기열 내보내기는 선택한 검색의 현재 상태를 파일로 기록한다. 시험에서 재시도 시각과 열람 불가 표시가 함께 있는 글은 열람 불가로 한 번만 분류했다. 다른 검색의 글, 일반 대기 글, 시도 횟수만 있는 글은 제외했다. 빈 목록, 반복 내보내기, 파일 쓰기 실패 시 이전 파일 보존과 임시 파일 정리도 확인한다.

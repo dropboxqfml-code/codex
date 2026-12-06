@@ -232,6 +232,7 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
         (False, "history"),
         (False, "recent"),
         (False, "storage"),
+        (False, "queue_export"),
         (False, "alert"),
     ],
 )
@@ -315,6 +316,8 @@ def test_restore_saved_search_and_resume_legacy_queue(
             expect(field).to_have_value("190")
             field.fill("200")
             page.get_by_role("button", name="용량 알림 기준 저장 및 확인").click()
+        elif pair == "queue_export":
+            page.get_by_role("button", name="재시도·열람 불가 글 내보내기").click()
         elif pair == "storage":
             page.get_by_role("button", name="갤러리 저장 용량 확인").click()
         elif pair:
@@ -350,6 +353,8 @@ def test_restore_saved_search_and_resume_legacy_queue(
         second = SearchProfile.parse({**vars(other), "browser": "edge"})
         if pair == "alert":
             assert action == GalleryStorageAlert(200)
+        elif pair == "queue_export":
+            assert action == "export_queue_issues"
         elif pair == "storage":
             assert action == "gallery_storage"
         elif pair in {"history", "recent"}:

@@ -1966,6 +1966,10 @@ def run_setup(work_root: Path):
             show_storage_overview(driver, executables[profile.browser], labels, report)
             return report
         with watch_run_lock(path, MONITOR_SCOPE):
+            if cycles == "export_queue_issues":
+                from image_monitor.queue_export import export_queue_issues
+
+                return export_queue_issues(db, profile, work_root)
             if cycles == "gallery_storage" or isinstance(cycles, GalleryStorageAlert):
                 alert = cycles if isinstance(cycles, GalleryStorageAlert) else None
                 return gallery_storage(db, profile, work_root / "saved-images", update_alert=alert)
@@ -2151,6 +2155,14 @@ def http_503_summary(result):
 
 
 def summary_ko(result):
+    if result.get("mode") == "queue_issue_export":
+        if result["status"] == "queue_export_failed":
+            return "내보내기 파일을 쓰지 못했습니다. 저장 공간과 exports 폴더의 권한을 확인하세요."
+        return (
+            f"재시도 시각이 기록된 글 {result['retry_scheduled_posts']:,}건, "
+            f"열람 불가 글 {result['unavailable_posts']:,}건을 내보냈습니다. "
+            rf"저장 파일은 %LOCALAPPDATA%\ImageMonitorSearch\exports\{result['export_file']}입니다."
+        )
     if result.get("mode") == "gallery_save_history":
         return (
             f"저장 경로 {result['recorded_paths']:,}개 중 {result['matching_paths']:,}개가 "

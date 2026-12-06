@@ -47,6 +47,7 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <button value="shared_history">공통 저장 파일 확인</button>
 <button value="recent_history">최근 공통 글 5건 확인</button></span></div>
 <div id="gallery-storage" hidden><button value="gallery_history">갤러리 저장 기록 검색</button>
+<button value="export_queue_issues">재시도·열람 불가 글 내보내기</button>
 <button value="gallery_storage">갤러리 저장 용량 확인</button>
 <label>조회 시 용량 알림 기준 (MiB, 0은 해제)
 <input id="storage-alert" inputmode="numeric" maxlength="13" value="0"></label>
@@ -326,7 +327,13 @@ def choose_profile(driver, executables, settings, db, image_root):
                 profile = SearchProfile.parse(fields)
                 restored = profile.identity() == saved_scope and saved_scope in by_scope
                 if (
-                    cycles in {"gallery_storage", "set_storage_alert", "gallery_history"}
+                    cycles
+                    in {
+                        "gallery_storage",
+                        "set_storage_alert",
+                        "gallery_history",
+                        "export_queue_issues",
+                    }
                     and not restored
                 ):
                     raise ValueError("저장된 검색 조건을 선택하세요.")
@@ -360,6 +367,7 @@ def choose_profile(driver, executables, settings, db, image_root):
                     cycles = int(cycles)
                 elif cycles not in {
                     "gallery_history",
+                    "export_queue_issues",
                     "gallery_storage",
                     "beta_monitor",
                     "beta_load",

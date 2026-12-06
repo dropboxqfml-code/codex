@@ -10,6 +10,8 @@
 
 갤러리별 용량 알림 기준을 MiB 단위로 저장하고 용량 조회 때 도달 여부를 확인합니다. [Windows 시험 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
 
+배포 ZIP에서 알림 기준·용량·감시 창·설정·이미지 수집·패키징 시험 198건, 부분 복구 73건, 기간별 수집 399건이 통과했습니다. Windows 전체 시험은 4,859건 통과, 8건 건너뜀, 실패·오류 0건입니다. [alpha.9 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47632397714)
+
 [0.6.0-alpha.8 Windows 개발판 ZIP 다운로드](image-monitor-windows-test-0.6.0-alpha.8.zip?raw=1)
 
 저장된 검색 한 개를 선택해 해당 갤러리의 저장 기록과 실제 파일 수·바이트를 확인합니다. 여러 검색이 공유하는 파일은 한 번만 합산합니다.

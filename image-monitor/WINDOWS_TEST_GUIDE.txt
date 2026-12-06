@@ -1,3 +1,3 @@
-﻿1. alpha.8 ZIP을 새 폴더에 풀고 image-monitor 폴더의 START_IMAGE_MONITOR.cmd를 실행하세요.
-2. ‘저장된 검색 조건’에서 alpha.7 시험에 사용한 검색 중 하나를 선택하세요.
-3. ‘갤러리 저장 용량 확인’을 누른 뒤 생성된 WINDOWS_TEST_RESULT-*.txt를 첨부하세요.
+﻿1. alpha.9 ZIP을 새 폴더에 풀고 image-monitor 폴더의 START_IMAGE_MONITOR.cmd를 실행하세요.
+2. 지난번 저장 검색을 선택하고 ‘조회 시 용량 알림 기준’에 190을 입력한 뒤 ‘용량 알림 기준 저장 및 확인’을 누르세요.
+3. 다시 실행해 같은 갤러리의 다른 저장 검색에서 ‘갤러리 저장 용량 확인’을 누른 뒤, 두 번의 WINDOWS_TEST_RESULT-*.txt를 첨부하세요.

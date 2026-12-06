@@ -182,6 +182,10 @@ def open_profiles(path):
         CREATE TABLE IF NOT EXISTS gallery_names (
             kind TEXT NOT NULL, gallery TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(kind,gallery)
         );
+        CREATE TABLE IF NOT EXISTS gallery_storage_alerts (
+            kind TEXT NOT NULL, gallery TEXT NOT NULL, mib INTEGER NOT NULL CHECK(mib > 0),
+            PRIMARY KEY(kind,gallery)
+        );
         CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS search_candidates (
             scope TEXT NOT NULL, post TEXT NOT NULL, first_seen TEXT NOT NULL,
@@ -1926,6 +1930,7 @@ class PairedSearchTrial:
 def run_setup(work_root: Path):
     from playwright.sync_api import sync_playwright
 
+    from image_monitor.gallery_storage import GalleryStorageAlert, gallery_storage
     from image_monitor.search_setup_ui import choose_profile
     from image_monitor.shared_save_history import SharedSaveHistory
 
@@ -1948,10 +1953,9 @@ def run_setup(work_root: Path):
             return {"status": "cancelled", "version": PUBLIC_VERSION}
         profile, accepted_at, cycles, restored = selected
         with watch_run_lock(path, MONITOR_SCOPE):
-            if cycles == "gallery_storage":
-                from image_monitor.gallery_storage import gallery_storage
-
-                return gallery_storage(db, profile, work_root / "saved-images")
+            if cycles == "gallery_storage" or isinstance(cycles, GalleryStorageAlert):
+                alert = cycles if isinstance(cycles, GalleryStorageAlert) else None
+                return gallery_storage(db, profile, work_root / "saved-images", update_alert=alert)
             if isinstance(cycles, SharedSaveHistory):
                 return cycles.run(db, profile, work_root / "saved-images")
             if not isinstance(cycles, PairedSearchTrial):
@@ -2135,12 +2139,20 @@ def http_503_summary(result):
 
 def summary_ko(result):
     if result.get("mode") == "gallery_storage":
+        mib = result.get("alert_mib", 0)
+        notice = {
+            "off": " 용량 알림이 꺼져 있습니다.",
+            "below": f" 용량 알림 기준 {mib:,} MiB 미만입니다.",
+            "reached": f" 용량 알림 기준 {mib:,} MiB에 도달했습니다.",
+            "incomplete": f" 일부 경로의 크기를 확인할 수 없어 {mib:,} MiB 도달 여부가 미정입니다.",
+        }.get(result.get("alert_state"), "")
         return (
             f"갤러리 저장 기록 {result['saved_records']:,}건, 경로 {result['recorded_paths']:,}개 "
             f"(여러 검색이 기록한 경로 {result['shared_search_paths']:,}개). "
             f"파일 {result['existing_files']:,}장, 합계 {result['existing_bytes']:,}바이트입니다. "
             f"같은 파일의 추가 경로 {result['alias_paths']:,}개, "
             f"누락 {result['missing_paths']:,}개, 확인 불가 {result['unreadable_paths']:,}개입니다."
+            + notice
         )
     if result.get("mode") == "shared_save_history":
         if not result["shared_post_found"]:

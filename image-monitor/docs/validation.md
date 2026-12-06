@@ -3279,3 +3279,9 @@ Windows 전체 시험은 로컬 감시 창의 POST 거절 시험에서 응답을
 사용자 Windows 결과 `WINDOWS_TEST_RESULT-6030-6743.txt`는 0.6.0-alpha.7, Chrome, `shared_history_checked`, 마지막 줄 `RESULT: SEARCH_SETUP`이다. 공통 글 2건을 확인했고 `more_posts=false`였다. 첫 글의 두 파일과 둘째 글의 한 파일이 모두 검증되어 검색별 기록 수는 각각 3건, 일치 기록과 공통 파일은 각각 3건이었다. 누락·변경·검증 불가·새 저장·목록 및 본문 방문은 모두 0건이었다. Windows 전체 회귀는 4,849건 통과, 8건 건너뜀, 실패·오류 0건이었다. [alpha.7 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47620194170)
 
 alpha.8은 선택한 갤러리의 `saved_response_files` 기록으로 파일을 찾아 현재 바이트 합계를 구한다. 검색과 브라우저가 겹치는 경로, 파일 식별자가 같은 하드 링크, 별도 복사본, 수정본, 누락, 잘못된 상대 경로, 다른 종류의 동명 갤러리, 저장 기록이 없는 갤러리를 시험한다. 이 집계는 파일 크기를 읽으며 이미지 내용과 해시 대조는 공통 저장 이력 조회에서 수행한다.
+
+## 0.6.0-alpha.8 갤러리 용량과 alpha.9 알림 기준
+
+사용자 Windows 결과 `WINDOWS_TEST_RESULT-21428-26151.txt`는 0.6.0-alpha.8, `gallery_storage_checked`, 마지막 줄 `RESULT: SEARCH_SETUP`이다. 저장 기록 352건, 고유 경로 349개이며 3개 경로를 여러 검색이 공유했다. 파일 349장의 합계는 206,082,066바이트였다. 추가 별칭·누락·확인 불가 경로와 목록·본문 방문·새 저장은 모두 0건이었다. Windows 전체 회귀는 4,852건 통과, 8건 건너뜀, 실패·오류 0건이었다. [alpha.8 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47625644466)
+
+alpha.9은 갤러리 종류와 ID별로 용량 조회 시 사용할 알림 기준을 저장한다. 190 MiB는 199,229,440바이트로, 위 사용량에서 도달 판정에 해당한다. 시험은 기준과 정확히 같은 크기, 미만, 일부 경로 확인 불가, 재실행 후 다른 검색·브라우저에서 재조회, 같은 ID의 다른 종류 갤러리 격리, 해제 후 재실행을 다룬다.

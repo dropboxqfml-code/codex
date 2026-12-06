@@ -25,6 +25,7 @@ from image_monitor.configured_search import (
     summary_ko,
 )
 from image_monitor.dcinside import DCSnapshotError
+from image_monitor.gallery_storage import GalleryStorageAlert
 from image_monitor.list_links import SEARCH_TYPES, validate_list_url
 from image_monitor.native_body import _IMAGE_JS
 from image_monitor.paths import SEOUL
@@ -231,6 +232,7 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
         (False, "history"),
         (False, "recent"),
         (False, "storage"),
+        (False, "alert"),
     ],
 )
 def test_restore_saved_search_and_resume_legacy_queue(
@@ -277,6 +279,7 @@ def test_restore_saved_search_and_resume_legacy_queue(
                 "INSERT INTO search_candidates(scope,post,first_seen,uncertain) VALUES(?,?,?,0)",
                 (scope, post, started.isoformat()),
             )
+        db.execute("INSERT INTO gallery_storage_alerts VALUES(?,?,?)", ("mini", "fixture", 190))
         db.execute("UPDATE search_candidates SET unavailable=1 WHERE post='21'")
         db.execute("INSERT INTO preferences VALUES ('last',?)", (json.dumps(vars(other)),))
 
@@ -307,7 +310,12 @@ def test_restore_saved_search_and_resume_legacy_queue(
             expect(picker).to_have_value("")
             expect(page.get_by_label("시작 전 확인")).to_contain_text(period.keyword)
         second = page.get_by_label("두 번째 저장 검색")
-        if pair == "storage":
+        if pair == "alert":
+            field = page.get_by_label("조회 시 용량 알림 기준", exact=False)
+            expect(field).to_have_value("190")
+            field.fill("200")
+            page.get_by_role("button", name="용량 알림 기준 저장 및 확인").click()
+        elif pair == "storage":
             page.get_by_role("button", name="갤러리 저장 용량 확인").click()
         elif pair:
             expect(second.locator("option:disabled")).to_have_text(
@@ -340,7 +348,9 @@ def test_restore_saved_search_and_resume_legacy_queue(
         assert chosen == SearchProfile.parse({**vars(period), "browser": "edge"})
         assert restored is (not retype_keyword)
         second = SearchProfile.parse({**vars(other), "browser": "edge"})
-        if pair == "storage":
+        if pair == "alert":
+            assert action == GalleryStorageAlert(200)
+        elif pair == "storage":
             assert action == "gallery_storage"
         elif pair in {"history", "recent"}:
             assert action == SharedSaveHistory(second, recent=pair == "recent")

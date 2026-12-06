@@ -11,6 +11,7 @@ from image_monitor.configured_search import (
     SearchProfile,
     recent_galleries,
 )
+from image_monitor.gallery_storage import GalleryStorageAlert
 from image_monitor.list_links import SEARCH_TYPES
 from image_monitor.paths import SEOUL
 from image_monitor.shared_save_history import SharedSaveHistory
@@ -44,7 +45,10 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <button value="collect_pair">두 검색에서 다음 글 1건씩 수집</button>
 <button value="shared_history">공통 저장 파일 확인</button>
 <button value="recent_history">최근 공통 글 5건 확인</button></span></div>
-<button id="gallery-storage" value="gallery_storage" hidden>갤러리 저장 용량 확인</button>
+<div id="gallery-storage" hidden><button value="gallery_storage">갤러리 저장 용량 확인</button>
+<label>조회 시 용량 알림 기준 (MiB, 0은 해제)
+<input id="storage-alert" inputmode="numeric" maxlength="13" value="0"></label>
+<button value="set_storage_alert">용량 알림 기준 저장 및 확인</button></div>
 <label id="recent-row" hidden>최근 사용한 갤러리<select id="recent">
 <option value="">목록에서 선택</option></select></label>
 <div class="row"><label>갤러리 종류<select name="kind"><option value="normal">일반 갤러리</option>
@@ -114,6 +118,7 @@ savedSearch.onchange=()=>{
  }
  const fields=savedSearch.selectedOptions[0].scopeFields;
  if(!fields)return;
+ document.querySelector('#storage-alert').value=savedSearch.selectedOptions[0].alertMib;
  for(const [name,value] of Object.entries(fields)) f[name].value=value;
  recent.selectedIndex=0;
  dates();
@@ -162,6 +167,8 @@ form.onsubmit=e=>{e.preventDefault();window.submission=selectedFields();
  window.submission.cycles=e.submitter?.value || '1';
  if(['pair','collect_pair','shared_history','recent_history'].includes(window.submission.cycles))
   window.submission.secondScope=secondSearch.value;
+ if(window.submission.cycles==='set_storage_alert')
+  window.submission.alertMib=document.querySelector('#storage-alert').value;
  if(window.submission.cycles==='collect_pair')
   window.submission.preferShared=document.querySelector('#prefer-shared').checked;
  if(window.submission.cycles==='monitor'){
@@ -252,6 +259,12 @@ def choose_profile(driver, executables, settings, db, image_root):
         page.set_content(FORM)
         searches = saved_search_options(db)
         by_scope = {scope: fields for _, scope, fields in searches}
+        alerts = {
+            (kind, gallery): mib
+            for kind, gallery, mib in db.execute(
+                "SELECT kind,gallery,mib FROM gallery_storage_alerts"
+            )
+        }
         page.evaluate(
             """({fields,choices,galleries,searches})=>{
           for(const [key,items] of Object.entries(choices))
@@ -264,9 +277,9 @@ def choose_profile(driver, executables, settings, db, image_root):
             recent.add(option);
           }
           document.querySelector('#recent-row').hidden=!galleries.length;
-          for(const [label,scope,scopeFields] of searches){
+          for(const [label,scope,scopeFields,alertMib] of searches){
             const option=new Option(label,scope);
-            option.scopeFields=scopeFields;
+            option.scopeFields=scopeFields;option.alertMib=alertMib;
             savedSearch.add(option);
             secondSearch.add(new Option(label,scope));
           }
@@ -275,7 +288,10 @@ def choose_profile(driver, executables, settings, db, image_root):
           return previewSelection();
         }""",
             {
-                "searches": searches,
+                "searches": [
+                    (label, scope, fields, alerts.get((fields["kind"], fields["gallery"]), 0))
+                    for label, scope, fields in searches
+                ],
                 "galleries": [
                     (kind, gid, gallery_label(db, kind, gid)) for kind, gid in recent_galleries(db)
                 ],
@@ -300,10 +316,13 @@ def choose_profile(driver, executables, settings, db, image_root):
                 saved_scope = fields.pop("savedScope")
                 second_scope = fields.pop("secondScope", "")
                 prefer_shared = fields.pop("preferShared", False)
+                alert_text = fields.pop("alertMib", None)
                 profile = SearchProfile.parse(fields)
                 restored = profile.identity() == saved_scope and saved_scope in by_scope
-                if cycles == "gallery_storage" and not restored:
+                if cycles in {"gallery_storage", "set_storage_alert"} and not restored:
                     raise ValueError("저장된 검색 조건을 선택하세요.")
+                if cycles == "set_storage_alert":
+                    return profile, datetime.now(UTC), GalleryStorageAlert.parse(alert_text), True
                 if cycles in {"pair", "collect_pair", "shared_history", "recent_history"}:
                     if not restored or second_scope == saved_scope or second_scope not in by_scope:
                         raise ValueError("서로 다른 저장 검색 두 개를 선택하세요.")

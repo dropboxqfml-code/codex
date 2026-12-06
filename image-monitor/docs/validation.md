@@ -3273,3 +3273,9 @@ alpha.6은 기존 DB의 두 검색에 저장 기록이 남은 글 한 건을 골
 Windows 전체 시험은 로컬 감시 창의 POST 거절 시험에서 응답을 읽던 중 WinError 10053이 발생해 중단됐다. 중단 시점에 1,487건 통과, 5건 건너뜀, 1건 실패였다. alpha.7은 거절 응답을 보낸 뒤 송신을 먼저 종료하고, 남은 수신 데이터를 크기·시간 한도 안에서 비운다. [alpha.6 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47614669058)
 
 최근 이력 조회는 선택한 브라우저에서 두 검색 모두 저장 기록이 있는 글을 첫 검색의 최근 기록 순으로 최대 5건 확인한다. 같은 글의 이미지 여러 장은 글 한 건으로 센다. TXT에 글별 결과와 합계, 더 오래된 공통 글의 존재 여부를 남긴다.
+
+## 0.6.0-alpha.7 최근 공통 글과 alpha.8 갤러리 저장 용량
+
+사용자 Windows 결과 `WINDOWS_TEST_RESULT-6030-6743.txt`는 0.6.0-alpha.7, Chrome, `shared_history_checked`, 마지막 줄 `RESULT: SEARCH_SETUP`이다. 공통 글 2건을 확인했고 `more_posts=false`였다. 첫 글의 두 파일과 둘째 글의 한 파일이 모두 검증되어 검색별 기록 수는 각각 3건, 일치 기록과 공통 파일은 각각 3건이었다. 누락·변경·검증 불가·새 저장·목록 및 본문 방문은 모두 0건이었다. Windows 전체 회귀는 4,849건 통과, 8건 건너뜀, 실패·오류 0건이었다. [alpha.7 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47620194170)
+
+alpha.8은 선택한 갤러리의 `saved_response_files` 기록으로 파일을 찾아 현재 바이트 합계를 구한다. 검색과 브라우저가 겹치는 경로, 파일 식별자가 같은 하드 링크, 별도 복사본, 수정본, 누락, 잘못된 상대 경로, 다른 종류의 동명 갤러리, 저장 기록이 없는 갤러리를 시험한다. 이 집계는 파일 크기를 읽으며 이미지 내용과 해시 대조는 공통 저장 이력 조회에서 수행한다.

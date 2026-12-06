@@ -44,6 +44,7 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <button value="collect_pair">두 검색에서 다음 글 1건씩 수집</button>
 <button value="shared_history">공통 저장 파일 확인</button>
 <button value="recent_history">최근 공통 글 5건 확인</button></span></div>
+<button id="gallery-storage" value="gallery_storage" hidden>갤러리 저장 용량 확인</button>
 <label id="recent-row" hidden>최근 사용한 갤러리<select id="recent">
 <option value="">목록에서 선택</option></select></label>
 <div class="row"><label>갤러리 종류<select name="kind"><option value="normal">일반 갤러리</option>
@@ -100,6 +101,7 @@ const recent=document.querySelector('#recent');
 const savedSearch=document.querySelector('#saved-search');
 const secondSearch=document.querySelector('#second-search');
 function pairAvailability(){
+ document.querySelector('#gallery-storage').hidden=!savedSearch.value;
  const enabled=Boolean(savedSearch.value)&&savedSearch.options.length>2;
  document.querySelector('#pair-row').hidden=!enabled;
  if(!enabled || secondSearch.value===savedSearch.value)secondSearch.selectedIndex=0;
@@ -300,6 +302,8 @@ def choose_profile(driver, executables, settings, db, image_root):
                 prefer_shared = fields.pop("preferShared", False)
                 profile = SearchProfile.parse(fields)
                 restored = profile.identity() == saved_scope and saved_scope in by_scope
+                if cycles == "gallery_storage" and not restored:
+                    raise ValueError("저장된 검색 조건을 선택하세요.")
                 if cycles in {"pair", "collect_pair", "shared_history", "recent_history"}:
                     if not restored or second_scope == saved_scope or second_scope not in by_scope:
                         raise ValueError("서로 다른 저장 검색 두 개를 선택하세요.")
@@ -327,6 +331,7 @@ def choose_profile(driver, executables, settings, db, image_root):
                 if cycles in ("1", "2"):
                     cycles = int(cycles)
                 elif cycles not in {
+                    "gallery_storage",
                     "beta_monitor",
                     "beta_load",
                     "scan_period",

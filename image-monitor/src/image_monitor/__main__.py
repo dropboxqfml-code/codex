@@ -206,6 +206,7 @@ def main() -> int:
                 "queue_empty",
                 "queue_deferred",
                 "shared_history_checked",
+                "gallery_storage_checked",
                 "saved_name_checked",
                 "no_saved_reference",
                 "saved_references_deferred",

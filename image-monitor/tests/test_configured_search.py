@@ -230,6 +230,7 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
         (False, "shared"),
         (False, "history"),
         (False, "recent"),
+        (False, "storage"),
     ],
 )
 def test_restore_saved_search_and_resume_legacy_queue(
@@ -306,7 +307,9 @@ def test_restore_saved_search_and_resume_legacy_queue(
             expect(picker).to_have_value("")
             expect(page.get_by_label("시작 전 확인")).to_contain_text(period.keyword)
         second = page.get_by_label("두 번째 저장 검색")
-        if pair:
+        if pair == "storage":
+            page.get_by_role("button", name="갤러리 저장 용량 확인").click()
+        elif pair:
             expect(second.locator("option:disabled")).to_have_text(
                 picker.locator("option:checked").inner_text()
             )
@@ -337,7 +340,9 @@ def test_restore_saved_search_and_resume_legacy_queue(
         assert chosen == SearchProfile.parse({**vars(period), "browser": "edge"})
         assert restored is (not retype_keyword)
         second = SearchProfile.parse({**vars(other), "browser": "edge"})
-        if pair in {"history", "recent"}:
+        if pair == "storage":
+            assert action == "gallery_storage"
+        elif pair in {"history", "recent"}:
             assert action == SharedSaveHistory(second, recent=pair == "recent")
         elif pair:
             assert action == PairedSearchTrial(

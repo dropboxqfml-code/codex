@@ -1948,6 +1948,10 @@ def run_setup(work_root: Path):
             return {"status": "cancelled", "version": PUBLIC_VERSION}
         profile, accepted_at, cycles, restored = selected
         with watch_run_lock(path, MONITOR_SCOPE):
+            if cycles == "gallery_storage":
+                from image_monitor.gallery_storage import gallery_storage
+
+                return gallery_storage(db, profile, work_root / "saved-images")
             if isinstance(cycles, SharedSaveHistory):
                 return cycles.run(db, profile, work_root / "saved-images")
             if not isinstance(cycles, PairedSearchTrial):
@@ -2130,6 +2134,14 @@ def http_503_summary(result):
 
 
 def summary_ko(result):
+    if result.get("mode") == "gallery_storage":
+        return (
+            f"갤러리 저장 기록 {result['saved_records']:,}건, 경로 {result['recorded_paths']:,}개 "
+            f"(여러 검색이 기록한 경로 {result['shared_search_paths']:,}개). "
+            f"파일 {result['existing_files']:,}장, 합계 {result['existing_bytes']:,}바이트입니다. "
+            f"같은 파일의 추가 경로 {result['alias_paths']:,}개, "
+            f"누락 {result['missing_paths']:,}개, 확인 불가 {result['unreadable_paths']:,}개입니다."
+        )
     if result.get("mode") == "shared_save_history":
         if not result["shared_post_found"]:
             return "선택한 브라우저에서 두 검색에 저장 기록이 있는 공통 글을 찾지 못했습니다."

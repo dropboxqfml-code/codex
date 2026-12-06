@@ -6,9 +6,13 @@
 
 정식판 Windows 전체 시험은 4,828건 통과, 8건 건너뜀, 실패·오류 0건입니다. [0.5.0 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47561283960)
 
+[0.6.0-alpha.8 Windows 개발판 ZIP 다운로드](image-monitor-windows-test-0.6.0-alpha.8.zip?raw=1)
+
+저장된 검색 한 개를 선택해 해당 갤러리의 저장 기록과 실제 파일 수·바이트를 확인합니다. 여러 검색이 공유하는 파일은 한 번만 합산합니다. [Windows 시험 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
+
 [0.6.0-alpha.7 Windows 개발판 ZIP 다운로드](image-monitor-windows-test-0.6.0-alpha.7.zip?raw=1)
 
-두 검색의 최근 공통 글을 최대 5건까지 확인합니다. Windows 로컬 감시 창에서 거절 응답을 보낸 뒤 연결을 닫는 처리를 수정했습니다. [Windows 시험 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
+두 검색의 최근 공통 글을 최대 5건까지 확인합니다. Windows 로컬 감시 창에서 거절 응답을 보낸 뒤 연결을 닫는 처리를 수정했습니다.
 
 배포 ZIP에서 감시 창·설정·이미지 수집·패키징 시험 188건, 부분 복구 73건, 기간별 수집 399건이 통과했습니다. Windows 전체 시험은 4,849건 통과, 8건 건너뜀, 실패·오류 0건입니다. [alpha.7 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47620194170)
 

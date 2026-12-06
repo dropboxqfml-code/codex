@@ -1930,8 +1930,8 @@ class PairedSearchTrial:
 def run_setup(work_root: Path):
     from playwright.sync_api import sync_playwright
 
-    from image_monitor.gallery_storage import GalleryStorageAlert, gallery_storage
-    from image_monitor.search_setup_ui import choose_profile
+    from image_monitor.gallery_storage import GalleryStorageAlert, gallery_storage, storage_overview
+    from image_monitor.search_setup_ui import choose_profile, gallery_label, show_storage_overview
     from image_monitor.shared_save_history import SharedSaveHistory
 
     work_root = _plain_path(work_root)
@@ -1952,6 +1952,12 @@ def run_setup(work_root: Path):
         if selected is None:
             return {"status": "cancelled", "version": PUBLIC_VERSION}
         profile, accepted_at, cycles, restored = selected
+        if cycles == "storage_overview":
+            with watch_run_lock(path, MONITOR_SCOPE):
+                report, identities = storage_overview(db, work_root / "saved-images")
+                labels = [gallery_label(db, *identity) for identity in identities]
+            show_storage_overview(driver, executables[profile.browser], labels, report)
+            return report
         with watch_run_lock(path, MONITOR_SCOPE):
             if cycles == "gallery_storage" or isinstance(cycles, GalleryStorageAlert):
                 alert = cycles if isinstance(cycles, GalleryStorageAlert) else None
@@ -2138,6 +2144,13 @@ def http_503_summary(result):
 
 
 def summary_ko(result):
+    if result.get("mode") == "gallery_storage_overview":
+        counts = result["alert_counts"]
+        return (
+            f"저장된 검색의 갤러리 {result['galleries_checked']}곳을 확인했습니다. "
+            f"용량 기준 도달 {counts['reached']}곳, 미만 {counts['below']}곳, "
+            f"판정 보류 {counts['incomplete']}곳, 알림 꺼짐 {counts['off']}곳입니다."
+        )
     if result.get("mode") == "gallery_storage":
         mib = result.get("alert_mib", 0)
         notice = {

@@ -120,3 +120,39 @@ def test_alert_follows_gallery_across_restarts_and_can_be_cleared(tmp_path):
 def test_invalid_alert_value_is_rejected(value):
     with pytest.raises(ValueError):
         GalleryStorageAlert.parse(value)
+
+
+def test_storage_overview_groups_registered_galleries_and_preserves_alerts(tmp_path):
+    from image_monitor.gallery_storage import storage_overview
+
+    root = tmp_path / "images"
+    profiles = [
+        SearchProfile.parse(DEFAULTS | {"gallery": "privateid", **delta})
+        for delta in ({}, {"keyword": "another"}, {"kind": "minor"}, {"kind": "mini"})
+    ]
+    with closing(open_profiles(tmp_path / "db")) as db:
+        empty, labels = storage_overview(db, root)
+        assert labels == [] and empty["galleries_checked"] == 0
+        for profile in profiles:
+            db.execute("INSERT INTO search_profiles VALUES(?,?)", (profile.identity(), "2026"))
+        first, second, minor, mini = profiles
+        for profile in (first, second, minor):
+            db.execute(
+                "INSERT INTO saved_response_files VALUES(?,?,?,?,?,?,?)",
+                (profile.identity(), "10", "image", "chrome", 1, "p.png", "0" * 64),
+            )
+        folder = root / image_folder(first, "10", 1)
+        folder.mkdir(parents=True)
+        (folder / "p.png").write_bytes(b"x" * MIB)
+        for profile in (first, minor):
+            gallery_storage(db, profile, root, update_alert=GalleryStorageAlert(1))
+        before = db.total_changes
+        report, identities = storage_overview(db, root)
+        assert db.total_changes == before
+    assert identities == [(p.kind, p.gallery) for p in (first, minor, mini)]
+    assert report["alert_counts"] == dict(reached=1, below=1, incomplete=0, off=1)
+    assert report["galleries_checked"] == 3
+    assert [row["existing_bytes"] for row in report["galleries"]] == [MIB, 0, 0]
+    assert report["galleries"][1]["missing_paths"] == 1
+    assert "privateid" not in str(report)
+    assert not any(report[k] for k in ("saved_files", "list_pages", "detail_pages"))

@@ -889,3 +889,59 @@ def test_gallery_name_requires_one_visible_heading_for_the_selected_gallery(
         result = preview(db, profile, page, now=clock.now, sleep=clock.sleep)
         assert result["list_pages"] == 1 and not result["gallery_name_observed"]
         assert db.execute("SELECT name FROM gallery_names").fetchone() == ("기존 이름",)
+
+
+def test_overview_from_setup_displays_local_gallery_and_returns_anonymous_report(
+    browser, monkeypatch, tmp_path
+):
+    from contextlib import nullcontext
+
+    from playwright import sync_api
+
+    from image_monitor import configured_search
+
+    profile = SearchProfile.parse(DEFAULTS | {"gallery": "overview_test"})
+    with closing(open_profiles(tmp_path / "search-profiles.sqlite")) as db, db:
+        db.execute("INSERT INTO search_profiles VALUES(?,?)", (profile.identity(), "2026"))
+        db.execute(
+            "INSERT INTO gallery_names(kind,gallery,name) VALUES(?,?,?)",
+            (profile.kind, profile.gallery, "현황 <갤러리>"),
+        )
+    pages = []
+    actual_wait = sync_api.Page.wait_for_selector
+
+    def wait(page, selector, **kwargs):
+        if len(pages) == 1:
+            page.locator("[name=keyword]").fill("")
+            page.get_by_role("button", name="전체 갤러리 용량 현황").click()
+        else:
+            assert (
+                page.get_by_role("rowheader").inner_text() == "현황 <갤러리> (일반 · overview_test)"
+            )
+            assert page.get_by_role("row").nth(1).get_by_role("cell").all_inner_texts() == [
+                "0",
+                "0",
+                "—",
+                "꺼짐",
+                "0",
+                "0",
+            ]
+            page.get_by_role("button", name="결과 저장 및 종료").click()
+        return actual_wait(page, selector, **(kwargs | {"timeout": 5000}))
+
+    def new_page(**kwargs):
+        page = browser.new_page(**kwargs)
+        pages.append(page)
+        return page
+
+    owned = SimpleNamespace(
+        new_page=new_page, close=lambda: pages[-1].close(), is_connected=lambda: True
+    )
+    driver = SimpleNamespace(chromium=SimpleNamespace(launch=lambda **_: owned))
+    monkeypatch.setattr(sync_api, "sync_playwright", lambda: nullcontext(driver))
+    monkeypatch.setattr(sync_api.Page, "wait_for_selector", wait)
+    monkeypatch.setattr(configured_search, "browser_executable", lambda _: "fixture")
+    report = configured_search.run_setup(tmp_path)
+    assert report["mode"] == "gallery_storage_overview" and report["galleries_checked"] == 1
+    assert "알림 꺼짐 1곳" in configured_search.summary_ko(report)
+    assert profile.gallery not in str(report) and len(pages) == 2

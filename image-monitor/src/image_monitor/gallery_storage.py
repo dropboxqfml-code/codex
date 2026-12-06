@@ -1,11 +1,13 @@
 """Measure the files referenced by a gallery's saved response records."""
 
+import json
 import re
 import stat
 from dataclasses import dataclass
 
 from image_monitor import PUBLIC_VERSION
 from image_monitor.artifact_files import ArtifactError, _relative_path
+from image_monitor.configured_search import DEFAULTS, SearchProfile
 from image_monitor.recorded_save import image_folder
 
 MIB = 1024**2
@@ -26,17 +28,27 @@ class GalleryStorageAlert:
         return cls(value)
 
 
+def _record_scopes(db):
+    groups = {}
+    for kind, gallery, scope in db.execute(
+        """SELECT json_extract(scope,'$[0]'),json_extract(scope,'$[1]'),scope
+           FROM (SELECT DISTINCT scope FROM saved_response_files) WHERE json_valid(scope)"""
+    ):
+        groups.setdefault((kind, gallery), []).append(scope)
+    return groups
+
+
 def gallery_storage(db, profile, save_root, *, update_alert=None):
-    # A search identity is a JSON array beginning with gallery kind and ID.
-    # Filter distinct identities first so SQLite can use the scope-leading key.
+    scopes = _record_scopes(db).get((profile.kind, profile.gallery), [])
+    return _gallery_storage(db, profile, save_root, scopes, update_alert)
+
+
+def _gallery_storage(db, profile, save_root, scopes, update_alert=None):
     paths = db.execute(
-        """WITH scopes AS (SELECT DISTINCT scope FROM saved_response_files)
-           SELECT post, body_order, relative_path, COUNT(*), COUNT(DISTINCT scope)
-           FROM saved_response_files WHERE scope IN (
-               SELECT scope FROM scopes WHERE CASE WHEN json_valid(scope) THEN
-                   json_extract(scope,'$[0]')=? AND json_extract(scope,'$[1]')=? END)
+        """SELECT post, body_order, relative_path, COUNT(*), COUNT(DISTINCT scope)
+           FROM saved_response_files WHERE scope IN (SELECT value FROM json_each(?))
            GROUP BY post, body_order, relative_path""",
-        (profile.kind, profile.gallery),
+        (json.dumps(scopes),),
     )
     records = recorded_paths = shared_paths = missing = unreadable = aliases = total_bytes = 0
     seen = set()
@@ -105,3 +117,47 @@ def gallery_storage(db, profile, save_root, *, update_alert=None):
         "detail_pages": 0,
         "saved_files": 0,
     }
+
+
+def storage_overview(db, save_root):
+    scopes = _record_scopes(db)
+    rows = []
+    for kind, gallery in db.execute(
+        """SELECT DISTINCT json_extract(scope,'$[0]'), json_extract(scope,'$[1]')
+           FROM search_profiles WHERE json_valid(scope) ORDER BY 1,2"""
+    ):
+        profile = SearchProfile.parse(DEFAULTS | {"kind": kind, "gallery": gallery})
+        usage = _gallery_storage(db, profile, save_root, scopes.get((kind, gallery), []))
+        rows.append(((kind, gallery), usage))
+
+    priority = {"reached": 0, "incomplete": 1, "below": 2, "off": 3}
+    rows.sort(key=lambda row: (priority[row[1]["alert_state"]], -row[1]["existing_bytes"]))
+    counts = dict.fromkeys(priority, 0)
+    public_rows = []
+    for _, usage in rows:
+        counts[usage["alert_state"]] += 1
+        public_rows.append(
+            {
+                key: usage[key]
+                for key in (
+                    "existing_files",
+                    "existing_bytes",
+                    "alert_mib",
+                    "alert_state",
+                    "missing_paths",
+                    "unreadable_paths",
+                )
+            }
+        )
+    report = {
+        "version": PUBLIC_VERSION,
+        "mode": "gallery_storage_overview",
+        "status": "gallery_storage_checked",
+        "galleries_checked": len(rows),
+        "alert_counts": counts,
+        "galleries": public_rows,
+        "list_pages": 0,
+        "detail_pages": 0,
+        "saved_files": 0,
+    }
+    return report, [identity for identity, _ in rows]

@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime
 
 from image_monitor.configured_search import (
+    DEFAULTS,
     MODES,
     MONITOR_LIMITS,
     SCOPE_FIELDS,
@@ -49,6 +50,7 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <label>조회 시 용량 알림 기준 (MiB, 0은 해제)
 <input id="storage-alert" inputmode="numeric" maxlength="13" value="0"></label>
 <button value="set_storage_alert">용량 알림 기준 저장 및 확인</button></div>
+<button value="storage_overview" formnovalidate>전체 갤러리 용량 현황</button>
 <label id="recent-row" hidden>최근 사용한 갤러리<select id="recent">
 <option value="">목록에서 선택</option></select></label>
 <div class="row"><label>갤러리 종류<select name="kind"><option value="normal">일반 갤러리</option>
@@ -317,6 +319,9 @@ def choose_profile(driver, executables, settings, db, image_root):
                 second_scope = fields.pop("secondScope", "")
                 prefer_shared = fields.pop("preferShared", False)
                 alert_text = fields.pop("alertMib", None)
+                if cycles == "storage_overview":
+                    profile = SearchProfile.parse(DEFAULTS | {"browser": fields["browser"]})
+                    return profile, datetime.now(UTC), cycles, False
                 profile = SearchProfile.parse(fields)
                 restored = profile.identity() == saved_scope and saved_scope in by_scope
                 if cycles in {"gallery_storage", "set_storage_alert"} and not restored:
@@ -381,3 +386,55 @@ def choose_profile(driver, executables, settings, db, image_root):
     finally:
         if browser.is_connected():
             browser.close()
+
+
+def show_storage_overview(driver, executable, labels, report):
+    from html import escape
+
+    from playwright.sync_api import Error
+
+    states = {
+        "reached": "기준 도달",
+        "below": "기준 미만",
+        "incomplete": "판정 보류",
+        "off": "꺼짐",
+    }
+    rows = []
+    for label, usage in zip(labels, report["galleries"], strict=True):
+        threshold = f"{usage['alert_mib']:,} MiB" if usage["alert_mib"] else "—"
+        rows.append(
+            f"<tr><th scope='row'>{escape(label)}</th><td>{usage['existing_files']:,}</td>"
+            f"<td>{usage['existing_bytes']:,}</td><td>{threshold}</td>"
+            f"<td>{states[usage['alert_state']]}</td><td>{usage['missing_paths']:,}</td>"
+            f"<td>{usage['unreadable_paths']:,}</td></tr>"
+        )
+    if not rows:
+        rows.append("<tr><td colspan='7'>저장된 검색이 없습니다.</td></tr>")
+    browser = driver.chromium.launch(executable_path=str(executable), headless=False)
+    try:
+        page = browser.new_page(viewport={"width": 960, "height": 640})
+        page.set_content(
+            """<!doctype html><html lang="ko"><meta charset="utf-8">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none';
+            style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+            <title>갤러리별 저장 용량</title><style>
+            body{font:16px/1.5 'Malgun Gothic',system-ui,sans-serif;margin:2rem;color:#202a37}
+            table{width:100%;border-collapse:collapse} th,td{padding:.55rem;text-align:right;
+            border-bottom:1px solid #bbb} th:first-child{text-align:left;overflow-wrap:anywhere}
+            button{font:inherit;margin-top:1rem;padding:.45rem 1rem}</style>
+            <h1>갤러리별 저장 용량</h1><table><thead><tr><th>갤러리</th><th>파일 수</th>
+            <th>사용량 (바이트)</th><th>알림 기준</th><th>상태</th><th>누락</th><th>확인 불가</th>
+            </tr></thead><tbody>"""
+            + "".join(rows)
+            + "</tbody></table><button>결과 저장 및 종료</button></html>"
+        )
+        page.evaluate(
+            "() => {document.querySelector('button').onclick = e => {e.target.disabled=true}}"
+        )
+        try:
+            page.wait_for_selector("button:disabled", state="attached", timeout=0)
+        except Error:
+            if not page.is_closed() and browser.is_connected():
+                raise
+    finally:
+        browser.close()

@@ -29,6 +29,7 @@ from image_monitor.list_links import SEARCH_TYPES, validate_list_url
 from image_monitor.native_body import _IMAGE_JS
 from image_monitor.paths import SEOUL
 from image_monitor.search_setup_ui import choose_profile, selection_summary
+from image_monitor.shared_save_history import SharedSaveHistory
 
 
 @pytest.mark.parametrize("search", list(SEARCH_TYPES))
@@ -221,7 +222,14 @@ def test_configured_form_in_a_real_browser(browser, monkeypatch, tmp_path, butto
 
 @pytest.mark.parametrize(
     ("retype_keyword", "pair"),
-    [(False, None), (True, None), (False, "trial"), (False, "collect"), (False, "shared")],
+    [
+        (False, None),
+        (True, None),
+        (False, "trial"),
+        (False, "collect"),
+        (False, "shared"),
+        (False, "history"),
+    ],
 )
 def test_restore_saved_search_and_resume_legacy_queue(
     browser, monkeypatch, tmp_path, retype_keyword, pair
@@ -304,9 +312,12 @@ def test_restore_saved_search_and_resume_legacy_queue(
             second.select_option(label=next(label for label in options if "마이너" in label))
             if pair == "shared":
                 page.get_by_label("수집 시 공통 대기 글 우선").check()
-            label = (
-                "두 검색 첫 페이지 시험" if pair == "trial" else "두 검색에서 다음 글 1건씩 수집"
-            )
+            label = {
+                "trial": "두 검색 첫 페이지 시험",
+                "collect": "두 검색에서 다음 글 1건씩 수집",
+                "shared": "두 검색에서 다음 글 1건씩 수집",
+                "history": "공통 저장 파일 확인",
+            }[pair]
             page.get_by_role("button", name=label).click()
         else:
             if retype_keyword:
@@ -323,15 +334,15 @@ def test_restore_saved_search_and_resume_legacy_queue(
         )
         assert chosen == SearchProfile.parse({**vars(period), "browser": "edge"})
         assert restored is (not retype_keyword)
-        assert action == (
-            PairedSearchTrial(
-                SearchProfile.parse({**vars(other), "browser": "edge"}),
-                collect=pair != "trial",
-                prefer_shared=pair == "shared",
+        second = SearchProfile.parse({**vars(other), "browser": "edge"})
+        if pair == "history":
+            assert action == SharedSaveHistory(second)
+        elif pair:
+            assert action == PairedSearchTrial(
+                second, collect=pair != "trial", prefer_shared=pair == "shared"
             )
-            if pair
-            else 1
-        )
+        else:
+            assert action == 1
         assert start_search(db, chosen, accepted) == started
         assert db.execute("SELECT count(*) FROM search_profiles").fetchone() == (2,)
         assert db.execute(

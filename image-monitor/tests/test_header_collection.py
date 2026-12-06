@@ -18,6 +18,7 @@ from image_monitor.configured_search import (
     start_search,
     summary_ko,
 )
+from image_monitor.shared_save_history import SharedSaveHistory
 
 
 def test_collect_new_post_on_first_visit_and_resume_partial_save(browser, tmp_path, monkeypatch):
@@ -215,6 +216,32 @@ def test_two_searches_collect_one_shared_file(browser, tmp_path, monkeypatch, di
         assert {r[0] for r in receipts} == {first.identity(), second.identity()}
         assert len({r[1:] for r in receipts}) == 1
         assert "새로 저장 1장, 기존 파일 재확인 1장" in summary_ko(result)
+
+    with closing(open_profiles(tmp_path / "db")) as reopened:
+        history = SharedSaveHistory(second)
+        root = tmp_path / "saved-images"
+        report = history.run(reopened, first, root)
+        assert report["search_record_counts"] == [1, 1] and report["matching_records"] == 1
+        assert report["shared_files"] == 1
+        assert report["file_checks"] == dict(verified=1, missing=0, changed=0, unverified=0)
+        assert "내용 확인 1장" in summary_ko(report)
+        assert (report["saved_files"], report["list_pages"], report["detail_pages"]) == (0, 0, 0)
+        assert saved.stat().st_mtime_ns == before_time
+        saved.write_bytes(b"modified")
+        assert history.run(reopened, first, root)["file_checks"]["changed"] == 1
+        saved.unlink()
+        assert history.run(reopened, first, root)["file_checks"]["missing"] == 1
+        reopened.execute(
+            "UPDATE saved_response_files SET relative_path='../outside' WHERE scope=?",
+            (second.identity(),),
+        )
+        mismatch = history.run(reopened, first, root)
+        assert mismatch["shared_post_found"] and mismatch["matching_records"] == 0
+        assert mismatch["shared_files"] == 0
+        reopened.execute("UPDATE saved_response_files SET relative_path='../outside'")
+        assert history.run(reopened, first, root)["file_checks"]["unverified"] == 1
+        reopened.execute("DELETE FROM saved_response_files WHERE scope=?", (first.identity(),))
+        assert not history.run(reopened, first, root)["shared_post_found"]
 
 
 @pytest.mark.parametrize("interrupted", [False, True])

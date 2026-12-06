@@ -205,6 +205,7 @@ def main() -> int:
                 "no_connected_gap",
                 "queue_empty",
                 "queue_deferred",
+                "shared_history_checked",
                 "saved_name_checked",
                 "no_saved_reference",
                 "saved_references_deferred",

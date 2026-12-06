@@ -1927,6 +1927,7 @@ def run_setup(work_root: Path):
     from playwright.sync_api import sync_playwright
 
     from image_monitor.search_setup_ui import choose_profile
+    from image_monitor.shared_save_history import SharedSaveHistory
 
     work_root = _plain_path(work_root)
     work_root.mkdir(parents=True, exist_ok=True)
@@ -1947,6 +1948,8 @@ def run_setup(work_root: Path):
             return {"status": "cancelled", "version": PUBLIC_VERSION}
         profile, accepted_at, cycles, restored = selected
         with watch_run_lock(path, MONITOR_SCOPE):
+            if isinstance(cycles, SharedSaveHistory):
+                return cycles.run(db, profile, work_root / "saved-images")
             if not isinstance(cycles, PairedSearchTrial):
                 remember_gallery(db, profile)
             if cycles in {"beta_monitor", "beta_load"}:
@@ -2127,6 +2130,18 @@ def http_503_summary(result):
 
 
 def summary_ko(result):
+    if result.get("mode") == "shared_save_history":
+        if not result["shared_post_found"]:
+            return "선택한 브라우저에서 두 검색에 저장 기록이 있는 공통 글을 찾지 못했습니다."
+        first, second = result["search_record_counts"]
+        checks = result["file_checks"]
+        return (
+            f"공통 글 1건의 저장 기록은 첫 검색 {first}건, 둘째 검색 {second}건이며 "
+            f"그중 {result['matching_records']}건이 일치합니다. "
+            f"공통 파일 {result['shared_files']}장 중 "
+            f"내용 확인 {checks['verified']}장, 누락 {checks['missing']}장, "
+            f"내용 변경 {checks['changed']}장, 검증 불가 {checks['unverified']}장입니다."
+        )
     if result.get("mode") in {"paired_search_trial", "paired_search_collection"}:
         if result["mode"] == "paired_search_collection":
             lines = [

@@ -10,6 +10,8 @@
 
 전체 저장 검색의 재시도·열람 불가 기록을 한 파일에 내보냅니다. 결과에서 검색별 기록 건수와 고유 글 수를 확인할 수 있습니다. [Windows 시험 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
 
+배포 ZIP에서 내보내기·설정 등 206건, 부분 복구 73건, 기간별 수집 399건이 통과했습니다. Windows 전체 시험은 4,867건 통과, 8건 건너뜀, 실패·오류 0건입니다. [alpha.13 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47671224537)
+
 [0.6.0-alpha.12 Windows 개발판 ZIP 다운로드](image-monitor-windows-test-0.6.0-alpha.12.zip?raw=1)
 
 선택한 검색의 재시도·열람 불가 글을 로컬 JSON으로 내보냅니다.

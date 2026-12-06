@@ -10,6 +10,8 @@
 
 두 검색의 최근 공통 글을 최대 5건까지 확인합니다. Windows 로컬 감시 창에서 거절 응답을 보낸 뒤 연결을 닫는 처리를 수정했습니다. [Windows 시험 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
 
+배포 ZIP에서 감시 창·설정·이미지 수집·패키징 시험 188건, 부분 복구 73건, 기간별 수집 399건이 통과했습니다. Windows 전체 시험은 4,849건 통과, 8건 건너뜀, 실패·오류 0건입니다. [alpha.7 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47620194170)
+
 [0.6.0-alpha.6 Windows 개발판 ZIP 다운로드](image-monitor-windows-test-0.6.0-alpha.6.zip?raw=1)
 
 프로그램을 다시 열고 두 검색의 공통 저장 기록을 디스크 파일과 대조할 수 있습니다.

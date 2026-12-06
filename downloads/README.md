@@ -10,11 +10,13 @@
 
 프로그램을 다시 열고 두 검색의 공통 저장 기록을 디스크 파일과 대조할 수 있습니다. [Windows 시험 안내](../image-monitor/WINDOWS_TEST_GUIDE.txt)
 
+배포 ZIP에서 설정·수집·패키징 시험 106건, 부분 복구 73건, 기간별 수집 399건이 통과했습니다. [alpha.6 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47614669058)
+
 [0.6.0-alpha.5 Windows 개발판 ZIP 다운로드](image-monitor-windows-test-0.6.0-alpha.5.zip?raw=1)
 
 같은 갤러리의 두 대기열에 함께 있는 글을 우선 처리하고 검색별 파일 저장·재확인 결과를 기록합니다.
 
-개발판 ZIP에서 설정·이미지 수집·패키징 105건, 부분 복구 73건, 기간별 수집 399건이 통과했습니다. [alpha.5 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47609789128)
+개발판 ZIP에서 설정·이미지 수집·패키징 105건, 부분 복구 73건, 기간별 수집 399건이 통과했습니다. Windows 전체 시험은 4,843건 통과, 8건 건너뜀, 실패·오류 0건입니다. [alpha.5 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47609789128)
 
 [0.6.0-alpha.4 Windows 개발판 ZIP 다운로드](image-monitor-windows-test-0.6.0-alpha.4.zip?raw=1)
 

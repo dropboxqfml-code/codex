@@ -1,8 +1,10 @@
-"""Export one saved search's current deferred and unavailable posts."""
+"""Export deferred and unavailable posts from saved searches."""
 
 import json
 import os
 from datetime import UTC, datetime
+from itertools import groupby
+from operator import itemgetter
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
@@ -12,35 +14,72 @@ from image_monitor.artifact_files import ArtifactError, _plain_path
 from image_monitor.configured_search import SCOPE_FIELDS
 
 
+def _post_record(row):
+    post, attempts, first_seen, unavailable, retry_at = row
+    return {
+        "post": post,
+        "state": "unavailable" if unavailable else "retry_scheduled",
+        "attempts": attempts,
+        "first_seen": first_seen,
+        "retry_after_utc": None if unavailable else retry_at,
+    }
+
+
 def export_queue_issues(db, profile, work_root):
-    posts = []
-    unavailable_count = 0
-    for post, attempts, first_seen, unavailable, retry_at in db.execute(
+    rows = db.execute(
         """SELECT post,attempts,first_seen,unavailable,retry_after_utc
            FROM search_candidates WHERE scope=? AND (unavailable=1 OR retry_after_utc<>'')
            ORDER BY unavailable DESC, retry_after_utc, first_seen, post""",
         (profile.identity(),),
-    ):
-        unavailable_count += bool(unavailable)
-        posts.append(
-            {
-                "post": post,
-                "state": "unavailable" if unavailable else "retry_scheduled",
-                "attempts": attempts,
-                "first_seen": first_seen,
-                "retry_after_utc": None if unavailable else retry_at,
-            }
-        )
-    now = datetime.now(UTC)
-    snapshot = {
-        "version": PUBLIC_VERSION,
-        "exported_at_utc": now.isoformat(),
-        "search": {key: getattr(profile, key) for key in SCOPE_FIELDS},
-        "posts": posts,
+    )
+    posts = [_post_record(row) for row in rows]
+    snapshot = {"search": {key: getattr(profile, key) for key in SCOPE_FIELDS}, "posts": posts}
+    unavailable = sum(post["state"] == "unavailable" for post in posts)
+    return _write_export(work_root, "queue_issue_export", snapshot, len(posts), unavailable)
+
+
+def export_all_queue_issues(db, work_root):
+    rows = db.execute(
+        """SELECT p.scope,c.post,c.attempts,c.first_seen,c.unavailable,c.retry_after_utc
+           FROM search_profiles p LEFT JOIN search_candidates c
+               ON c.scope=p.scope AND (c.unavailable=1 OR c.retry_after_utc<>'')
+           ORDER BY p.started DESC,p.rowid DESC,c.unavailable DESC,c.retry_after_utc,
+                    c.first_seen,c.post"""
+    )
+    searches = []
+    distinct_posts = set()
+    entries = unavailable = checked = 0
+    for scope, group in groupby(rows, itemgetter(0)):
+        checked += 1
+        posts = [_post_record(row[1:]) for row in group if row[1] is not None]
+        if posts:
+            search = dict(zip(SCOPE_FIELDS, json.loads(scope), strict=True))
+            searches.append({"search": search, "posts": posts})
+            for post in posts:
+                distinct_posts.add((search["kind"], search["gallery"], post["post"]))
+                unavailable += post["state"] == "unavailable"
+            entries += len(posts)
+    counts = {
+        "searches_checked": checked,
+        "searches_with_issues": len(searches),
+        "distinct_posts": len(distinct_posts),
     }
+    return _write_export(
+        work_root,
+        "all_queue_issue_export",
+        {"searches": searches, **counts},
+        entries,
+        unavailable,
+        **counts,
+    )
+
+
+def _write_export(work_root, mode, snapshot, entries, unavailable, **counts):
+    now = datetime.now(UTC)
+    snapshot = {"version": PUBLIC_VERSION, "exported_at_utc": now.isoformat(), **snapshot}
     report = {
         "version": PUBLIC_VERSION,
-        "mode": "queue_issue_export",
+        "mode": mode,
         "list_pages": 0,
         "detail_pages": 0,
         "saved_files": 0,
@@ -67,7 +106,8 @@ def export_queue_issues(db, profile, work_root):
     return report | {
         "status": "queue_issues_exported",
         "export_file": name,
-        "exported_posts": len(posts),
-        "unavailable_posts": unavailable_count,
-        "retry_scheduled_posts": len(posts) - unavailable_count,
+        "exported_posts": entries,
+        "unavailable_posts": unavailable,
+        "retry_scheduled_posts": entries - unavailable,
+        **counts,
     }

@@ -52,6 +52,8 @@ button {background:#204c8d;color:white;border:0;border-radius:5px;cursor:pointer
 <label>조회 시 용량 알림 기준 (MiB, 0은 해제)
 <input id="storage-alert" inputmode="numeric" maxlength="13" value="0"></label>
 <button value="set_storage_alert">용량 알림 기준 저장 및 확인</button></div>
+<button value="export_all_queue_issues" formnovalidate>
+전체 검색의 재시도·열람 불가 글 내보내기</button>
 <button value="storage_overview" formnovalidate>전체 갤러리 용량 현황</button>
 <label id="recent-row" hidden>최근 사용한 갤러리<select id="recent">
 <option value="">목록에서 선택</option></select></label>
@@ -321,7 +323,7 @@ def choose_profile(driver, executables, settings, db, image_root):
                 second_scope = fields.pop("secondScope", "")
                 prefer_shared = fields.pop("preferShared", False)
                 alert_text = fields.pop("alertMib", None)
-                if cycles == "storage_overview":
+                if cycles in {"storage_overview", "export_all_queue_issues"}:
                     profile = SearchProfile.parse(DEFAULTS | {"browser": fields["browser"]})
                     return profile, datetime.now(UTC), cycles, False
                 profile = SearchProfile.parse(fields)

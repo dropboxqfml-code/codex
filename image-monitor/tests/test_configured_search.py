@@ -317,7 +317,7 @@ def test_restore_saved_search_and_resume_legacy_queue(
             field.fill("200")
             page.get_by_role("button", name="용량 알림 기준 저장 및 확인").click()
         elif pair == "queue_export":
-            page.get_by_role("button", name="재시도·열람 불가 글 내보내기").click()
+            page.get_by_role("button", name="재시도·열람 불가 글 내보내기", exact=True).click()
         elif pair == "storage":
             page.get_by_role("button", name="갤러리 저장 용량 확인").click()
         elif pair:
@@ -1058,3 +1058,34 @@ def test_saved_path_search_from_setup_pages_filters_and_redacts(browser, monkeyp
         "detail_pages": 0,
         "saved_files": 0,
     }
+
+
+def test_all_queue_export_from_setup_without_selection(browser, monkeypatch, tmp_path):
+    from contextlib import nullcontext
+
+    from playwright import sync_api
+
+    from image_monitor import configured_search
+
+    page = browser.new_page()
+    original_wait = page.wait_for_selector
+
+    def submit(selector, **kwargs):
+        page.locator("[name=keyword]").fill("")
+        page.get_by_role("button", name="전체 검색의 재시도·열람 불가 글 내보내기").click()
+        return original_wait(selector, **(kwargs | {"timeout": 5000}))
+
+    monkeypatch.setattr(page, "wait_for_selector", submit)
+    owned = SimpleNamespace(new_page=lambda **_: page, close=page.close, is_connected=lambda: True)
+    driver = SimpleNamespace(chromium=SimpleNamespace(launch=lambda **_: owned))
+    monkeypatch.setattr(sync_api, "sync_playwright", lambda: nullcontext(driver))
+    monkeypatch.setattr(configured_search, "browser_executable", lambda _: "fixture")
+    report = configured_search.run_setup(tmp_path)
+    assert (
+        report["mode"] == "all_queue_issue_export" and report["status"] == "queue_issues_exported"
+    )
+    assert report["searches_checked"] == report["exported_posts"] == report["distinct_posts"] == 0
+    assert "검색별 기록 0건, 고유 글 0건" in configured_search.summary_ko(report)
+    assert json.loads((tmp_path / "exports" / report["export_file"]).read_bytes())["searches"] == []
+    with closing(open_profiles(tmp_path / "search-profiles.sqlite")) as db:
+        assert db.execute("SELECT COUNT(*) FROM search_profiles").fetchone() == (0,)

@@ -61,3 +61,52 @@ def test_failed_export_preserves_older_snapshot_and_cleans_temp(tmp_path, monkey
         result = export_queue_issues(db, profile, tmp_path)
     assert result["status"] == "queue_export_failed" and "export_file" not in result
     assert list(old_file.parent.iterdir()) == [old_file] and old_file.read_bytes() == contents
+
+
+def test_all_saved_searches_keep_separate_evidence_and_count_distinct_gallery_posts(tmp_path):
+    from image_monitor.queue_export import export_all_queue_issues
+
+    profiles = [
+        SearchProfile.parse(DEFAULTS | changes)
+        for changes in [
+            {"keyword": "private1"},
+            {"keyword": "private2"},
+            {"kind": "minor"},
+            {"gallery": "other_gallery"},
+            {"keyword": "clean"},
+            {"keyword": "orphan"},
+        ]
+    ]
+    stamp = "2026-12-06T10:00:00+00:00"
+    with closing(open_profiles(tmp_path / "db")) as db:
+        db.executemany(
+            "INSERT INTO search_profiles VALUES(?,?)",
+            [(p.identity(), stamp) for p in profiles[:-1]],
+        )
+        db.executemany(
+            """INSERT INTO search_candidates(scope,post,first_seen,uncertain,attempts,
+               unavailable,retry_after_utc) VALUES(?,?,'2026',0,1,?,?)""",
+            [
+                (profile.identity(), "12345", unavailable, retry)
+                for profile, (unavailable, retry) in zip(
+                    profiles,
+                    [(1, stamp), (0, stamp), (1, ""), (1, ""), (0, ""), (1, "")],
+                    strict=True,
+                )
+            ],
+        )
+        db.commit()
+        before = db.total_changes
+        report = export_all_queue_issues(db, tmp_path)
+        assert db.total_changes == before
+    assert (report["searches_checked"], report["searches_with_issues"]) == (5, 4)
+    assert report["exported_posts"] == 4 and report["distinct_posts"] == 3
+    assert (report["unavailable_posts"], report["retry_scheduled_posts"]) == (3, 1)
+    assert not any(report[k] for k in ("saved_files", "list_pages", "detail_pages"))
+    assert all(
+        s not in str(report) + summary_ko(report) for s in ("private1", "other_gallery", "12345")
+    )
+    groups = json.loads((tmp_path / "exports" / report["export_file"]).read_bytes())["searches"]
+    assert len(groups) == 4 and all(len(g["posts"]) == 1 for g in groups)
+    states = {g["search"]["keyword"]: g["posts"][0]["state"] for g in groups}
+    assert states["private1"] == "unavailable" and states["private2"] == "retry_scheduled"

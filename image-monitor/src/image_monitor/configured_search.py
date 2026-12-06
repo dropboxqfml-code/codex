@@ -1966,6 +1966,10 @@ def run_setup(work_root: Path):
             show_storage_overview(driver, executables[profile.browser], labels, report)
             return report
         with watch_run_lock(path, MONITOR_SCOPE):
+            if cycles == "export_all_queue_issues":
+                from image_monitor.queue_export import export_all_queue_issues
+
+                return export_all_queue_issues(db, work_root)
             if cycles == "export_queue_issues":
                 from image_monitor.queue_export import export_queue_issues
 
@@ -2155,11 +2159,19 @@ def http_503_summary(result):
 
 
 def summary_ko(result):
-    if result.get("mode") == "queue_issue_export":
+    if result.get("mode") in {"queue_issue_export", "all_queue_issue_export"}:
         if result["status"] == "queue_export_failed":
             return "내보내기 파일을 쓰지 못했습니다. 저장 공간과 exports 폴더의 권한을 확인하세요."
+        coverage = ""
+        if result["mode"] == "all_queue_issue_export":
+            coverage = (
+                f"저장 검색 {result['searches_checked']:,}개 중 "
+                f"{result['searches_with_issues']:,}개에 해당 기록이 있습니다. "
+                f"검색별 기록 {result['exported_posts']:,}건, "
+                f"고유 글 {result['distinct_posts']:,}건입니다. "
+            )
         return (
-            f"재시도 시각이 기록된 글 {result['retry_scheduled_posts']:,}건, "
+            f"{coverage}재시도 시각이 기록된 글 {result['retry_scheduled_posts']:,}건, "
             f"열람 불가 글 {result['unavailable_posts']:,}건을 내보냈습니다. "
             rf"저장 파일은 %LOCALAPPDATA%\ImageMonitorSearch\exports\{result['export_file']}입니다."
         )

@@ -3303,3 +3303,9 @@ alpha.11은 선택한 갤러리의 저장 기록을 글·본문 순번·상대 �
 사용자 Windows 결과 `WINDOWS_TEST_RESULT-22565-29069.txt`는 0.6.0-alpha.11, `gallery_save_history`, `gallery_history_checked`, 마지막 줄 `RESULT: SEARCH_SETUP`이다. 전체 저장 경로 349개에서 `filter_mode=post`로 2개가 일치했고 1페이지에 2개 모두 표시됐다. 새 저장·목록 및 본문 방문은 모두 0건이었다. Windows 전체 시험은 4,862건 통과, 8건 건너뜀, 실패·오류 0건이었다. [alpha.11 Windows CI](https://github.com/dropboxqfml-code/codex/actions/runs/47652310088)
 
 alpha.12 대기열 내보내기는 선택한 검색의 현재 상태를 파일로 기록한다. 시험에서 재시도 시각과 열람 불가 표시가 함께 있는 글은 열람 불가로 한 번만 분류했다. 다른 검색의 글, 일반 대기 글, 시도 횟수만 있는 글은 제외했다. 빈 목록, 반복 내보내기, 파일 쓰기 실패 시 이전 파일 보존과 임시 파일 정리도 확인한다.
+
+## 0.6.0-alpha.12 단일 검색 내보내기와 alpha.13 전체 검색 내보내기
+
+사용자 Windows 결과 `WINDOWS_TEST_RESULT-3245-21438.txt`의 버전은 0.6.0-alpha.12, 상태는 `queue_issues_exported`, 마지막 줄은 `RESULT: SEARCH_SETUP`이다. 검색 한 개에서 내보낸 글 26건이 모두 열람 불가였고 재시도는 0건이었다. 목록·본문 조회와 이미지 저장도 각각 0건이었다. TXT는 로컬 JSON 파일명과 집계를 기록한다.
+
+alpha.13은 전체 저장 검색에 대해 검색별 문제 기록과 고유 글 수를 집계한다. 서로 다른 검색에서 같은 글의 상태가 다를 때, 종류나 ID가 다른 갤러리에서 글번호가 겹칠 때, 저장 검색과 대상 글이 없을 때를 회귀 시험에 포함했다.
